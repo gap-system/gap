@@ -150,7 +150,6 @@ AC_MSG_RESULT([$ABI])
 AC_SUBST([ABI])
 
 
-
 dnl
 dnl Miscellaneous tools
 dnl
@@ -207,6 +206,8 @@ AC_CHECK_SIZEOF([int])
 AC_CHECK_SIZEOF([long])
 AC_CHECK_SIZEOF([long long])
 
+dnl Headers used for GASMAN's SV39 MMU probe, in src/sysmem.c.
+AC_CHECK_HEADERS([asm/hwprobe.h sys/syscall.h])
 
 
 dnl
