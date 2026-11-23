@@ -700,6 +700,15 @@ static void InitDotGapPath(void)
 }
 
 
+#ifdef SYS_IS_MINGW
+void SyWinConvertBackslashes(char * path)
+{
+    for (; *path; path++)
+        if (*path == '\\')
+            *path = '/';
+}
+#endif
+
 void InitSystem(int argc, const char * argv[], BOOL handleSignals)
 {
 #ifdef SYS_IS_MINGW
@@ -709,6 +718,20 @@ void InitSystem(int argc, const char * argv[], BOOL handleSignals)
     _setmode(fileno(stdin), _O_BINARY);
     _setmode(fileno(stdout), _O_BINARY);
     _setmode(fileno(stderr), _O_BINARY);
+
+    // GAP relies on HOME (tilde expansion, ~/.gap, history): derive it from
+    // USERPROFILE when unset
+    {
+        const char * home = getenv("HOME");
+        if (home == NULL || *home == '\0')
+            home = getenv("USERPROFILE");
+        if (home != NULL && *home != '\0') {
+            static char homebuf[GAP_PATH_MAX + 6] = "HOME=";
+            strxcat(homebuf, home, sizeof(homebuf));
+            SyWinConvertBackslashes(homebuf);
+            _putenv(homebuf);
+        }
+    }
 #endif
 
     InitSysOpts();
