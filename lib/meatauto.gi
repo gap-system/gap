@@ -851,7 +851,7 @@ end);
 # only one of these will succeed.
 BindGlobal("ProperModuleDecomp",function (M)
 local proveIndecomposability, addnilpotent, n, F, zero, basis, enddim,
-      echelon, nildim, p, maxorder, maxa, nilbase, nilech, cnt, remain,
+      echelon, nildim, p, q, maxorder, maxa, nilbase, nilech, cnt, remain,
       coeffs, a, rk, order, fit, pos, newa, lastdim, i, fac, f;
 
   # Check whether we have found the indecomposability proof. That is,
@@ -862,7 +862,7 @@ local proveIndecomposability, addnilpotent, n, F, zero, basis, enddim,
   local maxaord;
   # NB: <maxa> is not local
 
-    if enddim - nildim = LogInt(maxorder + 1,p) then
+    if enddim - nildim = LogInt(maxorder + 1,q) then
       # Yes, found the residue field root and proved indecomposability!
       maxaord:=Order(maxa);
       while maxaord > maxorder do
@@ -954,7 +954,8 @@ local proveIndecomposability, addnilpotent, n, F, zero, basis, enddim,
   enddim:=Length(basis);            # dim of endo algebra
   echelon:=SMTX_EcheloniseMats(basis,F)[2]; # echelon indices for endalg basis
   nildim:=0;                        # dim of current approx to radical
-  p:=Size(F);
+  p:=Characteristic(F);
+  q:=Size(F);
   maxorder:=1;                      # order of largest order regular elmt
                                     #   found so far
   maxa:=IdentityMat(n,F);           # the regular elmt with order maxorder
@@ -1469,13 +1470,16 @@ BindGlobal("SMTX_ModuleAutomorphisms",function(m)
     autorder := autorder * a;
     Info(InfoMtxHom,3,"increase by radical",a," ",autorder);
 
-    for j in nilbase do;
-      a:=IdentityMat(m.dimension,f);
-      subm:=IdentityMat(dim,f)+j;
-      a{[1..dim]}{[1..dim]}:=subm;
-      a:=nbi*a*nb;
-      Assert(1,ForAll(m.generators,i->i*a=a*i));
-      Add(auts,a);
+    # as a group, the radical needs a basis over the prime field
+    for j in nilbase do
+      for k in [0..DegreeOverPrimeField(f)-1] do
+        a:=IdentityMat(m.dimension,f);
+        subm:=IdentityMat(dim,f)+PrimitiveRoot(f)^k*j;
+        a{[1..dim]}{[1..dim]}:=subm;
+        a:=nbi*a*nb;
+        Assert(1,ForAll(m.generators,i->i*a=a*i));
+        Add(auts,a);
+      od;
     od;
 
     # Now the automorphisms that act trivially when restricted to
