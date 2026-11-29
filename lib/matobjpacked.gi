@@ -431,6 +431,19 @@ InstallMethod( KroneckerProduct, [ IsPackedMatrixRep, IsPackedMatrixRep ],
 
 #############################################################################
 ##
+##  Elimination over fields. Over Integers mod n for composite n, the
+##  kernel functions try the next method.
+##
+InstallMethod( RankMatrix, [ IsPackedMatrixRep ], PACKMAT_RANK );
+InstallMethod( DeterminantMatrix, [ IsPackedMatrixRep ], PACKMAT_DETERMINANT );
+InstallMethod( InverseMutable, [ IsPackedMatrixRep ], PACKMAT_INVERSE_MUT );
+InstallMethod( InverseImmutable, [ IsPackedMatrixRep ], PACKMAT_INVERSE_IMM );
+InstallMethod( InverseSameMutability, [ IsPackedMatrixRep ],
+  PACKMAT_INVERSE_SAMEMUT );
+
+
+#############################################################################
+##
 ##  Randomize: the kernel says how many cells one random integer fills
 ##
 BindGlobal( "PACKMAT_Randomize", function( rs, obj )

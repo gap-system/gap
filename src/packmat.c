@@ -1912,6 +1912,124 @@ static Obj FuncPACKMAT_KRONECKER(Obj self, Obj a, Obj b)
 
 /****************************************************************************
 **
+*F * * * * * * * * * * * * * * * * elimination  * * * * * * * * * * * * * * *
+**
+**  Over fields only. Over Integers mod n for composite n, the methods try
+**  the next method, so that the generic code behaves as before (R4 (e) is
+**  open); the field test is the prime flag of the context. Scratch is a
+**  kernel buffer, allocated before any view (D5). Interrupts are handled
+**  as for the products; every run starts afresh from M.
+*/
+
+// As CELLS_OFFSET: 8-byte aligned relative to the bag on every platform
+enum { SCRATCH_OFFSET = 8 };
+
+static Obj NewScratch(size_t bytes)
+{
+    return NewKernelBuffer(SCRATCH_OFFSET + bytes);
+}
+
+static inline void * SCRATCH(Obj buf)
+{
+    return (char *)ADDR_OBJ(buf) + SCRATCH_OFFSET;
+}
+
+static BOOL OverField(Obj M)
+{
+    return FIELD(TDATA(M))->prime;
+}
+
+enum { ELIM_RANK, ELIM_DET, ELIM_INV };
+
+// Elimination op on M, with the scratch buf and, for ELIM_INV, the result
+// res; returns the status
+static int
+Eliminate(int op, Obj M, Obj buf, Obj res, uint32_t * rank, uint64_t * det)
+{
+    packmat_poll poll = PollInterrupt;
+    for (;;) {
+        const packmat_mat m = MAT_VIEW(M);
+        int               st;
+        switch (op) {
+        case ELIM_RANK:
+            st = packmat_rank(m, rank, SCRATCH(buf), poll, 0);
+            break;
+        case ELIM_DET:
+            st = packmat_determinant(m, det, SCRATCH(buf), poll, 0);
+            break;
+        default:
+            st = packmat_inverse(MAT_VIEW(res), m, SCRATCH(buf), poll, 0);
+        }
+        if (st != PACKMAT_INTERRUPTED)
+            return st;
+        if (!TakeInterrupt())
+            poll = 0;
+    }
+}
+
+static Obj FuncPACKMAT_RANK(Obj self, Obj M)
+{
+    RequirePackedMat("RankMat", M);
+    if (!OverField(M))
+        return TRY_NEXT_METHOD;
+    const uint32_t * d = CONST_DIMS(M);
+    Obj buf = NewScratch(packmat_rank_scratch(FIELD(TDATA(M)), d[0], d[1]));
+    uint32_t rank;
+    Eliminate(ELIM_RANK, M, buf, 0, &rank, 0);
+    return INTOBJ_INT(rank);
+}
+
+static Obj FuncPACKMAT_DETERMINANT(Obj self, Obj M)
+{
+    RequirePackedMat("DeterminantMat", M);
+    if (!OverField(M))
+        return TRY_NEXT_METHOD;
+    const uint32_t n = CONST_DIMS(M)[0];
+    if (CONST_DIMS(M)[1] != n)
+        ErrorMayQuit("DeterminantMat: <mat> must be a nonempty square matrix",
+                     0, 0);
+    Obj buf = NewScratch(packmat_determinant_scratch(FIELD(TDATA(M)), n));
+    uint64_t det;
+    Eliminate(ELIM_DET, M, buf, 0, 0, &det);
+    return EntryObj(TDATA(M), det);
+}
+
+// M^-1 with mutability RES_*, or fail
+static Obj InverseMat(const char * funcname, Obj M, int res)
+{
+    RequirePackedMat(funcname, M);
+    if (!OverField(M))
+        return TRY_NEXT_METHOD;
+    const uint32_t * d = CONST_DIMS(M);
+    if (d[0] != d[1])
+        ErrorMayQuit("Matrix INV: <mat> must be square (not %d by %d)",
+                     (Int)d[0], (Int)d[1]);
+    const BOOL mut = res == RES_SAME ? IsMutablePacked(M) : res == RES_MUT;
+    Obj inv = NewPackedMat(ResultType(TDATA(M), TRUE, mut), d[0], d[0]);
+    Obj buf = NewScratch(packmat_inverse_scratch(FIELD(TDATA(M)), d[0]));
+    if (Eliminate(ELIM_INV, M, buf, inv, 0, 0) == PACKMAT_SINGULAR)
+        return Fail;
+    return inv;
+}
+
+static Obj FuncPACKMAT_INVERSE_MUT(Obj self, Obj M)
+{
+    return InverseMat("InverseMutable", M, RES_MUT);
+}
+
+static Obj FuncPACKMAT_INVERSE_IMM(Obj self, Obj M)
+{
+    return InverseMat("InverseImmutable", M, RES_IMM);
+}
+
+static Obj FuncPACKMAT_INVERSE_SAMEMUT(Obj self, Obj M)
+{
+    return InverseMat("InverseSameMutability", M, RES_SAME);
+}
+
+
+/****************************************************************************
+**
 *F * * * * * * * * * * * * * * * * Randomize  * * * * * * * * * * * * * * * *
 **
 **  The cells take k residues at a time from one random integer in
@@ -2085,6 +2203,11 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_2ARGS(PACKMAT_VEC_MUL_MAT, v, M),
     GVAR_FUNC_2ARGS(PACKMAT_MAT_MUL_VEC, M, v),
     GVAR_FUNC_2ARGS(PACKMAT_KRONECKER, a, b),
+    GVAR_FUNC_1ARGS(PACKMAT_RANK, M),
+    GVAR_FUNC_1ARGS(PACKMAT_DETERMINANT, M),
+    GVAR_FUNC_1ARGS(PACKMAT_INVERSE_MUT, M),
+    GVAR_FUNC_1ARGS(PACKMAT_INVERSE_IMM, M),
+    GVAR_FUNC_1ARGS(PACKMAT_INVERSE_SAMEMUT, M),
     GVAR_FUNC_1ARGS(PACKMAT_RANDOM_RANGE, obj),
     GVAR_FUNC_3ARGS(PACKMAT_SET_RANDOM, obj, list, k),
     { 0, 0, 0, 0, 0 }
