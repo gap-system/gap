@@ -660,10 +660,12 @@ test_product(const packmat_field * f, uint32_t m, uint32_t k, uint32_t nc)
 
     const ref::Mat AB = ref::product(n, A, B);
     Buf            d(words(f, m, nc));
+    scramble(d);
     CHECK(packmat_mul(d.view(f, m, nc), va, vb, 0, 0) == PACKMAT_OK);
     CHECK(holds(f, d, AB));
     Poller p = { 0, 0 };
     Buf    e(words(f, m, nc));
+    scramble(e);
     CHECK(packmat_mul(e.view(f, m, nc), va, vb, count_poll, &p) ==
           PACKMAT_OK);
     CHECK(holds(f, e, AB));
@@ -788,6 +790,10 @@ static void test_interrupts()
     test_interrupt(G.f, VEC_MUL_MAT, 1, 5000, 5000, 5000);
     test_interrupt(G.f, MAT_MUL_VEC, 100000, 64, 1, 64);
     test_interrupt(G.f, KRONECKER, 64, 64, 100, 1);
+    // both factors' rows share words, with lanes of either factor's width
+    test_interrupt(G.f, MUL, 100000, 20, 20, 20);
+    test_interrupt(G.f, MUL, 40000, 30, 30, 7);
+    test_interrupt(G.f, MUL, 40000, 7, 7, 30);
     test_interrupt(M.f, MUL, 64, 64, 64, 64);
 
     // with and without Shoup, prime and composite
@@ -918,11 +924,23 @@ static void test_poll_spacing()
                       &p) == PACKMAT_OK);
     CHECK(d == vector<uint64_t>(d.size(), 0));
     CHECK(p.calls >= a.size() / POLL_WORDS);
+
+    // a zero 2^22 x 1 matrix over GF(2) times [1]: 64 rows per word
+    const uint32_t   tall = 1 << 22;
+    vector<uint64_t> z(words(G.f, tall, 1)), e(z.size(), ~0ull);
+    uint64_t         one = 1;
+    Poller           q = { 0, 0 };
+    CHECK(packmat_mul(packmat_mat_view(G.f, &e[0], tall, 1),
+                      packmat_mat_view(G.f, &z[0], tall, 1),
+                      packmat_mat_view(G.f, &one, 1, 1), count_poll,
+                      &q) == PACKMAT_OK);
+    CHECK(e == z);
+    CHECK(q.calls >= z.size() / POLL_WORDS);
 }
 
 /****************************************************************************
 **
-**  GF2 transposition
+**  GF2 transposition, and products of factors whose rows share words
 */
 
 // 0..70 and 127..129: every number of rows per word, on both sides of
@@ -964,6 +982,26 @@ static void test_gf2_transposes()
         test_gf2_transpose(x, y);
         test_gf2_transpose(t % 2 ? s : l, t % 2 ? l : s);
     }
+}
+
+// a.ncols and b.ncols up to 34, any rows
+static void test_gf2_products()
+{
+    const vector<uint32_t> dims = gf2_dims();
+    Field                  G(PACKMAT_GF2, 2, 0);
+    for (uint32_t k = 0; k <= 34; k++)
+        for (uint32_t n = 0; n <= 34; n++)
+            test_product(G.f, dims[rnd() % dims.size()], k, n);
+    const uint32_t shapes[][2] = { { 1, 1 },   { 1, 32 },  { 32, 1 },
+                                   { 8, 8 },   { 20, 20 }, { 21, 22 },
+                                   { 22, 21 }, { 32, 32 }, { 3, 17 },
+                                   { 17, 3 },  { 33, 20 }, { 20, 33 } };
+    for (size_t x = 0; x < sizeof(shapes) / sizeof(shapes[0]); x++)
+        for (size_t m = 0; m < dims.size(); m++)
+            test_product(G.f, dims[m], shapes[x][0], shapes[x][1]);
+    for (int t = 0; t < 8; t++)
+        test_product(G.f, (uint32_t)(rnd() % 2000),
+                     1 + (uint32_t)(rnd() % 32), 1 + (uint32_t)(rnd() % 32));
 }
 
 /****************************************************************************
@@ -1039,6 +1077,7 @@ void test_ops()
     }
 
     test_gf2_transposes();
+    test_gf2_products();
     test_interrupts();
     test_poll_spacing();
     test_huge_vector();

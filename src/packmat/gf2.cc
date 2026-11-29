@@ -139,6 +139,58 @@ struct Gf2 {
         return popcount64(x) & 1;
     }
 
+    // If both factors have at most 32 columns, their rows share words. A
+    // group of g rows of a or d is a word of g lanes of w = max(a.ncols,
+    // b.ncols) bits, row l in lane l: the storage words of a factor with
+    // w columns, else repacked. Bit t of every lane of a, spread over the
+    // low b.ncols bits of its lane, masks row t of b copied into every
+    // lane, so a word of d takes a.ncols steps without branches.
+    static int
+    tiny_product(packmat_mat d, packmat_mat a, packmat_mat b, Poll & p)
+    {
+        const uint32_t k = a.ncols, n = b.ncols;
+        const uint32_t w = k > n ? k : n;
+        const uint32_t g = 64 / w;
+        const uint64_t bmask = bit_range(0, n);
+        // bit 0 of every lane
+        const uint64_t lanes = bit_range(0, g * w) / bit_range(0, w);
+
+        uint64_t   brow[32];
+        LaneReader rb(b, 0);
+        for (uint32_t t = 0; t < k; t++)
+            brow[t] = rb.next() * lanes;
+
+        LaneReader ra(a, 0);
+        LaneWriter wd(d);
+        size_t     word = 0;
+        for (uint64_t i0 = 0; i0 < a.nrows; i0 += g, word++) {
+            const uint64_t left = a.nrows - i0;
+            const uint32_t rows = left < g ? (uint32_t)left : g;
+            uint64_t       x = 0;
+            if (k == w)
+                x = a.w[word];
+            else
+                for (uint32_t l = 0; l < rows; l++)
+                    x |= ra.next() << (l * w);
+
+            uint64_t acc = 0;
+            for (uint32_t t = 0; t < k; t++)
+                acc ^= (((x >> t) & lanes) * bmask) & brow[t];
+
+            if (n == w)
+                d.w[word] = acc;
+            else
+                for (uint32_t l = 0; l < rows; l++)
+                    wd.put((acc >> (l * w)) & bmask);
+            if (p.tick(1 + k)) {
+                Generic<Gf2>::zero(d);
+                return PACKMAT_INTERRUPTED;
+            }
+        }
+        wd.flush();
+        return PACKMAT_OK;
+    }
+
     // Row i of d is the XOR of the rows k of b with a[i,k] = 1. If rows
     // of b share words, they are at most 32 bits and add up in a register.
     static int product(packmat_mat  d,
@@ -147,8 +199,12 @@ struct Gf2 {
                        packmat_poll poll,
                        void *       data)
     {
-        Generic<Gf2>::zero(d);
         Poll p(poll, data);
+        // a single row is faster through its set bits
+        if (a.nrows > 1 && layout_rpw(64, a.ncols) > 1 &&
+            layout_rpw(64, b.ncols) > 1)
+            return tiny_product(d, a, b, p);
+        Generic<Gf2>::zero(d);
         if (p.tick(num_words(d)))
             return PACKMAT_INTERRUPTED;
         const uint32_t n = b.ncols;
