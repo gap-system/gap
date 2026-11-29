@@ -49,7 +49,7 @@
 **    allows it ("dst may be a": dst.w == a.w).
 **  - Dimensions are uint32_t; the caller checks that sizes fit in memory.
 **  - A routine that needs scratch memory takes `void *scratch`, sized in
-**    bytes by `size_t packmat_<op>_scratch(...)`. No routine needs it yet.
+**    bytes by `size_t packmat_<op>_scratch(...)`; the result may be 0.
 **  - Debug builds (PACKMAT_DEBUG or GAP_KERNEL_DEBUG defined) assert the
 **    preconditions they can check.
 **
@@ -92,6 +92,7 @@ enum {
     PACKMAT_INVALID = 2,        // kind, modulus or options do not fit
     PACKMAT_ZERO = 3,           // the vector is zero
     PACKMAT_INTERRUPTED = 4,    // the poll callback asked to stop
+    PACKMAT_SINGULAR = 5,       // the matrix has no inverse
 };
 
 // Field context: plain data, so that it can live in a GAP bag and survive
@@ -106,6 +107,8 @@ typedef struct packmat_field {
     uint64_t ninv;      // Moeller-Granlund preinverse of n << norm
     uint32_t norm;      // leading zero bits of n
     uint32_t ranked;    // 1 if a rank table follows
+    uint32_t prime;     // 1 if n is prime, else 0
+    uint32_t unused;    // 0
 } packmat_field;
 
 /****************************************************************************
@@ -411,6 +414,76 @@ int packmat_kronecker(packmat_mat  dst,
                       packmat_mat  b,
                       packmat_poll poll,
                       void *       data);
+
+/****************************************************************************
+**
+**  Elimination, row by row, over prime n only: the caller checks f->prime,
+**  and debug builds assert it. The routines poll as the products do and
+**  return PACKMAT_INTERRUPTED if asked to stop.
+*/
+
+// Flags of packmat_echelon
+enum {
+    PACKMAT_ECHELON_REDUCED = 1,    // also clear the entries above pivots
+};
+
+// Bytes of scratch for packmat_echelon
+size_t packmat_echelon_scratch(const packmat_field * f,
+                               uint32_t              nrows,
+                               uint32_t              ncols);
+
+// Row echelon form of m, in place: afterwards row i < rank has a 1 in
+// column pivots[i], zeros left of it and, below it, zeros in that column
+// (with PACKMAT_ECHELON_REDUCED, also above it); pivots increase, and rows
+// from rank on are zero. Each pivot row is the first row at or below the
+// current one with a nonzero entry in the column, swapped up.
+//
+// The same row operations (swaps, scaling by a unit, adding a multiple of
+// one row to another) are applied to *t if t is not NULL: a matrix with
+// m.nrows rows, disjoint from m. A t that starts as the identity ends as
+// T with T * m(before) = m(after).
+//
+// Outputs, each unless NULL: pivots[0..rank), room for min(nrows, ncols);
+// *rank; *det, the determinant of m before the call, for square m only.
+//
+// Returns PACKMAT_OK, or PACKMAT_INTERRUPTED after a whole row operation:
+// T * m(before) = m(after) still holds, and the outputs are undefined.
+int packmat_echelon(packmat_mat   m,
+                    packmat_mat * t,
+                    unsigned      flags,
+                    uint32_t *    pivots,
+                    uint32_t *    rank,
+                    uint64_t *    det,
+                    void *        scratch,
+                    packmat_poll  poll,
+                    void *        data);
+
+// *rank = the rank of a; a is unchanged.
+size_t
+packmat_rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols);
+int packmat_rank(packmat_mat  a,
+                 uint32_t *   rank,
+                 void *       scratch,
+                 packmat_poll poll,
+                 void *       data);
+
+// *det = the determinant of the square matrix a; 1 for 0 x 0.
+size_t packmat_determinant_scratch(const packmat_field * f, uint32_t n);
+int    packmat_determinant(packmat_mat  a,
+                           uint64_t *   det,
+                           void *       scratch,
+                           packmat_poll poll,
+                           void *       data);
+
+// dst = a^-1, for square a; dst need not be initialised and may not
+// overlap a. PACKMAT_SINGULAR if a has no inverse: then, as after an
+// interrupt, dst holds some valid matrix.
+size_t packmat_inverse_scratch(const packmat_field * f, uint32_t n);
+int    packmat_inverse(packmat_mat  dst,
+                       packmat_mat  a,
+                       void *       scratch,
+                       packmat_poll poll,
+                       void *       data);
 
 /****************************************************************************
 **

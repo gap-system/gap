@@ -225,6 +225,48 @@ static void zmod7_rows(void)
     free(g);
 }
 
+// Elimination over GF(7), which needs a prime modulus. The caller sizes
+// and provides the scratch memory.
+static void gf7_elimination(void)
+{
+    packmat_field * f = new_field(7, 0);
+    CHECK(f->prime == 1);
+    const packmat_mat a = new_matrix(f, 2, 2);
+    packmat_mat_set(a, 0, 0, 1);    // a = [[1, 2], [3, 4]], det -2 = 5
+    packmat_mat_set(a, 0, 1, 2);
+    packmat_mat_set(a, 1, 0, 3);
+    packmat_mat_set(a, 1, 1, 4);
+
+    void *   scratch = malloc(packmat_determinant_scratch(f, 2));
+    uint64_t det;
+    CHECK(scratch != NULL);
+    CHECK(packmat_determinant(a, &det, scratch, 0, 0) == PACKMAT_OK);
+    CHECK(det == 5);
+    free(scratch);
+
+    // a^-1 = [[-2, 1], [3/2, -1/2]] = [[5, 1], [5, 3]] mod 7
+    const packmat_mat b = new_matrix(f, 2, 2);
+    scratch = malloc(packmat_inverse_scratch(f, 2));
+    CHECK(scratch != NULL);
+    CHECK(packmat_inverse(b, a, scratch, 0, 0) == PACKMAT_OK);
+    CHECK(packmat_mat_get(b, 0, 0) == 5 && packmat_mat_get(b, 0, 1) == 1);
+    CHECK(packmat_mat_get(b, 1, 0) == 5 && packmat_mat_get(b, 1, 1) == 3);
+
+    // in place: row 1 becomes zero, so the rank is 1
+    packmat_mat_set(a, 1, 0, 2);    // a = [[1, 2], [2, 4]]
+    uint32_t rank, pivots[2];
+    CHECK(packmat_echelon_scratch(f, 2, 2) == 0);
+    CHECK(packmat_echelon(a, 0, 0, pivots, &rank, 0, scratch, 0, 0) ==
+          PACKMAT_OK);
+    CHECK(rank == 1 && pivots[0] == 0 && packmat_mat_get(a, 1, 1) == 0);
+    CHECK(packmat_inverse(b, a, scratch, 0, 0) == PACKMAT_SINGULAR);
+
+    free(scratch);
+    free(a.w);
+    free(b.w);
+    free(f);
+}
+
 int main(void)
 {
     gf2_matrix();
@@ -233,6 +275,7 @@ int main(void)
     gf2_vector();
     residues();
     zmod7_rows();
+    gf7_elimination();
     printf("packmat example: ok\n");
     return 0;
 }

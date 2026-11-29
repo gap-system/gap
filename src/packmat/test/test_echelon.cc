@@ -1,0 +1,602 @@
+/****************************************************************************
+**
+**  This file is part of GAP, a system for computational discrete algebra.
+**
+**  Copyright of GAP belongs to its developers, whose names are too numerous
+**  to list here. Please refer to the COPYRIGHT file for details.
+**
+**  SPDX-License-Identifier: GPL-2.0-or-later
+**
+**  Unit tests of the elimination routines of packmat.h and of the prime
+**  flag of contexts, against a reference elimination with the core's pivot
+**  rule. Inverses by Fermat, determinants of small matrices by Laplace
+**  expansion, and T * A = M by ref::product check it independently.
+*/
+
+#include "common.h"
+
+using std::vector;
+
+namespace {
+
+// 13 primes from 2 to 2^64 - 59, at the boundaries of the M64 code paths
+// clang-format off
+const uint64_t PRIMES[] = {
+    2, 3, 5, 7, 257, 65521, 65537,
+    (1ull << 31) - 1,
+    (1ull << 32) + 15,
+    (1ull << 61) - 1,
+    TWO63 - 25,          // largest prime below 2^63: Shoup
+    TWO63 + 29,          // no Shoup
+    ~0ull - 58,          // 2^64 - 59
+};
+// clang-format on
+const size_t NUM_PRIMES = sizeof(PRIMES) / sizeof(PRIMES[0]);
+
+size_t words(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    return (size_t)packmat_matrix_words(f, nrows, ncols);
+}
+
+packmat_mat load(const packmat_field * f, Buf & b, const ref::Mat & m)
+{
+    fill(f, b, m);
+    return b.view(f, m.nrows, m.ncols);
+}
+
+// b holds exactly m, its guard words are intact, and invariants hold
+bool holds(const packmat_field * f, Buf & b, const ref::Mat & m)
+{
+    return b.same(ref::pack(m, f->bits)) && b.guards_ok() &&
+           packmat_check_invariants(b.view(f, m.nrows, m.ncols));
+}
+
+// Scratch of `bytes` bytes, at least one word so that data() is valid
+struct Scratch {
+    Buf b;
+    explicit Scratch(size_t bytes) : b((bytes + 7) / 8)
+    {
+    }
+    void * data()
+    {
+        return b.data();
+    }
+};
+
+/****************************************************************************
+**
+**  Reference
+*/
+
+uint64_t ref_pow(uint64_t n, uint64_t a, uint64_t e)
+{
+    uint64_t r = 1 % n;
+    for (; e; e >>= 1) {
+        if (e & 1)
+            r = ref::mul(n, r, a);
+        a = ref::mul(n, a, a);
+    }
+    return r;
+}
+
+// a^-1 for prime n
+uint64_t ref_inv(uint64_t n, uint64_t a)
+{
+    return ref_pow(n, a, n - 2);
+}
+
+bool ref_is_prime(uint64_t n)
+{
+    if (n < 2)
+        return false;
+    for (uint64_t d = 2; d * d <= n; d++)
+        if (n % d == 0)
+            return false;
+    return true;
+}
+
+struct Echelon {
+    ref::Mat         m, t;
+    vector<uint32_t> pivots;
+    uint64_t         det;    // for square m
+
+    Echelon(const ref::Mat & a)
+        : m(a), t(ref::identity(a.nrows, a.nrows)), det(0)
+    {
+    }
+};
+
+void add_row(uint64_t n, ref::Mat & m, uint32_t k, uint32_t r, uint64_t s)
+{
+    for (uint32_t j = 0; j < m.ncols; j++)
+        m.at(k, j) = ref::add(n, m.at(k, j), ref::mul(n, s, m.at(r, j)));
+}
+
+void scale_row(uint64_t n, ref::Mat & m, uint32_t r, uint64_t s)
+{
+    for (uint32_t j = 0; j < m.ncols; j++)
+        m.at(r, j) = ref::mul(n, s, m.at(r, j));
+}
+
+// The core's rule, entry by entry
+Echelon ref_echelon(uint64_t n, const ref::Mat & a, bool reduced)
+{
+    Echelon        e(a);
+    const uint32_t nr = a.nrows, nc = a.ncols;
+    uint32_t       r = 0;
+    uint64_t       d = 1;
+    bool           odd = false;
+    for (uint32_t c = 0; c < nc && r < nr; c++) {
+        uint32_t i = r;
+        while (i < nr && e.m.at(i, c) == 0)
+            i++;
+        if (i == nr)
+            continue;
+        if (i != r) {
+            ref::swap_rows(e.m, i, r);
+            ref::swap_rows(e.t, i, r);
+            odd = !odd;
+        }
+        const uint64_t x = e.m.at(r, c), inv = ref_inv(n, x);
+        d = ref::mul(n, d, x);
+        scale_row(n, e.m, r, inv);
+        scale_row(n, e.t, r, inv);
+        for (uint32_t k = reduced ? 0 : r + 1; k < nr; k++) {
+            if (k == r || e.m.at(k, c) == 0)
+                continue;
+            const uint64_t s = ref::neg(n, e.m.at(k, c));
+            add_row(n, e.m, k, r, s);
+            add_row(n, e.t, k, r, s);
+        }
+        e.pivots.push_back(c);
+        r++;
+    }
+    e.det = r < nr ? 0 : odd ? ref::neg(n, d) : d;
+    return e;
+}
+
+// Laplace expansion along row 0, for small square matrices
+uint64_t laplace(uint64_t n, const ref::Mat & a)
+{
+    const uint32_t k = a.nrows;
+    if (k == 0)
+        return 1 % n;
+    uint64_t det = 0;
+    for (uint32_t j = 0; j < k; j++) {
+        if (a.at(0, j) == 0)
+            continue;
+        ref::Mat minor(k - 1, k - 1);
+        for (uint32_t i = 1; i < k; i++)
+            for (uint32_t c = 0, cc = 0; c < k; c++)
+                if (c != j)
+                    minor.at(i - 1, cc++) = a.at(i, c);
+        const uint64_t x = ref::mul(n, a.at(0, j), laplace(n, minor));
+        det = j % 2 ? ref::sub(n, det, x) : ref::add(n, det, x);
+    }
+    return det;
+}
+
+// Row echelon shape with the given pivots: normed pivots, zeros left of
+// them and below them (with `reduced`, also above), zero rows after
+bool echelon_shape(const ref::Mat &         m,
+                   const vector<uint32_t> & pivots,
+                   bool                     reduced)
+{
+    for (size_t r = 0; r < pivots.size(); r++) {
+        if (r > 0 && pivots[r] <= pivots[r - 1])
+            return false;
+        if (m.at((uint32_t)r, pivots[r]) != 1)
+            return false;
+        for (uint32_t j = 0; j < pivots[r]; j++)
+            if (m.at((uint32_t)r, j) != 0)
+                return false;
+        for (uint32_t k = 0; k < m.nrows; k++)
+            if (k != r && (k > r || reduced) && m.at(k, pivots[r]) != 0)
+                return false;
+    }
+    for (uint32_t k = (uint32_t)pivots.size(); k < m.nrows; k++)
+        for (uint32_t j = 0; j < m.ncols; j++)
+            if (m.at(k, j) != 0)
+                return false;
+    return true;
+}
+
+ref::Mat unpack(packmat_mat v)
+{
+    ref::Mat m(v.nrows, v.ncols);
+    for (uint32_t i = 0; i < v.nrows; i++)
+        for (uint32_t j = 0; j < v.ncols; j++)
+            m.at(i, j) = packmat_mat_get(v, i, j);
+    return m;
+}
+
+/****************************************************************************
+**
+**  Inputs
+*/
+
+enum {
+    RANDOM,
+    LOW_RANK,
+    ZERO,
+    IDENTITY,
+    PERMUTATION,    // square only
+    DEPENDENT,      // square, last row the sum of the first two
+    TRIANGULAR,     // square, upper triangular
+    NUM_INPUTS
+};
+
+ref::Mat input(uint64_t n, int kind, uint32_t nr, uint32_t nc)
+{
+    switch (kind) {
+    case RANDOM:
+        return random_mat(n, nr, nc);
+    case LOW_RANK: {
+        const uint32_t k = (nr < nc ? nr : nc) / 2;
+        return ref::product(n, random_mat(n, nr, k), random_mat(n, k, nc));
+    }
+    case ZERO:
+        return ref::Mat(nr, nc);
+    case IDENTITY:
+        return ref::identity(nr, nc);
+    case PERMUTATION: {
+        vector<uint32_t> p(nr);
+        for (uint32_t i = 0; i < nr; i++)
+            p[i] = i;
+        for (uint32_t i = nr; i > 1; i--) {
+            const uint32_t j = (uint32_t)(rnd() % i);
+            const uint32_t x = p[i - 1];
+            p[i - 1] = p[j];
+            p[j] = x;
+        }
+        ref::Mat m(nr, nc);
+        for (uint32_t i = 0; i < nr; i++)
+            m.at(i, p[i]) = 1;
+        return m;
+    }
+    case DEPENDENT: {
+        ref::Mat m = random_mat(n, nr, nc);
+        if (nr >= 3)
+            for (uint32_t j = 0; j < nc; j++)
+                m.at(nr - 1, j) = ref::add(n, m.at(0, j), m.at(1, j));
+        return m;
+    }
+    default: {
+        ref::Mat m = random_mat(n, nr, nc);
+        for (uint32_t i = 0; i < nr; i++)
+            for (uint32_t j = 0; j < i && j < nc; j++)
+                m.at(i, j) = 0;
+        return m;
+    }
+    }
+}
+
+/****************************************************************************
+**
+**  One input: every routine against the reference
+*/
+
+void test_echelon_on(const packmat_field * f, const ref::Mat & A, int kind)
+{
+    const uint64_t n = f->n;
+    const uint32_t nr = A.nrows, nc = A.ncols;
+    snprintf(where, sizeof(where), "echelon: kind %u, n = %llu, %u x %u, %d",
+             f->kind, (unsigned long long)n, nr, nc, kind);
+    const bool     square = nr == nc;
+    const uint32_t dmin = nr < nc ? nr : nc;
+
+    for (int reduced = 0; reduced < 2; reduced++) {
+        const Echelon e = ref_echelon(n, A, reduced);
+        CHECK(echelon_shape(e.m, e.pivots, reduced));
+        CHECK(ref::product(n, e.t, A).e == e.m.e);
+
+        // with transformation, pivots, rank and determinant
+        Buf              m(words(f, nr, nc)), t(words(f, nr, nr));
+        packmat_mat      vm = load(f, m, A);
+        packmat_mat      vt = load(f, t, ref::identity(nr, nr));
+        vector<uint32_t> piv(dmin + 1, ~0u);
+        uint32_t         rank = ~0u;
+        uint64_t         det = ~0ull;
+        const unsigned   flags = reduced ? PACKMAT_ECHELON_REDUCED : 0;
+        Scratch          s(packmat_echelon_scratch(f, nr, nc));
+        CHECK(packmat_echelon(vm, &vt, flags, &piv[0], &rank,
+                              square ? &det : 0, s.data(), 0,
+                              0) == PACKMAT_OK);
+        CHECK(holds(f, m, e.m) && holds(f, t, e.t));
+        CHECK(rank == e.pivots.size());
+        CHECK(piv[dmin] == ~0u);
+        for (size_t r = 0; r < e.pivots.size() && r < dmin; r++)
+            CHECK(piv[r] == e.pivots[r]);
+        if (square)
+            CHECK(det == e.det);
+
+        // without outputs
+        Buf m2(words(f, nr, nc));
+        CHECK(packmat_echelon(load(f, m2, A), 0, flags, 0, 0, 0, s.data(), 0,
+                              0) == PACKMAT_OK);
+        CHECK(holds(f, m2, e.m));
+
+        // a transformation of other widths gets the same operations
+        const uint32_t widths[] = { 1, 5, 33 };
+        for (uint32_t w : widths) {
+            const ref::Mat X = random_mat(n, nr, w);
+            Buf            m3(words(f, nr, nc)), x(words(f, nr, w));
+            packmat_mat    vx = load(f, x, X);
+            CHECK(packmat_echelon(load(f, m3, A), &vx, flags, 0, 0, 0,
+                                  s.data(), 0, 0) == PACKMAT_OK);
+            CHECK(holds(f, m3, e.m) && holds(f, x, ref::product(n, e.t, X)));
+        }
+
+        if (!reduced)
+            continue;
+
+        // the wrappers leave a unchanged
+        Buf               a(words(f, nr, nc));
+        const packmat_mat va = load(f, a, A);
+        Scratch           rs(packmat_rank_scratch(f, nr, nc));
+        rank = ~0u;
+        CHECK(packmat_rank(va, &rank, rs.data(), 0, 0) == PACKMAT_OK);
+        CHECK(rank == e.pivots.size() && holds(f, a, A));
+        if (!square)
+            continue;
+
+        Scratch ds(packmat_determinant_scratch(f, nr));
+        det = ~0ull;
+        CHECK(packmat_determinant(va, &det, ds.data(), 0, 0) == PACKMAT_OK);
+        CHECK(det == e.det && holds(f, a, A));
+        if (nr <= 5)
+            CHECK(det == laplace(n, A));
+        if (kind == TRIANGULAR) {
+            uint64_t p = 1 % n;
+            for (uint32_t i = 0; i < nr; i++)
+                p = ref::mul(n, p, A.at(i, i));
+            CHECK(det == p);
+        }
+
+        Scratch   is(packmat_inverse_scratch(f, nr));
+        Buf       d(words(f, nr, nr));
+        const int st =
+            packmat_inverse(d.view(f, nr, nr), va, is.data(), 0, 0);
+        CHECK(holds(f, a, A));
+        if (rank < nr) {
+            CHECK(st == PACKMAT_SINGULAR && det == 0);
+            CHECK(packmat_check_invariants(d.view(f, nr, nr)) &&
+                  d.guards_ok());
+            continue;
+        }
+        CHECK(st == PACKMAT_OK && holds(f, d, e.t));
+        CHECK(ref::is_identity(ref::product(n, e.t, A)));
+    }
+}
+
+void test_shapes(const packmat_field * f,
+                 const uint32_t *      rows,
+                 size_t                nrows,
+                 const uint32_t *      cols,
+                 size_t                ncols)
+{
+    for (size_t r = 0; r < nrows; r++)
+        for (size_t c = 0; c < ncols; c++)
+            for (int kind = 0; kind < NUM_INPUTS; kind++) {
+                if (kind >= PERMUTATION && rows[r] != cols[c])
+                    continue;
+                test_echelon_on(f, input(f->n, kind, rows[r], cols[c]), kind);
+            }
+}
+
+/****************************************************************************
+**
+**  Prime flag
+*/
+
+void test_prime_flag()
+{
+    // composites that fool Miller-Rabin to the first bases: 3215031751 to
+    // 2, 3, 5, 7; 3825123056546413051 to the primes up to 23
+    // clang-format off
+    const uint64_t composite[] = {
+        4, 6, 9, 25, 561, 1373653, 3215031751ull, 3825123056546413051ull,
+        65537ull * 65537, 4294967291ull * 4294967291ull,
+        ~0ull, TWO63, (1ull << 61) + 1, 37 * 41,
+    };
+    const uint64_t prime[] = {
+        2, 3, 37, 41, 65537, 4294967291ull, (1ull << 61) - 1,
+    };
+    // clang-format on
+    for (uint64_t n : composite) {
+        snprintf(where, sizeof(where), "prime flag, n = %llu",
+                 (unsigned long long)n);
+        Field F(PACKMAT_M64, n, 0);
+        CHECK(F.f->prime == 0 && packmat_field_check(F.f));
+    }
+    for (uint64_t n : prime) {
+        snprintf(where, sizeof(where), "prime flag, n = %llu",
+                 (unsigned long long)n);
+        Field F(PACKMAT_M64, n, 0);
+        CHECK(F.f->prime == 1 && packmat_field_check(F.f));
+    }
+    for (size_t k = 0; k < NUM_PRIMES; k++) {
+        snprintf(where, sizeof(where), "prime flag, n = %llu",
+                 (unsigned long long)PRIMES[k]);
+        Field F(PACKMAT_M64, PRIMES[k], 0);
+        CHECK(F.f->prime == 1);
+    }
+    for (size_t k = 0; k < NUM_MODULI; k++) {
+        const uint64_t n = MODULI[k];
+        snprintf(where, sizeof(where), "prime flag, n = %llu",
+                 (unsigned long long)n);
+        Field F(PACKMAT_M64, n, 0);
+        if (n < (1ull << 32))
+            CHECK(F.f->prime == ref_is_prime(n));
+    }
+    for (uint64_t n = 2; n < 3000; n++) {
+        snprintf(where, sizeof(where), "prime flag, n = %llu",
+                 (unsigned long long)n);
+        Field F(PACKMAT_M64, n, 0);
+        CHECK(F.f->prime == ref_is_prime(n));
+    }
+    Field G(PACKMAT_GF2, 2, 0);
+    CHECK(G.f->prime == 1);
+
+    // corrupted flags
+    packmat_field h = *G.f;
+    h.prime = 0;
+    CHECK(!packmat_field_check(&h));
+    h.prime = 1;
+    h.unused = 1;
+    CHECK(!packmat_field_check(&h));
+}
+
+/****************************************************************************
+**
+**  Interruption: stopping at poll 1, 2, half way and the last poll
+*/
+
+struct Poller {
+    unsigned calls, stop;
+};
+
+int count_poll(void * data)
+{
+    Poller * p = static_cast<Poller *>(data);
+    p->calls++;
+    return p->stop && p->calls >= p->stop;
+}
+
+enum { ECHELON, RANK, DETERMINANT, INVERSE };
+
+// T * A = M, by the core's product
+bool transforms(const packmat_field * f, Buf & t, const ref::Mat & A, Buf & m)
+{
+    const uint32_t nr = A.nrows, nc = A.ncols;
+    Buf            a(words(f, nr, nc)), p(words(f, nr, nc));
+    CHECK(packmat_mul(p.view(f, nr, nc), t.view(f, nr, nr), load(f, a, A), 0,
+                      0) == PACKMAT_OK);
+    return packmat_equal(p.view(f, nr, nc), m.view(f, nr, nc));
+}
+
+// L * U for random unitriangular L and U, by the core's product
+ref::Mat nonsingular_mat(const packmat_field * f, uint32_t k)
+{
+    ref::Mat L = random_mat(f->n, k, k), U = random_mat(f->n, k, k);
+    for (uint32_t i = 0; i < k; i++)
+        for (uint32_t j = 0; j < k; j++) {
+            if (j >= i)
+                L.at(i, j) = i == j;
+            if (j <= i)
+                U.at(i, j) = i == j;
+        }
+    Buf l(words(f, k, k)), u(words(f, k, k)), p(words(f, k, k));
+    CHECK(packmat_mul(p.view(f, k, k), load(f, l, L), load(f, u, U), 0, 0) ==
+          PACKMAT_OK);
+    return unpack(p.view(f, k, k));
+}
+
+void test_interrupt(const packmat_field * f, int op, uint32_t k)
+{
+    snprintf(where, sizeof(where),
+             "echelon interrupt: kind %u, n = %llu, "
+             "op %d, %u x %u",
+             f->kind, (unsigned long long)f->n, op, k, k);
+    const ref::Mat    A = op == RANK || op == ECHELON ? random_mat(f->n, k, k)
+                                                      : nonsingular_mat(f, k);
+    Buf               a(words(f, k, k)), m(words(f, k, k)), t(words(f, k, k));
+    const packmat_mat va = load(f, a, A);
+    size_t            bytes = packmat_rank_scratch(f, k, k);
+    if (bytes < packmat_determinant_scratch(f, k))
+        bytes = packmat_determinant_scratch(f, k);
+    if (bytes < packmat_inverse_scratch(f, k))
+        bytes = packmat_inverse_scratch(f, k);
+    Scratch s(bytes);
+
+    unsigned polls = 0;
+    uint32_t rank0 = 0;
+    uint64_t det0 = 0;
+    for (int round = 0; round < 5; round++) {
+        const unsigned stops[] = { 0, 1, 2, polls / 2, polls };
+        Poller         p = { 0, stops[round] };
+        packmat_mat    vm = load(f, m, A);
+        packmat_mat    vt = load(f, t, ref::identity(k, k));
+        uint32_t       rank = 0;
+        uint64_t       det = 0;
+        int            st;
+        switch (op) {
+        case ECHELON:
+            st = packmat_echelon(vm, &vt, PACKMAT_ECHELON_REDUCED, 0, &rank,
+                                 &det, s.data(), count_poll, &p);
+            break;
+        case RANK:
+            st = packmat_rank(va, &rank, s.data(), count_poll, &p);
+            break;
+        case DETERMINANT:
+            st = packmat_determinant(va, &det, s.data(), count_poll, &p);
+            break;
+        default:
+            st = packmat_inverse(vt, va, s.data(), count_poll, &p);
+        }
+        CHECK(holds(f, a, A) && m.guards_ok() && t.guards_ok());
+        CHECK(packmat_check_invariants(vm) && packmat_check_invariants(vt));
+        if (op == ECHELON)
+            CHECK(transforms(f, t, A, m));
+        if (round == 0) {
+            polls = p.calls;
+            rank0 = rank;
+            det0 = det;
+            CHECK(st == PACKMAT_OK && polls >= 4);
+            if (op == INVERSE) {
+                Buf q(words(f, k, k));
+                CHECK(packmat_mul(q.view(f, k, k), vt, va, 0, 0) ==
+                      PACKMAT_OK);
+                CHECK(packmat_is_identity(q.view(f, k, k)));
+            }
+            continue;
+        }
+        CHECK(st == PACKMAT_INTERRUPTED && p.calls == stops[round]);
+    }
+
+    // the results without polls
+    uint32_t rank = 0;
+    uint64_t det = 0;
+    CHECK(packmat_rank(va, &rank, s.data(), 0, 0) == PACKMAT_OK);
+    CHECK(packmat_determinant(va, &det, s.data(), 0, 0) == PACKMAT_OK);
+    if (op == ECHELON || op == RANK)
+        CHECK(rank == rank0);
+    if (op == ECHELON || op == DETERMINANT)
+        CHECK(det == det0);
+}
+
+}    // namespace
+
+void test_echelon()
+{
+    test_prime_flag();
+
+    // GF2: rows per word change at ncols 21/22 and 32/33
+    const uint32_t gf2_rows[] = { 0, 1, 2, 3, 4, 22, 33, 64, 65, 129 };
+    const uint32_t gf2_cols[] = { 0,  1,  2,  3,  21, 22, 31,
+                                  32, 33, 63, 64, 65, 129 };
+    {
+        Field G(PACKMAT_GF2, 2, 0);
+        test_shapes(G.f, gf2_rows, sizeof(gf2_rows) / sizeof(gf2_rows[0]),
+                    gf2_cols, sizeof(gf2_cols) / sizeof(gf2_cols[0]));
+    }
+
+    // M64: cpw = 1, so the shapes matter less than the moduli
+    const uint32_t m64_dims[] = { 0, 1, 2, 3, 5, 8, 17 };
+    const size_t   ndims = sizeof(m64_dims) / sizeof(m64_dims[0]);
+    for (size_t k = 0; k < NUM_PRIMES; k++) {
+        const uint64_t n = PRIMES[k];
+        Field          F(PACKMAT_M64, n, n <= 65536);
+        test_shapes(F.f, m64_dims, ndims, m64_dims, ndims);
+        const uint32_t big[] = { 40 };
+        test_shapes(F.f, big, 1, big, 1);
+    }
+
+    Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),
+        N(PACKMAT_M64, ~0ull - 58, 0);
+    for (int op = ECHELON; op <= INVERSE; op++) {
+        test_interrupt(G.f, op, 600);
+        test_interrupt(M.f, op, 100);
+        test_interrupt(N.f, op, 100);
+    }
+}

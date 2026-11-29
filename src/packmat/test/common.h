@@ -178,4 +178,7 @@ inline void fill(const packmat_field * f, Buf & b, const ref::Mat & m)
 // Defined in test_ops.cc
 void test_ops();
 
+// Defined in test_echelon.cc
+void test_echelon();
+
 #endif    // PACKMAT_TEST_COMMON_H

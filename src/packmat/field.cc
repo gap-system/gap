@@ -29,6 +29,53 @@ static int valid(int kind, uint64_t n, int ranked)
     return !ranked || n <= MAX_RANKED_N;
 }
 
+// a^e mod n
+static uint64_t pow_mod(const packmat_field & f, uint64_t a, uint64_t e)
+{
+    uint64_t r = 1;
+    while (e) {
+        if (e & 1)
+            r = mod_mul(f, r, a);
+        a = mod_mul(f, a, a);
+        e >>= 1;
+    }
+    return r;
+}
+
+// Miller-Rabin with the 12 primes up to 37 as bases, deterministic for
+// n < 3.18 * 10^23 (Y. Jiang and Y. Deng, Math. Comp. 83 (2014)). Needs
+// the reduction constants of f.
+static int is_prime(const packmat_field & f)
+{
+    static const uint64_t BASES[] = { 2,  3,  5,  7,  11, 13,
+                                      17, 19, 23, 29, 31, 37 };
+    const uint64_t        n = f.n;
+    for (uint64_t b : BASES) {
+        if (n % b == 0)
+            return n == b;
+    }
+    uint64_t d = n - 1;
+    unsigned s = 0;
+    while (d % 2 == 0) {
+        d /= 2;
+        s++;
+    }
+    for (uint64_t b : BASES) {
+        uint64_t x = pow_mod(f, b, d);
+        if (x == 1 || x == n - 1)
+            continue;
+        unsigned k = 1;
+        for (; k < s; k++) {
+            x = mod_mul(f, x, x);
+            if (x == n - 1)
+                break;
+        }
+        if (k == s)
+            return 0;
+    }
+    return 1;
+}
+
 extern "C" {
 
 int packmat_choose_kind(uint64_t n, uint32_t degree)
@@ -60,6 +107,8 @@ int packmat_field_init(packmat_field * f, int kind, uint64_t n, int ranked)
     f->norm = clz64(n);
     f->ninv = preinvert(n << f->norm);
     f->ranked = ranked ? 1 : 0;
+    f->prime = (uint32_t)is_prime(*f);
+    f->unused = 0;
     uint16_t * rank = packmat_field_rank(f);
     for (uint64_t x = 0; rank && x < n; x++)
         rank[x] = (uint16_t)x;
@@ -80,6 +129,8 @@ int packmat_field_check(const packmat_field * f)
         f->cpw != 64 / f->bits)
         return 0;
     if (f->norm != clz64(f->n) || f->ninv != preinvert(f->n << f->norm))
+        return 0;
+    if (f->prime != (uint32_t)is_prime(*f) || f->unused != 0)
         return 0;
     const uint16_t * rank = rank_table(f);
     if (!rank)
