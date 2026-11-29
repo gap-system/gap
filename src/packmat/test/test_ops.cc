@@ -36,6 +36,13 @@ static bool holds(const packmat_field * f, Buf & b, const ref::Mat & m)
            packmat_check_invariants(b.view(f, m.nrows, m.ncols));
 }
 
+// Random words in place of the guard pattern
+static void scramble(Buf & b)
+{
+    for (size_t k = 0; k < b.words; k++)
+        b.data()[k] = rnd();
+}
+
 // Rows often zero, at most two nonzero entries otherwise
 static ref::Mat sparse_mat(uint64_t n, uint32_t nrows, uint32_t ncols)
 {
@@ -915,6 +922,52 @@ static void test_poll_spacing()
 
 /****************************************************************************
 **
+**  GF2 transposition
+*/
+
+// 0..70 and 127..129: every number of rows per word, on both sides of
+// each change, and rows of one to three words
+static vector<uint32_t> gf2_dims()
+{
+    vector<uint32_t> d;
+    for (uint32_t x = 0; x <= 70; x++)
+        d.push_back(x);
+    for (uint32_t x = 127; x <= 129; x++)
+        d.push_back(x);
+    return d;
+}
+
+static void test_gf2_transpose(uint32_t nrows, uint32_t ncols)
+{
+    snprintf(where, sizeof(where), "GF2 transpose: %u x %u", nrows, ncols);
+    Field          G(PACKMAT_GF2, 2, 0);
+    const ref::Mat A = random_mat(2, nrows, ncols);
+    Buf            a(words(G.f, nrows, ncols)), t(words(G.f, ncols, nrows));
+    const packmat_mat va = load(G.f, a, A);
+    scramble(t);
+    packmat_transpose(t.view(G.f, ncols, nrows), va);
+    CHECK(holds(G.f, t, ref::transpose(A)));
+    CHECK(holds(G.f, a, A));
+}
+
+static void test_gf2_transposes()
+{
+    const vector<uint32_t> dims = gf2_dims();
+    for (size_t r = 0; r < dims.size(); r++)
+        for (size_t c = 0; c < dims.size(); c++)
+            test_gf2_transpose(dims[r], dims[c]);
+    for (int t = 0; t < 12; t++) {
+        const uint32_t x = (uint32_t)(rnd() % 1200),
+                       y = (uint32_t)(rnd() % 1200);
+        const uint32_t s = 1 + (uint32_t)(rnd() % 32),
+                       l = (uint32_t)(rnd() % 3000);
+        test_gf2_transpose(x, y);
+        test_gf2_transpose(t % 2 ? s : l, t % 2 ? l : s);
+    }
+}
+
+/****************************************************************************
+**
 **  Driver
 */
 
@@ -985,6 +1038,7 @@ void test_ops()
         test_long_sums(F.f);
     }
 
+    test_gf2_transposes();
     test_interrupts();
     test_poll_spacing();
     test_huge_vector();

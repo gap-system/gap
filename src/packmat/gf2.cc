@@ -16,6 +16,71 @@ namespace packmat {
 
 const Kernels gf2_kernels = cell_kernels<1>();
 
+/****************************************************************************
+**
+**  Rows of a matrix whose rows share words (1 <= ncols <= 32), read or
+**  written in order, a lane of ncols bits at a time
+*/
+
+struct LaneReader {
+    const uint64_t * w;
+    uint64_t         x, mask;
+    uint32_t         n, r, left;
+
+    // From row i on
+    LaneReader(packmat_mat m, uint64_t i)
+        : w(m.w + i / layout_rpw(64, m.ncols)), x(0),
+          mask(bit_range(0, m.ncols)), n(m.ncols), r(layout_rpw(64, m.ncols)),
+          left(0)
+    {
+        const uint32_t l = (uint32_t)(i % r);
+        if (l > 0) {
+            x = *w++ >> (l * n);
+            left = r - l;
+        }
+    }
+
+    uint64_t next()
+    {
+        if (left == 0) {
+            x = *w++;
+            left = r;
+        }
+        const uint64_t row = x & mask;
+        x >>= n;
+        left--;
+        return row;
+    }
+};
+
+struct LaneWriter {
+    uint64_t * w;
+    uint64_t   x;
+    uint32_t   n, r, used;
+
+    explicit LaneWriter(packmat_mat m)
+        : w(m.w), x(0), n(m.ncols), r(layout_rpw(64, m.ncols)), used(0)
+    {
+    }
+
+    void put(uint64_t row)
+    {
+        x |= row << (used * n);
+        if (++used == r) {
+            *w++ = x;
+            x = 0;
+            used = 0;
+        }
+    }
+
+    // The last word, if rows are left in it
+    void flush()
+    {
+        if (used > 0)
+            *w = x;
+    }
+};
+
 // Word arithmetic for ops.h: + is XOR, a scalar 0 or 1 is a mask
 struct Gf2 {
     static const unsigned B = 1;
@@ -148,6 +213,93 @@ struct Gf2 {
         return PACKMAT_OK;
     }
 };
+
+/****************************************************************************
+**
+**  Transposition by blocks of 64 x 64 bits, replacing the cell by cell
+**  kernel of ops.h
+*/
+
+// Entry h: the low j = 2^h bits of every 2j-bit group
+static const uint64_t SWAP_MASK[6] = {
+    0x5555555555555555ull, 0x3333333333333333ull, 0x0f0f0f0f0f0f0f0full,
+    0x00ff00ff00ff00ffull, 0x0000ffff0000ffffull, 0x00000000ffffffffull
+};
+
+// Transpose the s x s bit matrix, s = 2^e <= 64, whose row t is blk[t]
+// with column c in bit c; no bits from s on are set. Eklundh: for j =
+// s/2, ..., 1, swap the off-diagonal j x j quarters of every 2j x 2j
+// block on the diagonal.
+static void transpose_block(uint64_t * blk, unsigned e)
+{
+    const unsigned s = 1u << e;
+    for (unsigned h = e; h-- > 0;) {
+        const unsigned j = 1u << h;
+        const uint64_t m = SWAP_MASK[h];
+        for (unsigned base = 0; base < s; base += 2 * j)
+            for (unsigned t = base; t < base + j; t++) {
+                const uint64_t x = ((blk[t] >> j) ^ blk[t + j]) & m;
+                blk[t] ^= x << j;
+                blk[t + j] ^= x;
+            }
+    }
+}
+
+// Block (i0, j0) of a, 64 rows from i0 and 64 columns from j0, becomes
+// block (j0, i0) of d. If rows of a share words, there is one block
+// column; if rows of d do, one block row, written in order.
+template <>
+void Generic<Gf2>::transpose(packmat_mat d, packmat_mat a)
+{
+    const uint32_t nr = a.nrows, nc = a.ncols;
+    if (nr == 0 || nc == 0)
+        return;
+    // a vector has the same words as a row and as a column
+    if (nr == 1 || nc == 1) {
+        memcpy(d.w, a.w, num_words(a) * sizeof(uint64_t));
+        return;
+    }
+    const bool   ashared = layout_rpw(64, nc) > 1;
+    const bool   dshared = layout_rpw(64, nr) > 1;
+    const size_t sa = layout_stride(64, nc), sd = layout_stride(64, nr);
+    LaneWriter   wd(d);
+    uint64_t     blk[64];
+    for (uint64_t i0 = 0; i0 < nr; i0 += 64) {
+        const uint32_t rows = nr - i0 < 64 ? (uint32_t)(nr - i0) : 64;
+        for (uint64_t j0 = 0; j0 < nc; j0 += 64) {
+            const uint32_t cols = nc - j0 < 64 ? (uint32_t)(nc - j0) : 64;
+            unsigned       e = 0;
+            while ((1u << e) < rows || (1u << e) < cols)
+                e++;
+
+            if (ashared) {
+                LaneReader ra(a, i0);
+                for (uint32_t t = 0; t < rows; t++)
+                    blk[t] = ra.next();
+            }
+            else {
+                const uint64_t * w =
+                    a.w + (size_t)i0 * sa + (size_t)(j0 / 64);
+                for (uint32_t t = 0; t < rows; t++)
+                    blk[t] = w[(size_t)t * sa];
+            }
+            for (uint32_t t = rows; t < (1u << e); t++)
+                blk[t] = 0;
+
+            transpose_block(blk, e);
+
+            if (dshared)
+                for (uint32_t t = 0; t < cols; t++)
+                    wd.put(blk[t]);
+            else {
+                uint64_t * w = d.w + (size_t)j0 * sd + (size_t)(i0 / 64);
+                for (uint32_t t = 0; t < cols; t++)
+                    w[(size_t)t * sd] = blk[t];
+            }
+        }
+    }
+    wd.flush();
+}
 
 const Ops gf2_ops = make_ops<Gf2>();
 
