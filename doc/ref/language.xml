@@ -177,6 +177,8 @@ Operator and delimiter symbols are
 ]    {    }    (    )    :
 ]]></Listing>
 <P/>
+For <C>~</C>, see <Ref Subsect="Tilde Expressions"/>.
+<P/>
 Note also that during the process of scanning all whitespace is removed
 (see <Ref Sect="Whitespaces"/>).
 
@@ -493,6 +495,48 @@ left-to-right) or right associative (aka right-to-left) or neither.
 </Row>
 </Table>
 
+<Subsection Label="Tilde Expressions">
+<Heading>Tilde Expressions</Heading>
+
+<Index Key="~"><C>~</C></Index>
+Inside a list or record literal, <C>~</C> denotes the outermost list or
+record literal being constructed. Components are evaluated from left to
+right and assigned as soon as they are evaluated, so <C>~</C> sees the
+components to its left but not those to its right. <C>~</C> is not
+allowed outside a list or record literal, nor in a range
+(see <Ref Sect="Ranges"/>).
+<P/>
+<Example><![CDATA[
+gap> r := rec( a := 1, b := ~.a + 1, c := [ ~ ] );
+rec( a := 1, b := 2, c := [ ~ ] )
+gap> IsIdenticalObj( r, r.c[1] );
+true
+gap> [ 1, 2, Length( ~ ) ];
+[ 1, 2, 2 ]
+]]></Example>
+<P/>
+A <C>~</C> in a function body is evaluated when the function is called,
+not when it is defined. It then refers to whatever literal is being
+constructed at that time, if any; do not rely on this.
+<P/>
+<Example><![CDATA[
+gap> r := rec( a := 1, b := {} -> ~.a + 1, c := ~.b() );
+rec( a := 1, b := function(  ) ... end, c := 2 )
+gap> r.b();
+Error, '~' does not have a value here
+]]></Example>
+<P/>
+When &GAP; prints a list or record that contains itself, it prints
+<C>~</C> followed by the path from the outermost object being printed.
+Such output need not be valid input: below, <C>~.a</C> has no value yet
+while <C>a</C> is being constructed.
+<P/>
+<Example><![CDATA[
+gap> s := rec( a := [ 1 ] );; s.a[2] := s.a;; s;
+rec( a := [ 1, ~.a ] )
+]]></Example>
+
+</Subsection>
 
 </Section>
 
@@ -2239,6 +2283,11 @@ the part may occur arbitrarily often, or possibly be missing.
   <Item></Item>
   <Item><M>|</M></Item>
   <Item><A>Record</A></Item>
+</Row>
+<Row>
+  <Item></Item>
+  <Item><M>|</M></Item>
+  <Item><C>~</C></Item>
 </Row>
 <Row>
   <Item></Item>

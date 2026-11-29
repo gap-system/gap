@@ -49,6 +49,7 @@ rec(
 <P/>
 Records usually contain elements of various types, i.e., they are usually
 not homogeneous like lists.
+A record literal can refer to itself, see <Ref Subsect="Tilde Expressions"/>.
 
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
