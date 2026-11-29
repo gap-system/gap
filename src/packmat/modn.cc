@@ -10,11 +10,110 @@
 **  Kernels of the residue kind M64, and the C API of residue arithmetic.
 */
 
-#include "kernels.h"
+#include "ops.h"
 
 namespace packmat {
 
 const Kernels m64_kernels = cell_kernels<64>();
+
+// Word arithmetic for ops.h: a word is one residue. A scalar multiplies by
+// Shoup's method if n < 2^63, else through the preinverse.
+struct M64 {
+    static const unsigned B = 64;
+
+    struct Scalar {
+        uint64_t s, sp;
+        bool     shoup;
+    };
+
+    static Scalar scalar(const packmat_field & f, uint64_t s)
+    {
+        Scalar c;
+        c.s = s;
+        c.shoup = f.n >> 63 == 0;
+        c.sp = c.shoup ? mod_shoup(f, s) : 0;
+        return c;
+    }
+
+    static uint64_t add(const packmat_field & f, uint64_t x, uint64_t y)
+    {
+        return mod_add(f, x, y);
+    }
+
+    static uint64_t sub(const packmat_field & f, uint64_t x, uint64_t y)
+    {
+        return mod_sub(f, x, y);
+    }
+
+    static uint64_t neg(const packmat_field & f, uint64_t x)
+    {
+        return mod_neg(f, x);
+    }
+
+    static uint64_t mul(const packmat_field & f, uint64_t x, const Scalar & c)
+    {
+        return c.shoup ? mod_mul_shoup(f, x, c.s, c.sp) : mod_mul(f, x, c.s);
+    }
+
+    static uint64_t
+    addmul(const packmat_field & f, uint64_t y, uint64_t x, const Scalar & c)
+    {
+        return mod_add(f, y, mul(f, x, c));
+    }
+
+    static int inverse(const packmat_field & f, uint64_t x, uint64_t * inv)
+    {
+        return mod_inv(f, x, inv);
+    }
+
+    static uint64_t dot(packmat_mat a, packmat_mat b)
+    {
+        DotAcc acc;
+        for (uint32_t k = 0; k < a.ncols; k++)
+            acc.add(a.w[k], b.w[k]);
+        return acc.reduce(*a.f);
+    }
+
+    // One reduction per output entry; b is read by columns
+    static int product(packmat_mat  d,
+                       packmat_mat  a,
+                       packmat_mat  b,
+                       packmat_poll poll,
+                       void *       data)
+    {
+        Generic<M64>::zero(d);
+        Poll p(poll, data);
+        if (p.tick(num_words(d)))
+            return PACKMAT_INTERRUPTED;
+        const packmat_field f = *d.f;
+        const uint32_t      m = a.nrows, k = a.ncols, n = b.ncols;
+        for (uint32_t i = 0; i < m; i++) {
+            const uint64_t * ar = a.w + (size_t)i * k;
+            uint64_t *       dr = d.w + (size_t)i * n;
+            for (uint32_t j = 0; j < n; j++) {
+                DotAcc           acc;
+                const uint64_t * bc = b.w + j;
+                for (uint32_t t = 0; t < k; t++)
+                    acc.add(ar[t], bc[(size_t)t * n]);
+                dr[j] = acc.reduce(f);
+                if (p.tick(1 + (uint64_t)k))
+                    return PACKMAT_INTERRUPTED;
+            }
+        }
+        return PACKMAT_OK;
+    }
+
+    static int mat_mul_vec(packmat_mat  d,
+                           packmat_mat  m,
+                           packmat_mat  v,
+                           packmat_poll poll,
+                           void *       data)
+    {
+        return Generic<M64>::mat_mul_vec_by_product(d, m, v, poll, data);
+    }
+};
+
+const Ops m64_ops = make_ops<M64>();
 
 }    // namespace packmat
 
