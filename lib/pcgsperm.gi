@@ -1080,7 +1080,7 @@ end );
 #F  TailOfPcgsPermGroup( <pcgs>, <from> ) . . . . . . . . construct tail pcgs
 ##
 InstallGlobalFunction( TailOfPcgsPermGroup, function( pcgs, from )
-local   tail,  i,ins,pins,ran,filt,attr;
+local   tail,  i,ins,pins,ran,filt,attr,stbc;
 
   i := 1;
   pins:=pcgs!.permpcgsNormalSteps;
@@ -1119,7 +1119,16 @@ local   tail,  i,ins,pins,ran,filt,attr;
   tail!.permpcgsNormalSteps:=ins;
 
   SetRelativeOrders(tail,RelativeOrders(pcgs){[from..Length(pcgs)]});
-  tail!.stabChain := StabChainMutable( EANormalSeriesByPcgs( pcgs )[ i ] );
+  if IsBound( pcgs!.generatingSeries ) then
+    # stabilizer chain of the subgroup at step `pins[i]`; this does not need
+    # the steps to be known to form an elementary abelian series
+    stbc := ShallowCopy( pcgs!.generatingSeries[ i ] );
+    Unbind( stbc.relativeOrders );
+    Unbind( stbc.base );
+    tail!.stabChain := stbc;
+  else
+    tail!.stabChain := StabChainMutable( EANormalSeriesByPcgs( pcgs )[ i ] );
+  fi;
   if from < pins[ i ]  then
     tail := ExtendedPcgs( tail,
                     pcgs{ [ from .. pins[ i ] - 1 ] } );
