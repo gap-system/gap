@@ -192,17 +192,43 @@ static inline packmat_mat VEC_VIEW(Obj v)
     return packmat_vec_view(FIELD(TDATA(v)), CELLS(v), CONST_DIMS(v)[0]);
 }
 
+// DoFilter for a packed filter, without its call through TYPE_OBJ, which
+// costs ~2 ns per argument. A data object without a type, which TYPE_OBJ
+// maps to TYPE_KERNEL_OBJECT, is in no packed filter.
+static inline BOOL IsDatObjIn(Obj obj, Obj filt)
+{
+    if (TNUM_OBJ(obj) != T_DATOBJ)
+        return FALSE;
+    const Obj type = TYPE_DATOBJ(obj);
+    return type != 0 &&
+           SAFE_C_ELM_FLAGS(FLAGS_TYPE(type), INT_INTOBJ(FLAG1_FILT(filt)));
+}
+
 static inline BOOL IS_PACKED_MAT(Obj obj)
 {
-    return TNUM_OBJ(obj) == T_DATOBJ &&
-           DoFilter(IsPackedMatrixRepFilt, obj) == True;
+    return IsDatObjIn(obj, IsPackedMatrixRepFilt);
 }
 
 static inline BOOL IS_PACKED_VEC(Obj obj)
 {
-    return TNUM_OBJ(obj) == T_DATOBJ &&
-           DoFilter(IsPackedVectorRepFilt, obj) == True;
+    return IsDatObjIn(obj, IsPackedVectorRepFilt);
 }
+
+// IS_MUTABLE_OBJ of a packed object, without its two indirect calls.
+// HPC-GAP also checks the read-only region.
+static inline BOOL IsMutablePacked(Obj obj)
+{
+#ifdef HPCGAP
+    return IS_MUTABLE_OBJ(obj);
+#else
+    return IsDatObjIn(obj, IsMutableFilt);
+#endif
+}
+
+// RequireMutable for a packed object
+#define RequireMutablePacked(funcname, op, type)                             \
+    RequireArgumentCondition(funcname, op, IsMutablePacked(op),              \
+                             "must be a mutable " type)
 
 static void RequirePackedMat(const char * funcname, Obj M)
 {
@@ -922,7 +948,7 @@ static Obj FuncPACKMAT_MAT_ELM(Obj self, Obj M, Obj row, Obj col)
 static Obj FuncPACKMAT_SET_MAT_ELM(Obj self, Obj M, Obj row, Obj col, Obj x)
 {
     RequirePackedMat("Matrix Assignment", M);
-    RequireMutable("Matrix Assignment", M, "matrix");
+    RequireMutablePacked("Matrix Assignment", M, "matrix");
     const uint32_t * d = CONST_DIMS(M);
     const UInt       i =
         GetIndex("Matrix Assignment", row, "<row>", d[0], ROW_RANGE);
@@ -944,7 +970,7 @@ static Obj FuncPACKMAT_VEC_ELM(Obj self, Obj v, Obj pos)
 static Obj FuncPACKMAT_SET_VEC_ELM(Obj self, Obj v, Obj pos, Obj x)
 {
     RequirePackedVec("Vector Assignment", v);
-    RequireMutable("Vector Assignment", v, "vector");
+    RequireMutablePacked("Vector Assignment", v, "vector");
     const UInt     i = GetIndex("Vector Assignment", pos, "<pos>",
                                 CONST_DIMS(v)[0], POS_RANGE);
     const uint64_t r = EntryResidue(TDATA(v), x);
@@ -997,7 +1023,10 @@ static Obj FuncPACKMAT_EQ_MAT(Obj self, Obj a, Obj b)
     const uint32_t * db = CONST_DIMS(b);
     if (TDATA(a) != TDATA(b) || da[0] != db[0] || da[1] != db[1])
         return False;
-    return packmat_equal(MAT_VIEW(a), MAT_VIEW(b)) ? True : False;
+    const packmat_mat va = MAT_VIEW(a);
+    packmat_mat       vb = va;
+    vb.w = CELLS(b);
+    return packmat_equal(va, vb) ? True : False;
 }
 
 static Obj FuncPACKMAT_EQ_VEC(Obj self, Obj a, Obj b)
@@ -1006,7 +1035,10 @@ static Obj FuncPACKMAT_EQ_VEC(Obj self, Obj a, Obj b)
     RequirePackedVec(SELF_NAME, b);
     if (TDATA(a) != TDATA(b) || CONST_DIMS(a)[0] != CONST_DIMS(b)[0])
         return False;
-    return packmat_equal(VEC_VIEW(a), VEC_VIEW(b)) ? True : False;
+    const packmat_mat va = VEC_VIEW(a);
+    packmat_mat       vb = va;
+    vb.w = CELLS(b);
+    return packmat_equal(va, vb) ? True : False;
 }
 
 // Compare two vector views of lengths la, lb as GAP lists: the shorter one
@@ -1044,7 +1076,8 @@ static Obj FuncPACKMAT_LT_MAT(Obj self, Obj a, Obj b)
     if (TDATA(a) != TDATA(b))
         ErrorMayQuit("\\<: <a> and <b> must have the same base domain", 0, 0);
     packmat_mat ma = MAT_VIEW(a);
-    packmat_mat mb = MAT_VIEW(b);
+    packmat_mat mb =
+        packmat_mat_view(ma.f, CELLS(b), CONST_DIMS(b)[0], CONST_DIMS(b)[1]);
     if (ma.nrows == 0 || mb.nrows == 0)
         return ma.nrows < mb.nrows ? True : False;
     if (ma.ncols != mb.ncols) {
@@ -1066,7 +1099,9 @@ static Obj FuncPACKMAT_LT_VEC(Obj self, Obj a, Obj b)
     RequirePackedVec(SELF_NAME, b);
     if (TDATA(a) != TDATA(b))
         ErrorMayQuit("\\<: <a> and <b> must have the same base domain", 0, 0);
-    return CompareVecs(VEC_VIEW(a), VEC_VIEW(b)) < 0 ? True : False;
+    const packmat_mat va = VEC_VIEW(a);
+    const packmat_mat vb = packmat_vec_view(va.f, CELLS(b), CONST_DIMS(b)[0]);
+    return CompareVecs(va, vb) < 0 ? True : False;
 }
 
 // The core's 64-bit hash, cut to its top bits so that it is a nonnegative
@@ -1244,8 +1279,8 @@ enum { RES_IMM, RES_MUT, RES_SAME };
 static Obj SumDiff(const char * funcname, Obj a, Obj b, BOOL diff)
 {
     const BOOL mat = RequireCompatible(funcname, a, b);
-    Obj        res = NewLike(
-        a, ResultType(TDATA(a), mat, IS_MUTABLE_OBJ(a) || IS_MUTABLE_OBJ(b)));
+    const BOOL mut = IsMutablePacked(a) || IsMutablePacked(b);
+    Obj        res = NewLike(a, ResultType(TDATA(a), mat, mut));
     if (diff)
         packmat_sub(VIEW(res, mat), VIEW(a, mat), VIEW(b, mat));
     else
@@ -1267,7 +1302,7 @@ static Obj FuncPACKMAT_DIFF(Obj self, Obj a, Obj b)
 static Obj NegOrZero(const char * funcname, Obj obj, int res, BOOL neg)
 {
     const BOOL mat = RequirePackedObj(funcname, obj, "<obj>");
-    const BOOL mut = res == RES_SAME ? IS_MUTABLE_OBJ(obj) : res == RES_MUT;
+    const BOOL mut = res == RES_SAME ? IsMutablePacked(obj) : res == RES_MUT;
     Obj        r = NewLike(obj, ResultType(TDATA(obj), mat, mut));
     if (neg)
         packmat_neg(VIEW(r, mat), VIEW(obj, mat));
@@ -1312,7 +1347,7 @@ static Obj ProdScalar(Obj obj, Obj s)
     uint64_t   r;
     if (!ScalarResidueOrFail(TDATA(obj), s, &r))
         return TRY_NEXT_METHOD;
-    Obj res = NewLike(obj, ResultType(TDATA(obj), mat, IS_MUTABLE_OBJ(obj)));
+    Obj res = NewLike(obj, ResultType(TDATA(obj), mat, IsMutablePacked(obj)));
     packmat_scale(VIEW(res, mat), VIEW(obj, mat), r);
     return res;
 }
@@ -1331,7 +1366,7 @@ static Obj FuncPACKMAT_PROD_SCALAR_LEFT(Obj self, Obj s, Obj obj)
 static void AddMatrix(Obj dst, Obj src, Obj s)
 {
     RequireMat("AddMatrix", dst, "<dst>");
-    RequireMutable("AddMatrix", dst, "matrix");
+    RequireMutablePacked("AddMatrix", dst, "matrix");
     RequireCompatible("AddMatrix", dst, src);
     const uint64_t r =
         s == Fail ? 1 : ScalarResidue("AddMatrix", TDATA(dst), s);
@@ -1357,7 +1392,7 @@ static Obj FuncPACKMAT_ADD_MATRIX_MUL(Obj self, Obj dst, Obj src, Obj s)
 static Obj FuncPACKMAT_MULT_MATRIX(Obj self, Obj M, Obj s)
 {
     RequireMat("MultMatrix", M, "<M>");
-    RequireMutable("MultMatrix", M, "matrix");
+    RequireMutablePacked("MultMatrix", M, "matrix");
     const uint64_t r = ScalarResidue("MultMatrix", TDATA(M), s);
     packmat_scale(MAT_VIEW(M), MAT_VIEW(M), r);
     return 0;
@@ -1375,7 +1410,7 @@ static void AddVectorFull(Obj dst, Obj src, Obj s, Obj from, Obj to)
 {
     const char * name = "AddVector";
     RequireVec(name, dst, "<dst>");
-    RequireMutable(name, dst, "vector");
+    RequireMutablePacked(name, dst, "vector");
     RequireVec(name, src, "<src>");
     RequireSameContext(name, dst, src);
     const UInt len = CONST_DIMS(dst)[0];
@@ -1433,7 +1468,7 @@ static void MultVectorFull(Obj v, Obj s, Obj from, Obj to)
 {
     const char * name = "MultVector";
     RequireVec(name, v, "<v>");
-    RequireMutable(name, v, "vector");
+    RequireMutablePacked(name, v, "vector");
     const UInt len = CONST_DIMS(v)[0];
     uint32_t   lo = 0, hi = (uint32_t)len;
     if (from)
@@ -1526,7 +1561,7 @@ FuncPACKMAT_COPY_SUB_VECTOR(Obj self, Obj src, Obj dst, Obj scols, Obj dcols)
     const char * name = "CopySubVector";
     RequireVec(name, src, "<src>");
     RequireVec(name, dst, "<dst>");
-    RequireMutable(name, dst, "vector");
+    RequireMutablePacked(name, dst, "vector");
     if (TDATA(src) != TDATA(dst))
         ErrorMayQuit("CopySubVector: <src> and <dst> must have the same base "
                      "domain",
@@ -1550,7 +1585,7 @@ FuncPACKMAT_COPY_SUB_VECTOR(Obj self, Obj src, Obj dst, Obj scols, Obj dcols)
 static Obj FuncPACKMAT_NORMED_VECTOR(Obj self, Obj v)
 {
     RequirePackedVec(SELF_NAME, v);
-    Obj res = CopyAs(v, ResultType(TDATA(v), FALSE, IS_MUTABLE_OBJ(v)));
+    Obj res = CopyAs(v, ResultType(TDATA(v), FALSE, IsMutablePacked(v)));
     if (packmat_vec_normalize(VEC_VIEW(res)) == PACKMAT_NOT_UNIT)
         ErrorMayQuit("NormedRowVector: the first nonzero entry of <v> must "
                      "be invertible",
@@ -1568,7 +1603,7 @@ static Obj FuncPACKMAT_NORMED_VECTOR(Obj self, Obj v)
 static void Swap(const char * name, Obj M, Obj i, Obj j, BOOL cols)
 {
     RequireMat(name, M, "<M>");
-    RequireMutable(name, M, "matrix");
+    RequireMutablePacked(name, M, "matrix");
     const UInt   max = CONST_DIMS(M)[cols ? 1 : 0];
     const char * msg = cols ? COL_RANGE : ROW_RANGE;
     const UInt   a = GetIndex(name, i, "<i>", max, msg);
@@ -1595,7 +1630,7 @@ static Obj FuncPACKMAT_SWAP_COLS(Obj self, Obj M, Obj i, Obj j)
 static void RowColOp(const char * name, Obj M, Obj i, Obj j, Obj s, BOOL cols)
 {
     RequireMat(name, M, "<M>");
-    RequireMutable(name, M, "matrix");
+    RequireMutablePacked(name, M, "matrix");
     const UInt     max = CONST_DIMS(M)[cols ? 1 : 0];
     const char *   msg = cols ? COL_RANGE : ROW_RANGE;
     const UInt     a = GetIndex(name, i, "<i>", max, msg);
@@ -1686,7 +1721,7 @@ static Obj FuncPACKMAT_COPY_SUB_MATRIX(
     const char * name = "CopySubMatrix";
     RequireMat(name, src, "<src>");
     RequireMat(name, dst, "<dst>");
-    RequireMutable(name, dst, "matrix");
+    RequireMutablePacked(name, dst, "matrix");
     if (TDATA(src) != TDATA(dst))
         ErrorMayQuit("CopySubMatrix: <src> and <dst> must have the same base "
                      "domain",
@@ -1812,7 +1847,7 @@ static Obj Product(ProductFunc fn,
 
 static BOOL MutableResult(Obj a, Obj b)
 {
-    return IS_MUTABLE_OBJ(a) || IS_MUTABLE_OBJ(b);
+    return IsMutablePacked(a) || IsMutablePacked(b);
 }
 
 static Obj FuncPACKMAT_MAT_MUL(Obj self, Obj a, Obj b)
@@ -1921,7 +1956,7 @@ static Obj FuncPACKMAT_RANDOM_RANGE(Obj self, Obj obj)
 static Obj FuncPACKMAT_SET_RANDOM(Obj self, Obj obj, Obj list, Obj k)
 {
     const BOOL mat = RequirePackedObj(SELF_NAME, obj, "<obj>");
-    RequireMutable(SELF_NAME, obj, "matrix or vector");
+    RequireMutablePacked(SELF_NAME, obj, "matrix or vector");
     RequirePlainList(SELF_NAME, list);
     const uint64_t n = FIELD(TDATA(obj))->n;
     const uint64_t cells = NrCells(obj, mat);

@@ -119,6 +119,7 @@ GAPInfo.ManualDataRef:= rec(
     "../../lib/matobjnz.gd",
     "../../lib/matobjplist.gd",
     "../../lib/matobjgeneric.gd",
+    "../../lib/matobjpacked.gd",
     "../../lib/matrix.gd",
     "../../lib/meataxe.gi",
     "../../lib/memory.gd",

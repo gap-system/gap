@@ -40,12 +40,22 @@ static inline void assert_same_shape(packmat_mat a, packmat_mat b)
     PACKMAT_ASSERT(a.f == b.f && a.nrows == b.nrows && a.ncols == b.ncols);
 }
 
-// MurmurHash64A multiplier, MurmurHash3 finaliser constants, and a fixed
-// seed (the 64-bit golden ratio)
-static const uint64_t HASH_M = 0xc6a4a7935bd1e995ull;
-static const uint64_t HASH_F1 = 0xff51afd7ed558ccdull;
-static const uint64_t HASH_F2 = 0xc4ceb9fe1a85ec53ull;
+// Secrets of rapidhash (wyhash's successor) and a fixed seed (the 64-bit
+// golden ratio)
+static const uint64_t HASH_S0 = 0x2d358dccaa6c78a5ull;
+static const uint64_t HASH_S1 = 0x8bb84b93962eacc9ull;
+static const uint64_t HASH_S2 = 0x4b33a62ed433d4a3ull;
+static const uint64_t HASH_S3 = 0x4d5a2da51de1aa47ull;
 static const uint64_t HASH_SEED = 0x9e3779b97f4a7c15ull;
+
+// The 128-bit product of a and b, its halves xored, and a and b xored in
+// (rapidhash's protected mode), so that a zero operand keeps the other
+static inline uint64_t hash_mix(uint64_t a, uint64_t b)
+{
+    uint64_t hi, lo;
+    mul_wide(a, b, &hi, &lo);
+    return hi ^ lo ^ a ^ b;
+}
 
 extern "C" {
 
@@ -110,29 +120,41 @@ int packmat_compare(packmat_mat a, packmat_mat b)
     return kernels(a.f).compare(a.f, a.w, b.w, num_words(a));
 }
 
-// h = SEED ^ (D * M) with D = nrows * 2^32 + ncols; for each word w:
-//   k = w * M; k ^= k >> 47; k *= M; h ^= k; h *= M    (MurmurHash64A)
-// then h ^= h >> 33; h *= F1; h ^= h >> 33; h *= F2; h ^= h >> 33
-// (MurmurHash3 fmix64). All arithmetic is on 64-bit word values, so the
+// With D = nrows * 2^32 + ncols, mix(a, b) as above and words w[0..k-1]:
+//   h = mix(D ^ S0, SEED ^ S1)
+//   if k >= 8: lanes h0 = h1 = h2 = h3 = h; for each block of 8 words,
+//     hj = mix(w[2j] ^ Sj, w[2j+1] ^ hj) for j = 0..3; then
+//     h = mix(h0 ^ S0, h1 ^ S1) ^ mix(h2 ^ S2, h3 ^ S3)
+//   for each pair of the remaining words: h = mix(w[0] ^ S0, w[1] ^ h)
+//   if one word is left: h = mix(w[0] ^ S0, h ^ S1)
+//   return mix(h ^ S2, S3)
+// The lanes are independent, so their products overlap (rapidhash uses
+// three). The fold tells the lanes apart; a symmetric one would let
+// blocks whose lanes are permuted, with even words recoded for the new
+// lane's secret, collide. All arithmetic is on 64-bit word values, so the
 // result depends neither on the word size nor on the byte order.
 uint64_t packmat_hash(packmat_mat m)
 {
-    const size_t   words = num_words(m);
-    const uint64_t dims = ((uint64_t)m.nrows << 32) | m.ncols;
-    uint64_t       h = HASH_SEED ^ (dims * HASH_M);
-    for (size_t k = 0; k < words; k++) {
-        uint64_t w = m.w[k] * HASH_M;
-        w ^= w >> 47;
-        w *= HASH_M;
-        h ^= w;
-        h *= HASH_M;
+    const uint64_t * w = m.w;
+    size_t           k = num_words(m);
+    const uint64_t   dims = ((uint64_t)m.nrows << 32) | m.ncols;
+    uint64_t         h = hash_mix(dims ^ HASH_S0, HASH_SEED ^ HASH_S1);
+    if (k >= 8) {
+        uint64_t h0 = h, h1 = h, h2 = h, h3 = h;
+        for (; k >= 8; k -= 8, w += 8) {
+            h0 = hash_mix(w[0] ^ HASH_S0, w[1] ^ h0);
+            h1 = hash_mix(w[2] ^ HASH_S1, w[3] ^ h1);
+            h2 = hash_mix(w[4] ^ HASH_S2, w[5] ^ h2);
+            h3 = hash_mix(w[6] ^ HASH_S3, w[7] ^ h3);
+        }
+        h = hash_mix(h0 ^ HASH_S0, h1 ^ HASH_S1) ^
+            hash_mix(h2 ^ HASH_S2, h3 ^ HASH_S3);
     }
-    h ^= h >> 33;
-    h *= HASH_F1;
-    h ^= h >> 33;
-    h *= HASH_F2;
-    h ^= h >> 33;
-    return h;
+    for (; k >= 2; k -= 2, w += 2)
+        h = hash_mix(w[0] ^ HASH_S0, w[1] ^ h);
+    if (k)
+        h = hash_mix(w[0] ^ HASH_S0, h ^ HASH_S1);
+    return hash_mix(h ^ HASH_S2, HASH_S3);
 }
 
 int packmat_is_zero(packmat_mat m)

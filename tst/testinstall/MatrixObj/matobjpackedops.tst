@@ -1,4 +1,4 @@
-#@local F, M, N, M5, M7, v, w, u, x, l, rs, A, B, P, L, R, z, t, cat, calls, junk, s, FreshM, FreshV
+#@local F, M, N, M5, M7, v, w, u, x, l, rs, A, B, C, D, P, L, R, z, t, cat, calls, junk, s, FreshM, FreshV, tag
 gap> START_TEST( "matobjpackedops.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
@@ -381,6 +381,93 @@ gap> ForAll( [ [ \+, M, M ], [ \*, M, M ], [ \*, v, M ], [ \*, M, v ],
 true
 gap> IsKernelFunction( ApplicableMethod( AddMatrixRows, [ M, 1, 2, 1 ], 0, 2 ) );
 true
+
+#
+# Extra filters and stored properties change the type; the kernel
+# functions still take the objects as packed, with the same mutability
+#
+gap> tag := NewFilter( "IsPackedTestTag" );;
+gap> M := Matrix( IsPackedMatrixRep, GF(7), [ [ 1, 2 ], [ 3, 4 ] ] * Z(7)^0 );;
+gap> v := Vector( IsPackedVectorRep, GF(7), [ 1, 2 ] * Z(7)^0 );;
+gap> A := MutableCopyMatrix( M );;
+gap> SetFilterObj( A, tag );
+gap> B := Immutable( M );;
+gap> SetFilterObj( B, tag );
+gap> C := MutableCopyMatrix( M );;
+gap> SetIsEmpty( C, false );
+gap> D := Immutable( M );;
+gap> IsZero( D ) or IsOne( D );
+false
+gap> w := ShallowCopy( v );;
+gap> SetFilterObj( w, tag );
+gap> u := Immutable( v );;
+gap> IsZero( u );
+false
+gap> [ tag( A ), tag( B ), HasIsEmpty( C ), HasIsZero( D ), HasIsOne( D ),
+>     tag( w ), HasIsZero( u ) ];
+[ true, true, true, true, true, true, true ]
+gap> ForAll( [ A, B, C, D ], N -> N = M and PACKMAT_HASH( N ) = PACKMAT_HASH( M ) );
+true
+gap> List( [ A, B, C, D ], N -> IsMutable( N + Immutable( M ) ) );
+[ true, false, true, false ]
+gap> List( [ A, B, C, D ], N -> IsMutable( -N ) );
+[ true, false, true, false ]
+gap> for N in [ A, C ] do
+>   N[1,1] := Z(7)^3; SwapMatrixRows( N, 1, 2 ); AddMatrixRows( N, 1, 2, Z(7) );
+> od;
+gap> A = C and Unpack( A ) = [ [ 0, 3 ], [ 6, 2 ] ] * Z(7)^0;
+true
+gap> PACKMAT_SET_MAT_ELM( B, 1, 1, Z(7) );
+Error, Matrix Assignment: <M> must be a mutable matrix (not a data object)
+gap> PACKMAT_SWAP_ROWS( D, 1, 2 );
+Error, SwapMatrixRows: <M> must be a mutable matrix (not a data object)
+gap> w[1] := Z(7)^3;;
+gap> AddVector( w, v );
+gap> Unpack( w );
+[ 0*Z(7), Z(7)^4 ]
+gap> PACKMAT_SET_VEC_ELM( u, 1, Z(7) );
+Error, Vector Assignment: <v> must be a mutable vector (not a data object)
+gap> B = M and D = M and u = v;
+true
+
+#
+# HPC-GAP: a read-only object keeps IsMutable in its type but is
+# immutable, so the in-place kernel functions refuse it
+#@if IsHPCGAP
+gap> M := Matrix( IsPackedMatrixRep, GF(7), [ [ 1, 0, 1 ], [ 0, 1, 1 ] ] * Z(7)^0 );;
+gap> C := MutableCopyMatrix( M );;
+gap> MakeReadOnlyObj( C );;
+gap> [ IsMutable( C ), IS_SUBSET_FLAGS( TypeObj( C )![2], FLAGS_FILTER( IsMutable ) ) ];
+[ false, true ]
+gap> PACKMAT_SET_MAT_ELM( C, 1, 1, Z(7) );
+Error, Matrix Assignment: <M> must be a mutable matrix (not a data object)
+gap> PACKMAT_MULT_MATRIX( C, 2 );
+Error, MultMatrix: <M> must be a mutable matrix (not a data object)
+gap> PACKMAT_SWAP_ROWS( C, 1, 2 );
+Error, SwapMatrixRows: <M> must be a mutable matrix (not a data object)
+gap> PACKMAT_ADD_MATRIX( C, M );
+Error, AddMatrix: <dst> must be a mutable matrix (not a data object)
+gap> PACKMAT_ADD_ROWS( C, 1, 2, Z(7) );
+Error, AddMatrixRows: <M> must be a mutable matrix (not a data object)
+gap> PACKMAT_COPY_SUB_MATRIX( M, C, [ 1 ], [ 2 ], [ 1 .. 3 ], [ 1 .. 3 ] );
+Error, CopySubMatrix: <dst> must be a mutable matrix (not a data object)
+gap> Randomize( C );
+Error, PACKMAT_SET_RANDOM: <obj> must be a mutable matrix or vector (not a dat\
+a object)
+gap> C = M and PACKMAT_HASH( C ) = PACKMAT_HASH( M );
+true
+gap> List( [ C + C, C + M, -C ], IsMutable );
+[ false, true, false ]
+gap> v := Vector( IsPackedVectorRep, GF(7), [ 1, 0, 1 ] * Z(7)^0 );;
+gap> w := ShallowCopy( v );;
+gap> MakeReadOnlyObj( w );;
+gap> PACKMAT_SET_VEC_ELM( w, 1, Z(7) );
+Error, Vector Assignment: <v> must be a mutable vector (not a data object)
+gap> PACKMAT_ADD_VECTOR( w, v );
+Error, AddVector: <dst> must be a mutable vector (not a data object)
+gap> w = v;
+true
+#@fi
 
 #
 gap> STOP_TEST( "matobjpackedops.tst" );

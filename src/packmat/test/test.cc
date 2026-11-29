@@ -490,18 +490,18 @@ static void test_hash_values()
 
     uint64_t none = 0;
     CHECK(packmat_hash(packmat_mat_view(&g, &none, 0, 0)) ==
-          0x9ca066f1a4ab2eeaull);
+          0xf6202d74271ed259ull);
     CHECK(packmat_hash(packmat_mat_view(&g, &none, 3, 0)) ==
-          0xbff027065cb11f97ull);
+          0x7676beed7d46df11ull);
     CHECK(packmat_hash(packmat_mat_view(&g, &none, 0, 3)) ==
-          0xb47229bfc36a0ee2ull);
+          0x82136bc0aad9b86aull);
 
     // 8 x 8 identity over GF(2): 8 rows in one word, (i, i) at bit 9i
     uint64_t          id8;
     const packmat_mat v8 = packmat_mat_view(&g, &id8, 8, 8);
     packmat_identity(v8);
     CHECK(id8 == 0x8040201008040201ull);
-    CHECK(packmat_hash(v8) == 0x3eb1d94890a28ff2ull);
+    CHECK(packmat_hash(v8) == 0x375a2992c1bdd54bull);
 
     // 20 x 20 over GF(2), entry (i, j) = i(j + 1) mod 2: 3 rows per word
     uint64_t          m20[7];
@@ -512,7 +512,7 @@ static void test_hash_values()
             packmat_mat_set(v20, i, j, (i * j + i) % 2);
     CHECK(packmat_matrix_words(&g, 20, 20) == 7);
     CHECK(m20[0] == 0x5555500000ull && m20[1] == 0x0555550000055555ull);
-    CHECK(packmat_hash(v20) == 0x6c7df6836a68dfe3ull);
+    CHECK(packmat_hash(v20) == 0xd6d3540f8628320full);
 
     // 3 x 3 over Z/(2^61 - 1), entries 1..9
     uint64_t          m3[9];
@@ -522,7 +522,37 @@ static void test_hash_values()
         for (uint32_t j = 0; j < 3; j++)
             packmat_mat_set(v3, i, j, 3 * i + j + 1);
     CHECK(m3[0] == 1 && m3[8] == 9);
-    CHECK(packmat_hash(v3) == 0xc76841a332add821ull);
+    CHECK(packmat_hash(v3) == 0x134326ae76b577aaull);
+
+    // 4 x 5 over Z/(2^61 - 1), entries 1..20: two blocks of 8 and two pairs
+    uint64_t          m45[20];
+    const packmat_mat v45 = packmat_mat_view(f, m45, 4, 5);
+    packmat_zero(v45);
+    for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t j = 0; j < 5; j++)
+            packmat_mat_set(v45, i, j, 5 * i + j + 1);
+    CHECK(m45[0] == 1 && m45[19] == 20);
+    CHECK(packmat_hash(v45) == 0x301d4f1747ca5db5ull);
+
+    // 1 x k over Z/(2^61 - 1), entries 1..k: pairs only (2 to 6), one
+    // block (8), a block, a pair and a word (11)
+    static const struct {
+        uint32_t k;
+        uint64_t hash;
+    } rows[] = {
+        { 2, 0x189006409189e27cull },  { 3, 0x801dfad0660fafa7ull },
+        { 4, 0x9be13890dbd38c93ull },  { 5, 0x019f32e530d43a27ull },
+        { 6, 0x4be27ccb8a1c44dcull },  { 8, 0xd30e032aa0f00b52ull },
+        { 11, 0x3eca14620a51ea7bull },
+    };
+    uint64_t r[11];
+    for (size_t t = 0; t < sizeof(rows) / sizeof(rows[0]); t++) {
+        const packmat_mat v = packmat_mat_view(f, r, 1, rows[t].k);
+        for (uint32_t j = 0; j < rows[t].k; j++)
+            packmat_mat_set(v, 0, j, j + 1);
+        CHECK(r[rows[t].k - 1] == rows[t].k);
+        CHECK(packmat_hash(v) == rows[t].hash);
+    }
 }
 
 /****************************************************************************
