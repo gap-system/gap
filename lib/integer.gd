@@ -364,7 +364,7 @@ DeclareGlobalFunction( "DivisorsInt");
 ##  entries will all be positive except for the first one in case of
 ##  a negative <A>n</A>.
 ##  <P/>
-##  See <Ref Attr="PrimeDivisors"/> for a function that returns a set of
+##  See <Ref Oper="PrimeDivisors"/> for a function that returns a set of
 ##  (probable) primes dividing <A>n</A>.
 ##  <P/>
 ##  Note that <Ref Func="FactorsInt"/> uses a probable-primality test
@@ -429,12 +429,15 @@ DeclareGlobalFunction( "FactorsInt" );
 ##
 ##  <#GAPDoc Label="PrimeDivisors">
 ##  <ManSection>
-##  <Attr Name="PrimeDivisors" Arg='n'/>
+##  <Oper Name="PrimeDivisors" Arg='n'/>
 ##  <Description>
-##  <Ref Attr="PrimeDivisors"/> returns for a non-zero integer <A>n</A> a set
-##  of its positive (probable) prime divisors. In rare cases the result could
-##  contain a composite number which passed certain primality tests, see
-##  <Ref Func="IsProbablyPrimeInt"/> and <Ref Func="FactorsInt"/> for more details.
+##  <Ref Oper="PrimeDivisors"/> returns for a non-zero integer <A>n</A> a new
+##  mutable set of its positive (probable) prime divisors. In rare cases the
+##  result could contain a composite number which passed certain primality
+##  tests, see <Ref Func="IsProbablyPrimeInt"/> and <Ref Func="FactorsInt"/>
+##  for more details.
+##  Before &GAP; 4.17, <Ref Oper="PrimeDivisors"/> was an attribute and
+##  returned an immutable list.
 ##  <Example>
 ##  gap> PrimeDivisors(-12);
 ##  [ 2, 3 ]
@@ -445,7 +448,7 @@ DeclareGlobalFunction( "FactorsInt" );
 ##  </ManSection>
 ##  <#/GAPDoc>
 ##
-DeclareAttribute("PrimeDivisors", IsInt);
+DeclareOperation("PrimeDivisors", [ IsInt ]);
 
 #############################################################################
 ##
