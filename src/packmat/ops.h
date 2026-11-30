@@ -122,6 +122,14 @@ struct Ops {
 extern const Ops gf2_ops;
 extern const Ops m64_ops;
 
+extern const Ops * const OPS_TABLE[PACKMAT_NUM_KINDS];
+
+inline const Ops & ops(const packmat_field * f)
+{
+    PACKMAT_ASSERT(f->kind < PACKMAT_NUM_KINDS);
+    return *OPS_TABLE[f->kind];
+}
+
 /****************************************************************************
 **
 **  Views

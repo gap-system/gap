@@ -51,15 +51,28 @@ bool holds(const packmat_field * f, Buf & b, const ref::Mat & m)
            packmat_check_invariants(b.view(f, m.nrows, m.ncols));
 }
 
-// Scratch of `bytes` bytes, at least one word so that data() is valid
+// Scratch of exactly `bytes` bytes, followed by canary bytes inside the
+// allocation, where ASan does not see an overrun
 struct Scratch {
-    Buf b;
-    explicit Scratch(size_t bytes) : b((bytes + 7) / 8)
+    enum { CANARY = 0xA5, CANARY_BYTES = 32 };
+    vector<uint64_t> mem;
+    size_t           bytes;
+
+    explicit Scratch(size_t n) : mem((n + CANARY_BYTES + 7) / 8), bytes(n)
     {
+        memset(&mem[0], CANARY, mem.size() * sizeof(uint64_t));
     }
     void * data()
     {
-        return b.data();
+        return &mem[0];
+    }
+    bool ok() const
+    {
+        const unsigned char * p = (const unsigned char *)&mem[0];
+        for (size_t k = bytes; k < bytes + CANARY_BYTES; k++)
+            if (p[k] != CANARY)
+                return false;
+        return true;
     }
 };
 
@@ -302,7 +315,7 @@ void test_echelon_on(const packmat_field * f, const ref::Mat & A, int kind)
         CHECK(packmat_echelon(vm, &vt, flags, &piv[0], &rank,
                               square ? &det : 0, s.data(), 0,
                               0) == PACKMAT_OK);
-        CHECK(holds(f, m, e.m) && holds(f, t, e.t));
+        CHECK(holds(f, m, e.m) && holds(f, t, e.t) && s.ok());
         CHECK(rank == e.pivots.size());
         CHECK(piv[dmin] == ~0u);
         for (size_t r = 0; r < e.pivots.size() && r < dmin; r++)
@@ -314,7 +327,7 @@ void test_echelon_on(const packmat_field * f, const ref::Mat & A, int kind)
         Buf m2(words(f, nr, nc));
         CHECK(packmat_echelon(load(f, m2, A), 0, flags, 0, 0, 0, s.data(), 0,
                               0) == PACKMAT_OK);
-        CHECK(holds(f, m2, e.m));
+        CHECK(holds(f, m2, e.m) && s.ok());
 
         // a transformation of other widths gets the same operations
         const uint32_t widths[] = { 1, 5, 33 };
@@ -325,6 +338,7 @@ void test_echelon_on(const packmat_field * f, const ref::Mat & A, int kind)
             CHECK(packmat_echelon(load(f, m3, A), &vx, flags, 0, 0, 0,
                                   s.data(), 0, 0) == PACKMAT_OK);
             CHECK(holds(f, m3, e.m) && holds(f, x, ref::product(n, e.t, X)));
+            CHECK(s.ok());
         }
 
         if (!reduced)
@@ -336,14 +350,14 @@ void test_echelon_on(const packmat_field * f, const ref::Mat & A, int kind)
         Scratch           rs(packmat_rank_scratch(f, nr, nc));
         rank = ~0u;
         CHECK(packmat_rank(va, &rank, rs.data(), 0, 0) == PACKMAT_OK);
-        CHECK(rank == e.pivots.size() && holds(f, a, A));
+        CHECK(rank == e.pivots.size() && holds(f, a, A) && rs.ok());
         if (!square)
             continue;
 
         Scratch ds(packmat_determinant_scratch(f, nr));
         det = ~0ull;
         CHECK(packmat_determinant(va, &det, ds.data(), 0, 0) == PACKMAT_OK);
-        CHECK(det == e.det && holds(f, a, A));
+        CHECK(det == e.det && holds(f, a, A) && ds.ok());
         if (nr <= 5)
             CHECK(det == laplace(n, A));
         if (kind == TRIANGULAR) {
@@ -357,7 +371,7 @@ void test_echelon_on(const packmat_field * f, const ref::Mat & A, int kind)
         Buf       d(words(f, nr, nr));
         const int st =
             packmat_inverse(d.view(f, nr, nr), va, is.data(), 0, 0);
-        CHECK(holds(f, a, A));
+        CHECK(holds(f, a, A) && is.ok());
         if (rank < nr) {
             CHECK(st == PACKMAT_SINGULAR && det == 0);
             CHECK(packmat_check_invariants(d.view(f, nr, nr)) &&
@@ -392,7 +406,7 @@ void test_shapes(const packmat_field * f,
 void test_prime_flag()
 {
     // composites that fool Miller-Rabin to the first bases: 3215031751 to
-    // 2, 3, 5, 7; 3825123056546413051 to the primes up to 23
+    // 2, 3, 5, 7; 3825123056546413051 to the primes up to 31
     // clang-format off
     const uint64_t composite[] = {
         4, 6, 9, 25, 561, 1373653, 3215031751ull, 3825123056546413051ull,
@@ -534,7 +548,7 @@ void test_interrupt(const packmat_field * f, int op, uint32_t k)
         default:
             st = packmat_inverse(vt, va, s.data(), count_poll, &p);
         }
-        CHECK(holds(f, a, A) && m.guards_ok() && t.guards_ok());
+        CHECK(holds(f, a, A) && m.guards_ok() && t.guards_ok() && s.ok());
         CHECK(packmat_check_invariants(vm) && packmat_check_invariants(vt));
         if (op == ECHELON)
             CHECK(transforms(f, t, A, m));
@@ -563,6 +577,92 @@ void test_interrupt(const packmat_field * f, int op, uint32_t k)
         CHECK(rank == rank0);
     if (op == ECHELON || op == DETERMINANT)
         CHECK(det == det0);
+}
+
+/****************************************************************************
+**
+**  Poll counts. The core counts the words of each row operation and the
+**  entries each pivot search reads, 1 + the rows searched, and polls after
+**  every 2^16 of them; inputs without row operations pin the searches.
+*/
+
+// Polls after work items of `ticks` words each
+unsigned polls_of(const vector<uint64_t> & ticks)
+{
+    const uint64_t POLL_WORK = 1ull << 16;
+    uint64_t       work = 0;
+    unsigned       polls = 0;
+    for (uint64_t w : ticks) {
+        work += w;
+        if (work >= POLL_WORK) {
+            work = 0;
+            polls++;
+        }
+    }
+    return polls;
+}
+
+// Words of a row operation on ncols cells
+uint64_t row_words(const packmat_field * f, uint32_t ncols)
+{
+    return 1 + (uint64_t)ncols * f->bits / 64;
+}
+
+void test_poll_counts(const packmat_field * f, uint32_t n)
+{
+    snprintf(where, sizeof(where),
+             "echelon poll counts: kind %u, n = %llu, %u x %u", f->kind,
+             (unsigned long long)f->n, n, n);
+    Buf     a(words(f, n, n)), t(words(f, n, n)), d(words(f, n, n));
+    Scratch s(packmat_rank_scratch(f, n, n));
+    Poller  p = { 0, 0 };
+
+    // zero: n searches of n rows each; the determinant stops after the
+    // first
+    const ref::Mat   Z(n, n);
+    vector<uint64_t> ticks(n, 1 + n);
+    uint32_t         rank = ~0u;
+    uint64_t         det = ~0ull;
+    CHECK(packmat_rank(load(f, a, Z), &rank, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls > 0);
+    p.calls = 0;
+    CHECK(packmat_determinant(load(f, a, Z), &det, s.data(), count_poll,
+                              &p) == PACKMAT_OK);
+    CHECK(det == 0 && p.calls == 0);
+
+    // identity: the search for pivot k reads one entry of n - k rows, and
+    // no row operations follow
+    const ref::Mat I = ref::identity(n, n);
+    ticks.clear();
+    for (uint32_t k = 0; k < n; k++)
+        ticks.push_back(1 + n - k);
+    p.calls = 0;
+    CHECK(packmat_rank(load(f, a, I), &rank, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(rank == n && p.calls == polls_of(ticks) && p.calls > 0);
+    p.calls = 0;
+    CHECK(packmat_inverse(d.view(f, n, n), load(f, a, I), s.data(),
+                          count_poll, &p) == PACKMAT_OK);
+    CHECK(holds(f, d, I) && p.calls == polls_of(ticks));
+
+    // ones in column 0: n - 1 row operations, on t too if given, then
+    // n - 1 searches of n - 1 rows
+    ref::Mat C(n, n);
+    for (uint32_t i = 0; i < n; i++)
+        C.at(i, 0) = 1;
+    for (int witht = 0; witht < 2; witht++) {
+        const uint64_t w = row_words(f, n) + (witht ? row_words(f, n) : 0);
+        ticks.assign(1, 1 + n);
+        ticks.insert(ticks.end(), n - 1, w);
+        ticks.insert(ticks.end(), n - 1, n);
+        packmat_mat vt = load(f, t, I);
+        p.calls = 0;
+        CHECK(packmat_echelon(load(f, a, C), witht ? &vt : 0,
+                              PACKMAT_ECHELON_REDUCED, 0, &rank, 0, s.data(),
+                              count_poll, &p) == PACKMAT_OK);
+        CHECK(rank == 1 && p.calls == polls_of(ticks) && p.calls > 0);
+    }
 }
 
 }    // namespace
@@ -599,4 +699,7 @@ void test_echelon()
         test_interrupt(M.f, op, 100);
         test_interrupt(N.f, op, 100);
     }
+    test_poll_counts(G.f, 1000);
+    test_poll_counts(M.f, 600);
+    test_poll_counts(N.f, 600);
 }

@@ -15,11 +15,6 @@
 
 using namespace packmat;
 
-static const Ops * const ECHELON_OPS[PACKMAT_NUM_KINDS] = {
-    &gf2_ops,
-    &m64_ops,
-};
-
 // Internal flag for square m: stop with PACKMAT_SINGULAR at the first
 // column without a pivot
 static const unsigned STOP_SINGULAR = 1u << 31;
@@ -42,12 +37,12 @@ static int echelon(packmat_mat   m,
                    void *        data)
 {
     const packmat_field & f = *m.f;
-    PACKMAT_ASSERT(f.kind < PACKMAT_NUM_KINDS && f.prime);
+    PACKMAT_ASSERT(f.prime);
     PACKMAT_ASSERT(!t ||
                    (t->f == m.f && t->nrows == m.nrows && disjoint(*t, m)));
     PACKMAT_ASSERT(!det || m.nrows == m.ncols);
 
-    const Ops &    op = *ECHELON_OPS[f.kind];
+    const Ops &    op = ops(m.f);
     const bool     reduced = flags & PACKMAT_ECHELON_REDUCED;
     const uint32_t nr = m.nrows, nc = m.ncols;
     const uint32_t tc = t ? t->ncols : 0;
@@ -124,10 +119,10 @@ static int
 invert(packmat_mat m, uint32_t * perm, packmat_poll poll, void * data)
 {
     const packmat_field & f = *m.f;
-    PACKMAT_ASSERT(f.kind < PACKMAT_NUM_KINDS && f.prime);
+    PACKMAT_ASSERT(f.prime);
     PACKMAT_ASSERT(m.nrows == m.ncols);
 
-    const Ops &    op = *ECHELON_OPS[f.kind];
+    const Ops &    op = ops(m.f);
     const uint32_t n = m.nrows;
     const uint64_t words = row_words(f, 0, n);
     Poll           p(poll, data);
