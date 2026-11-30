@@ -817,6 +817,7 @@ struct Elim {
     uint64_t *  qbuf;    // q rows of a slice, or 0: the pivot rows are q rows
     Poll &      p;
     bool        stopped;    // a poll in the tables asked to stop
+    bool        finish;     // then complete the block, else return at once
 
     // The block: pivot rows from r, columns from 64 * k + s, windows pk;
     // rows above it take the tables too if `above`, m from word lo
@@ -839,8 +840,9 @@ struct Elim {
           t(b ? *b : packmat_mat_view(a.f, 0, a.nrows, 0)),
           ts(layout_stride(64, t.ncols)), plan(pl),
           tab(static_cast<uint64_t *>(scratch)),
-          qbuf(q ? tab + pl.table_words() : 0), p(poll), stopped(false), r(0),
-          kb(0), k(0), lo(0), s(0), pk(0), above(false), mask(0), active(0)
+          qbuf(q ? tab + pl.table_words() : 0), p(poll), stopped(false),
+          finish(false), r(0), kb(0), k(0), lo(0), s(0), pk(0), above(false),
+          mask(0), active(0)
     {
     }
 
@@ -859,6 +861,12 @@ struct Elim {
     {
         if (!stopped && p.tick(w))
             stopped = true;
+    }
+
+    // A poll asked to stop, and the block need not be completed
+    bool quit() const
+    {
+        return stopped && !finish;
     }
 
     // Words of a row operation from column c on, transformation included
@@ -939,7 +947,7 @@ struct Elim {
     }
 
     // The tables of the block, applied to t and then m; a request to stop
-    // is noted in `stopped`, and the block is completed
+    // is noted in `stopped`, and the block is completed if `finish`
     void apply()
     {
         if (!active && !back())
@@ -960,13 +968,14 @@ struct Elim {
         Width<ELIM_SLICE> all;
         if (t.ncols && ts == 0)
             lanes();
-        for (size_t s0 = 0; s0 < ts; s0 += W)
+        for (size_t s0 = 0; s0 < ts && !quit(); s0 += W)
             run(all, (unsigned)(ts - s0 < W ? ts - s0 : W), t.w, ts, s0);
-        for (size_t s0 = k + W; s0 < ms; s0 += W)
+        for (size_t s0 = k + W; s0 < ms && !quit(); s0 += W)
             run(all, (unsigned)(ms - s0 < W ? ms - s0 : W), m.w, ms, s0);
-        for (size_t s0 = lo; s0 < k; s0 += W)
+        for (size_t s0 = lo; s0 < k && !quit(); s0 += W)
             run(all, (unsigned)(k - s0 < W ? k - s0 : W), m.w, ms, s0);
-        run(all, (unsigned)(ms - k < W ? ms - k : W), m.w, ms, k);
+        if (!quit())
+            run(all, (unsigned)(ms - k < W ? ms - k : W), m.w, ms, k);
     }
 
     // q_l = row l of q + the sum of the q rows after it that its window
@@ -982,6 +991,8 @@ struct Elim {
                     q[(size_t)l * W + w] ^= add[w];
                 b &= b - 1;
                 tick(W);
+                if (quit())
+                    return;
             }
         }
     }
@@ -998,6 +1009,8 @@ struct Elim {
                 for (unsigned w = 0; w < W; w++)
                     qbuf[(size_t)l * W + w] = q[(size_t)l * stride + w];
             back_substitute<W>(qbuf);
+            if (quit())
+                return;
             if (above)
                 for (uint32_t l = 0; l < kb; l++)
                     for (unsigned w = 0; w < W; w++)
@@ -1006,7 +1019,7 @@ struct Elim {
             q = qbuf;
             qs = W;
         }
-        if (!active)
+        if (!active || quit())
             return;
 
         uint64_t * tb = tab;
@@ -1018,6 +1031,8 @@ struct Elim {
             ct.table[j] = tb;
             tb += (size_t)W << bits;
             tick((uint64_t)W << bits);
+            if (quit())
+                return;
         }
 
         const uint64_t work = 1 + (uint64_t)ct.count * W;
@@ -1026,6 +1041,8 @@ struct Elim {
                 const uint64_t x = win(i) & mask;
                 if (!x) {
                     tick(1);
+                    if (quit())
+                        return;
                     continue;
                 }
                 uint64_t * d = base + (size_t)i * stride + s0;
@@ -1042,10 +1059,12 @@ struct Elim {
                 for (unsigned w = 0; w < W; w++)
                     d[w] = acc[w];
                 tick(work);
+                if (quit())
+                    return;
             }
         };
         pass(r + kb, m.nrows);
-        if (above)
+        if (above && !quit())
             pass(0, r);
     }
 
@@ -1060,13 +1079,15 @@ struct Elim {
             qbuf[l] = (t.w[i / rpw] >> (i % rpw * n)) & lane;
         }
         back_substitute<1>(qbuf);
+        if (quit())
+            return;
         if (above)
             for (uint32_t l = 0; l < kb; l++) {
                 const uint32_t i = r + l;
                 uint64_t &     w = t.w[i / rpw];
                 w = (w & ~(lane << (i % rpw * n))) | qbuf[l] << (i % rpw * n);
             }
-        if (!active)
+        if (!active || quit())
             return;
 
         uint64_t * tb = tab;
@@ -1077,6 +1098,8 @@ struct Elim {
             ct.table[j] = tb;
             tb += (size_t)1 << bits;
             tick((uint64_t)1 << bits);
+            if (quit())
+                return;
         }
 
         auto pass = [&](uint32_t i0, uint32_t i1) {
@@ -1087,10 +1110,12 @@ struct Elim {
                     y ^= ct.table[j][(x >> ct.shift[j]) & ct.mask[j]];
                 t.w[i / rpw] ^= y << (i % rpw * n);
                 tick(1 + (x ? ct.count : 0));
+                if (quit())
+                    return;
             }
         };
         pass(r + kb, m.nrows);
-        if (above)
+        if (above && !quit())
             pass(0, r);
     }
 };
@@ -1129,6 +1154,7 @@ int echelon_by_plan(const ElimPlan & plan,
     uint64_t       pk[64];
     e.pk = pk;
     e.above = flags & PACKMAT_ECHELON_REDUCED;
+    e.finish = !(flags & ECHELON_STOP_ANYWHERE);
 
     uint32_t r = 0, c = 0;
     while (c < nc && r < nr) {

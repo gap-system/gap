@@ -187,7 +187,7 @@ static void * after(void * scratch, size_t bytes)
     return static_cast<char *>(scratch) + bytes;
 }
 
-// The permutation of packmat_inverse, in words
+// Bytes of the permutation of packmat_inverse, rounded up to words
 static size_t perm_bytes(uint32_t n)
 {
     return ((size_t)n * sizeof(uint32_t) + 7) & ~(size_t)7;
@@ -231,7 +231,8 @@ int packmat_rank(packmat_mat  a,
                  void *       data)
 {
     const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
-    return ops(a.f).echelon(copy_to_scratch(a, scratch), 0, 0, 0, rank, 0,
+    return ops(a.f).echelon(copy_to_scratch(a, scratch), 0,
+                            ECHELON_STOP_ANYWHERE, 0, rank, 0,
                             after(scratch, bytes), poll, data);
 }
 
@@ -248,9 +249,10 @@ int packmat_determinant(packmat_mat  a,
 {
     PACKMAT_ASSERT(a.nrows == a.ncols);
     const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
-    const int    res = ops(a.f).echelon(copy_to_scratch(a, scratch), 0,
-                                        ECHELON_STOP_SINGULAR, 0, 0, det,
-                                        after(scratch, bytes), poll, data);
+    const int    res =
+        ops(a.f).echelon(copy_to_scratch(a, scratch), 0,
+                         ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE, 0, 0,
+                         det, after(scratch, bytes), poll, data);
     if (res != PACKMAT_SINGULAR)
         return res;
     *det = 0;

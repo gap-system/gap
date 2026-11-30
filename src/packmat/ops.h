@@ -34,15 +34,19 @@ namespace packmat {
 **
 **  Elimination entries of the kernel table, over prime n. An Echelon is
 **  packmat_echelon with EchelonScratch(m.nrows, m.ncols) bytes of scratch,
-**  and also takes the flag ECHELON_STOP_SINGULAR. An Invert inverts the
-**  square m in place, with room for m.nrows indices in perm and
-**  InvertScratch(m.nrows) bytes of scratch, and returns PACKMAT_OK,
-**  PACKMAT_SINGULAR or PACKMAT_INTERRUPTED, leaving a valid matrix.
+**  and also takes the flags below. An Invert inverts the square m in
+**  place, with room for m.nrows indices in perm and InvertScratch(m.nrows)
+**  bytes of scratch, and returns PACKMAT_OK, PACKMAT_SINGULAR or
+**  PACKMAT_INTERRUPTED, leaving a valid matrix; it may stop at once.
 */
 
 // For square m: stop with PACKMAT_SINGULAR at the first column without a
 // pivot
 static const unsigned ECHELON_STOP_SINGULAR = 1u << 31;
+
+// m is a copy that the caller drops after an interrupt: stop at once, not
+// after a whole row operation
+static const unsigned ECHELON_STOP_ANYWHERE = 1u << 30;
 
 typedef size_t EchelonScratch(uint32_t nrows, uint32_t ncols);
 typedef int    Echelon(packmat_mat   m,
