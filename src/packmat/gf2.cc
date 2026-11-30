@@ -714,6 +714,695 @@ void Generic<Gf2>::transpose(packmat_mat d, packmat_mat a)
     wd.flush();
 }
 
-const Ops gf2_ops = make_ops<Gf2>();
+/****************************************************************************
+**
+**  Elimination with Four Russians tables (M4RI), for rows of whole words
+**  (more than 32 columns); narrower ones take the code of echelon.cc.
+**
+**  A block holds the pivots of up to plan.block consecutive columns c,
+**  c + 1, .... Their search reads the window of each row, its columns
+**  [c, c + 64), reduced by the windows pk of the pivots found so far; in
+**  memory, only the pivot rows change, swapped up and reduced as in
+**  echelon.cc. Then, one slice of the rows' words at a time, the pivot
+**  rows reduced among themselves (q_l, with a 1 in pivot column l and 0 in
+**  the block's other ones) fill tables of all their sums, plan.bits rows
+**  per table, and every other row adds the sum its window selects:
+**
+**      row i:  | ... | b0 b1 ... b6 | b7 ... | ...
+**                    c
+**      row i ^= T0[b0..b6] ^ T1[b7..b13] ^ ...
+**
+**  That sum is the only combination of the pivot rows that clears the pivot
+**  columns of row i, so all rows, transformation included, end as in
+**  echelon.cc. The slice of the windows comes last.
+*/
+
+namespace {
+
+// Most pivots per table, tables per block, and words per table entry: 8
+// tables of 128 entries of 16 words are 128 KiB
+static const uint32_t ELIM_BITS = 7;
+static const uint32_t ELIM_TABLES = 8;
+static const uint32_t ELIM_SLICE = 16;
+
+struct ElimPlan {
+    uint32_t bits;     // most pivots per table
+    uint32_t block;    // most pivots per block, a multiple of bits
+    uint32_t words;    // most words per table entry
+
+    // Tables of a full block, the most any block needs
+    size_t table_words() const
+    {
+        return ((size_t)(block / bits) << bits) * words;
+    }
+};
+
+// Fitted on munk (WP10): tables of 2^bits entries for at least 4 * 2^bits
+// rows, and base + nrows/400 of them per block, base 2 for echelon forms
+// and 3 for inverses, whose blocks update all rows
+static ElimPlan elim_plan(uint32_t nrows, uint32_t stride, uint32_t base)
+{
+    uint32_t bits = 1;
+    while (bits < ELIM_BITS && ((uint64_t)8 << bits) <= nrows)
+        bits++;
+    uint32_t tables = base + nrows / 400;
+    if (tables > ELIM_TABLES)
+        tables = ELIM_TABLES;
+    const ElimPlan plan = { bits, bits * tables,
+                            stride < ELIM_SLICE ? stride : ELIM_SLICE };
+    return plan;
+}
+
+static const uint32_t ECHELON_TABLES = 2;
+static const uint32_t INVERSE_TABLES = 3;
+
+// Columns [c, c + 64) of a row of `stride` words, c = 64 * k + s; columns
+// from ncols on are zero
+inline uint64_t
+window(const uint64_t * row, size_t k, unsigned s, size_t stride)
+{
+    uint64_t x = row[k] >> s;
+    if (s && k + 1 < stride)
+        x |= row[k + 1] << (64 - s);
+    return x;
+}
+
+// x reduced by the pivot windows pk[0..kb), whose bit l is the lowest set
+// one of pk[l]; *used gets the pivots added
+inline uint64_t
+reduce(uint64_t x, const uint64_t * pk, uint32_t kb, uint64_t * used)
+{
+    uint64_t u = 0;
+    for (uint32_t l = 0; l < kb; l++) {
+        const uint64_t b = (x >> l) & 1;
+        u |= b << l;
+        x ^= pk[l] & (0 - b);
+    }
+    *used = u;
+    return x;
+}
+
+// A table entry width as a type, for dispatch
+template <unsigned W>
+struct Width {};
+
+// The state of an elimination and of its current block
+struct Elim {
+    packmat_mat m;
+    size_t      ms;    // words per row of m
+    packmat_mat t;     // no columns if there is no transformation
+    size_t      ts;    // words per row of t, 0 if its rows share words
+    ElimPlan    plan;
+    uint64_t *  tab;     // the tables
+    uint64_t *  qbuf;    // q rows of a slice, or 0: the pivot rows are q rows
+    Poll &      p;
+    bool        stopped;    // a poll in the tables asked to stop
+
+    // The block: pivot rows from r, columns from 64 * k + s, windows pk;
+    // rows above it take the tables too if `above`, m from word lo
+    uint32_t         r, kb;
+    size_t           k, lo;
+    unsigned         s;
+    const uint64_t * pk;
+    bool             above;
+    uint64_t         mask;      // the block's bits of a window
+    uint64_t         active;    // of them, those some row has
+    ChunkTables      ct;        // shift and mask of each table
+
+    Elim(packmat_mat      a,
+         packmat_mat *    b,
+         const ElimPlan & pl,
+         void *           scratch,
+         bool             q,
+         Poll &           poll)
+        : m(a), ms(layout_stride(64, a.ncols)),
+          t(b ? *b : packmat_mat_view(a.f, 0, a.nrows, 0)),
+          ts(layout_stride(64, t.ncols)), plan(pl),
+          tab(static_cast<uint64_t *>(scratch)),
+          qbuf(q ? tab + pl.table_words() : 0), p(poll), stopped(false), r(0),
+          kb(0), k(0), lo(0), s(0), pk(0), above(false), mask(0), active(0)
+    {
+    }
+
+    uint64_t * row(uint32_t i) const
+    {
+        return m.w + (size_t)i * ms;
+    }
+
+    uint64_t win(uint32_t i) const
+    {
+        return window(row(i), k, s, ms);
+    }
+
+    // Count w word operations; after a request to stop, poll no more
+    void tick(uint64_t w)
+    {
+        if (!stopped && p.tick(w))
+            stopped = true;
+    }
+
+    // Words of a row operation from column c on, transformation included
+    uint64_t row_op_words() const
+    {
+        return ms - k + (t.ncols == 0 ? 0 : ts ? ts : 1);
+    }
+
+    // Rows i and j, which are zero left of the block
+    void swap(uint32_t i, uint32_t j)
+    {
+        uint64_t * a = row(i);
+        uint64_t * b = row(j);
+        for (size_t q = k; q < ms; q++) {
+            const uint64_t x = a[q];
+            a[q] = b[q];
+            b[q] = x;
+        }
+        if (t.ncols)
+            Generic<Gf2>::swap_rows(t, i, j);
+    }
+
+    // Row i += row j, both zero left of the block
+    void add(uint32_t i, uint32_t j)
+    {
+        uint64_t *       a = row(i);
+        const uint64_t * b = row(j);
+        for (size_t q = k; q < ms; q++)
+            a[q] ^= b[q];
+        if (t.ncols)
+            Generic<Gf2>::addmul_row(t, i, t, j, 1, 0, t.ncols);
+    }
+
+    // Pivots that rows outside the block need, in `active`, from their
+    // windows; false if a poll asked to stop
+    bool scan()
+    {
+        mask = bit_range(0, kb);
+        active = 0;
+        for (uint32_t i = r + kb; i < m.nrows && active != mask; i++) {
+            active |= win(i) & mask;
+            if (p.tick(1))
+                return false;
+        }
+        for (uint32_t i = 0; above && i < r && active != mask; i++) {
+            active |= win(i) & mask;
+            if (p.tick(1))
+                return false;
+        }
+        return true;
+    }
+
+    // Some pivot row has bits in later pivot columns of the block, which
+    // the reduced form clears
+    bool back() const
+    {
+        if (!qbuf || !above)
+            return false;
+        for (uint32_t l = 0; l < kb; l++)
+            if (pk[l] & mask & ~bit_range(0, l + 1))
+                return true;
+        return false;
+    }
+
+    // slice<W> for W = the run-time w <= N
+    template <unsigned N>
+    void run(Width<N>, unsigned w, uint64_t * base, size_t stride, size_t s0)
+    {
+        if (w == N)
+            slice<N>(base, stride, s0);
+        else
+            run(Width<N - 1>(), w, base, stride, s0);
+    }
+
+    void run(Width<0>, unsigned, uint64_t *, size_t, size_t)
+    {
+        PACKMAT_ASSERT(0);
+    }
+
+    // The tables of the block, applied to t and then m; a request to stop
+    // is noted in `stopped`, and the block is completed
+    void apply()
+    {
+        if (!active && !back())
+            return;
+        const Chunks ch(kb, plan.bits);
+        ct.count = 0;
+        for (uint32_t j = 0, pos = 0; j < ch.count; j++) {
+            const uint32_t bits = ch.width + (j < ch.extra);
+            if ((active >> pos) & bit_range(0, bits)) {
+                ct.shift[ct.count] = pos;
+                ct.mask[ct.count] = bit_range(0, bits);
+                ct.count++;
+            }
+            pos += bits;
+        }
+
+        const size_t      W = plan.words;
+        Width<ELIM_SLICE> all;
+        if (t.ncols && ts == 0)
+            lanes();
+        for (size_t s0 = 0; s0 < ts; s0 += W)
+            run(all, (unsigned)(ts - s0 < W ? ts - s0 : W), t.w, ts, s0);
+        for (size_t s0 = k + W; s0 < ms; s0 += W)
+            run(all, (unsigned)(ms - s0 < W ? ms - s0 : W), m.w, ms, s0);
+        for (size_t s0 = lo; s0 < k; s0 += W)
+            run(all, (unsigned)(k - s0 < W ? k - s0 : W), m.w, ms, s0);
+        run(all, (unsigned)(ms - k < W ? ms - k : W), m.w, ms, k);
+    }
+
+    // q_l = row l of q + the sum of the q rows after it that its window
+    // selects, for W words per row; from the last one
+    template <unsigned W>
+    void back_substitute(uint64_t * q)
+    {
+        for (uint32_t l = kb; l-- > 0;) {
+            uint64_t b = pk[l] & mask & ~bit_range(0, l + 1);
+            while (b) {
+                const uint64_t * add = q + (size_t)ctz64(b) * W;
+                for (unsigned w = 0; w < W; w++)
+                    q[(size_t)l * W + w] ^= add[w];
+                b &= b - 1;
+                tick(W);
+            }
+        }
+    }
+
+    // Words [s0, s0 + W) of the rows of base (m or t, `stride` words per
+    // row)
+    template <unsigned W>
+    void slice(uint64_t * base, size_t stride, size_t s0)
+    {
+        const uint64_t * q = base + (size_t)r * stride + s0;
+        size_t           qs = stride;
+        if (qbuf) {
+            for (uint32_t l = 0; l < kb; l++)
+                for (unsigned w = 0; w < W; w++)
+                    qbuf[(size_t)l * W + w] = q[(size_t)l * stride + w];
+            back_substitute<W>(qbuf);
+            if (above)
+                for (uint32_t l = 0; l < kb; l++)
+                    for (unsigned w = 0; w < W; w++)
+                        base[(size_t)(r + l) * stride + s0 + w] =
+                            qbuf[(size_t)l * W + w];
+            q = qbuf;
+            qs = W;
+        }
+        if (!active)
+            return;
+
+        uint64_t * tb = tab;
+        for (uint32_t j = 0; j < ct.count; j++) {
+            const uint64_t * rows = q + (size_t)ct.shift[j] * qs;
+            const uint32_t   bits = popcount64(ct.mask[j]);
+            sum_table<W>(tb, bits,
+                         [=](unsigned x) { return rows + (size_t)x * qs; });
+            ct.table[j] = tb;
+            tb += (size_t)W << bits;
+            tick((uint64_t)W << bits);
+        }
+
+        const uint64_t work = 1 + (uint64_t)ct.count * W;
+        auto           pass = [&](uint32_t i0, uint32_t i1) {
+            for (uint32_t i = i0; i < i1; i++) {
+                const uint64_t x = win(i) & mask;
+                if (!x) {
+                    tick(1);
+                    continue;
+                }
+                uint64_t * d = base + (size_t)i * stride + s0;
+                uint64_t   acc[W];
+                for (unsigned w = 0; w < W; w++)
+                    acc[w] = d[w];
+                for (uint32_t j = 0; j < ct.count; j++) {
+                    const uint64_t * e =
+                        ct.table[j] +
+                        (size_t)((x >> ct.shift[j]) & ct.mask[j]) * W;
+                    for (unsigned w = 0; w < W; w++)
+                        acc[w] ^= e[w];
+                }
+                for (unsigned w = 0; w < W; w++)
+                    d[w] = acc[w];
+                tick(work);
+            }
+        };
+        pass(r + kb, m.nrows);
+        if (above)
+            pass(0, r);
+    }
+
+    // slice for a t whose rows share words: one-word q rows and entries,
+    // rows updated in their lanes
+    void lanes()
+    {
+        const uint32_t n = t.ncols, rpw = layout_rpw(64, n);
+        const uint64_t lane = bit_range(0, n);
+        for (uint32_t l = 0; l < kb; l++) {
+            const uint32_t i = r + l;
+            qbuf[l] = (t.w[i / rpw] >> (i % rpw * n)) & lane;
+        }
+        back_substitute<1>(qbuf);
+        if (above)
+            for (uint32_t l = 0; l < kb; l++) {
+                const uint32_t i = r + l;
+                uint64_t &     w = t.w[i / rpw];
+                w = (w & ~(lane << (i % rpw * n))) | qbuf[l] << (i % rpw * n);
+            }
+        if (!active)
+            return;
+
+        uint64_t * tb = tab;
+        for (uint32_t j = 0; j < ct.count; j++) {
+            const uint64_t * rows = qbuf + ct.shift[j];
+            const uint32_t   bits = popcount64(ct.mask[j]);
+            sum_table<1>(tb, bits, [=](unsigned x) { return rows + x; });
+            ct.table[j] = tb;
+            tb += (size_t)1 << bits;
+            tick((uint64_t)1 << bits);
+        }
+
+        auto pass = [&](uint32_t i0, uint32_t i1) {
+            for (uint32_t i = i0; i < i1; i++) {
+                const uint64_t x = win(i) & mask;
+                uint64_t       y = 0;
+                for (uint32_t j = 0; x && j < ct.count; j++)
+                    y ^= ct.table[j][(x >> ct.shift[j]) & ct.mask[j]];
+                t.w[i / rpw] ^= y << (i % rpw * n);
+                tick(1 + (x ? ct.count : 0));
+            }
+        };
+        pass(r + kb, m.nrows);
+        if (above)
+            pass(0, r);
+    }
+};
+
+size_t gf2_echelon_scratch(uint32_t nrows, uint32_t ncols)
+{
+    if (ncols <= 32 || nrows == 0)
+        return generic_echelon_scratch(nrows, ncols);
+    const ElimPlan plan =
+        elim_plan(nrows, layout_stride(64, ncols), ECHELON_TABLES);
+    return (plan.table_words() + (size_t)plan.block * plan.words) *
+           sizeof(uint64_t);
+}
+
+// gf2_echelon with the given plan
+int echelon_by_plan(const ElimPlan & plan,
+                    packmat_mat      m,
+                    packmat_mat *    t,
+                    unsigned         flags,
+                    uint32_t *       pivots,
+                    uint32_t *       rank,
+                    uint64_t *       det,
+                    void *           scratch,
+                    packmat_poll     poll,
+                    void *           data)
+{
+    PACKMAT_ASSERT(m.f->prime && m.ncols > 32);
+    PACKMAT_ASSERT(!t ||
+                   (t->f == m.f && t->nrows == m.nrows && disjoint(*t, m)));
+    PACKMAT_ASSERT(!det || m.nrows == m.ncols);
+    PACKMAT_ASSERT(scratch && (uintptr_t)scratch % sizeof(uint64_t) == 0);
+
+    const uint32_t nr = m.nrows, nc = m.ncols;
+    Poll           p(poll, data);
+    Elim           e(m, t, plan, scratch, true, p);
+    uint64_t       pk[64];
+    e.pk = pk;
+    e.above = flags & PACKMAT_ECHELON_REDUCED;
+
+    uint32_t r = 0, c = 0;
+    while (c < nc && r < nr) {
+        e.r = r;
+        e.k = e.lo = c / 64;
+        e.s = c % 64;
+
+        // the first pivot, skipping columns without one a window at a time
+        uint64_t x = 0, any = 0, used = 0;
+        uint32_t i = r;
+        for (; i < nr; i++) {
+            x = e.win(i);
+            if (p.tick(1))
+                return PACKMAT_INTERRUPTED;
+            if (x & 1)
+                break;
+            any |= x;
+        }
+        if (i == nr) {
+            if (flags & ECHELON_STOP_SINGULAR)
+                return PACKMAT_SINGULAR;
+            const uint64_t next = (uint64_t)c + (any ? ctz64(any) : 64);
+            c = next < nc ? (uint32_t)next : nc;
+            continue;
+        }
+
+        // pivot kb in row i: swapped up and reduced by the pivots it uses;
+        // the next one in column c + kb, if some row has it
+        uint32_t       kb = 0;
+        bool           gap = false;
+        const uint32_t kmax = plan.block < nc - c ? plan.block : nc - c;
+        for (;;) {
+            if (i != r + kb) {
+                e.swap(r + kb, i);
+                if (p.tick(e.row_op_words()))
+                    return PACKMAT_INTERRUPTED;
+            }
+            for (; used; used &= used - 1) {
+                e.add(r + kb, r + ctz64(used));
+                if (p.tick(e.row_op_words()))
+                    return PACKMAT_INTERRUPTED;
+            }
+            pk[kb++] = x;
+            if (kb == kmax || r + kb == nr)
+                break;
+            for (i = r + kb; i < nr; i++) {
+                x = reduce(e.win(i), pk, kb, &used);
+                if (p.tick(1))
+                    return PACKMAT_INTERRUPTED;
+                if ((x >> kb) & 1)
+                    break;
+            }
+            if (i == nr) {
+                if (flags & ECHELON_STOP_SINGULAR)
+                    return PACKMAT_SINGULAR;
+                gap = true;
+                break;
+            }
+        }
+
+        e.kb = kb;
+        if (!e.scan())
+            return PACKMAT_INTERRUPTED;
+        e.apply();
+        if (pivots)
+            for (uint32_t l = 0; l < kb; l++)
+                pivots[r + l] = c + l;
+        r += kb;
+        c += kb + gap;
+        if (e.stopped)
+            return PACKMAT_INTERRUPTED;
+    }
+
+    if (rank)
+        *rank = r;
+    if (det)
+        *det = r == nr;
+    return PACKMAT_OK;
+}
+
+int gf2_echelon(packmat_mat   m,
+                packmat_mat * t,
+                unsigned      flags,
+                uint32_t *    pivots,
+                uint32_t *    rank,
+                uint64_t *    det,
+                void *        scratch,
+                packmat_poll  poll,
+                void *        data)
+{
+    if (m.ncols <= 32 || m.nrows == 0)
+        return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
+                               data);
+    const ElimPlan plan =
+        elim_plan(m.nrows, layout_stride(64, m.ncols), ECHELON_TABLES);
+    return echelon_by_plan(plan, m, t, flags, pivots, rank, det, scratch,
+                           poll, data);
+}
+
+// m = its transpose, for square m of more than 32 columns; true if a poll
+// asked to stop, leaving some valid matrix
+bool transpose_square(packmat_mat m, Poll & p)
+{
+    const uint32_t n = m.nrows;
+    const size_t   sw = layout_stride(64, n);
+    uint64_t       a[64], b[64];
+    for (size_t I = 0; I < sw; I++) {
+        const uint32_t ri = n - 64 * I < 64 ? (uint32_t)(n - 64 * I) : 64;
+        uint64_t *     rows_i = m.w + 64 * I * sw;
+        for (size_t J = I; J < sw; J++) {
+            const uint32_t rj = n - 64 * J < 64 ? (uint32_t)(n - 64 * J) : 64;
+            uint64_t *     rows_j = m.w + 64 * J * sw;
+            for (uint32_t u = 0; u < 64; u++)
+                a[u] = u < ri ? rows_i[u * sw + J] : 0;
+            transpose_block(a, 6);
+            if (I == J) {
+                for (uint32_t u = 0; u < ri; u++)
+                    rows_i[u * sw + I] = a[u];
+            }
+            else {
+                for (uint32_t u = 0; u < 64; u++)
+                    b[u] = u < rj ? rows_j[u * sw + I] : 0;
+                transpose_block(b, 6);
+                for (uint32_t u = 0; u < rj; u++)
+                    rows_j[u * sw + I] = a[u];
+                for (uint32_t u = 0; u < ri; u++)
+                    rows_i[u * sw + J] = b[u];
+            }
+            if (p.tick(128))
+                return true;
+        }
+    }
+    return false;
+}
+
+size_t gf2_invert_scratch(uint32_t n)
+{
+    if (n <= 32)
+        return generic_invert_scratch(n);
+    return elim_plan(n, layout_stride(64, n), INVERSE_TABLES).table_words() *
+           sizeof(uint64_t);
+}
+
+// Gauss-Jordan in place, a block at a time. After the pivot rows R of the
+// block's columns C are swapped up, P = m[R, C] is invertible; in place,
+// the rows R become [P^-1 | P^-1 m[R, X]], with X the other columns, and
+// another row with u = its entries in C becomes [u P^-1 | m[., X] + u P^-1
+// m[R, X]]: the sum of its rows u selects among R with P^-1 + I in C, from
+// tables. The row swaps become column swaps at the end, in reverse order,
+// as row swaps between two transpositions.
+int invert_by_plan(const ElimPlan & plan,
+                   packmat_mat      m,
+                   uint32_t *       perm,
+                   void *           scratch,
+                   packmat_poll     poll,
+                   void *           data)
+{
+    const uint32_t n = m.nrows;
+    PACKMAT_ASSERT(m.f->prime && m.ncols == n && n > 32);
+    PACKMAT_ASSERT(scratch && (uintptr_t)scratch % sizeof(uint64_t) == 0);
+    Poll     p(poll, data);
+    Elim     e(m, 0, plan, scratch, false, p);
+    uint64_t pk[64];
+    e.pk = pk;
+    e.above = true;
+    const size_t ms = e.ms;
+
+    for (uint32_t c = 0; c < n; c += e.kb) {
+        e.r = c;
+        e.k = c / 64;
+        e.s = c % 64;
+        const uint32_t kmax = plan.block < n - c ? plan.block : n - c;
+        uint32_t       kb = 0;
+        for (; kb < kmax; kb++) {
+            uint64_t x = 0, used;
+            uint32_t i = c + kb;
+            for (; i < n; i++) {
+                x = reduce(e.win(i), pk, kb, &used);
+                if (p.tick(1))
+                    return PACKMAT_INTERRUPTED;
+                if ((x >> kb) & 1)
+                    break;
+            }
+            if (i == n)
+                return PACKMAT_SINGULAR;
+            perm[c + kb] = i;
+            if (i != c + kb) {
+                uint64_t * a = e.row(c + kb);
+                uint64_t * b = e.row(i);
+                for (size_t q = 0; q < ms; q++) {
+                    const uint64_t y = a[q];
+                    a[q] = b[q];
+                    b[q] = y;
+                }
+                if (p.tick(ms))
+                    return PACKMAT_INTERRUPTED;
+            }
+            pk[kb] = x;
+        }
+        e.kb = kb;
+
+        // Gauss-Jordan among the rows R; column c + l of row c + l is 1 at
+        // step l, and keeps a 1 in the rows it is added to: it stores
+        // column c + l of P^-1
+        for (uint32_t l = 0; l < kb; l++) {
+            const uint64_t * v = e.row(c + l);
+            const size_t     wl = (c + l) / 64;
+            const uint64_t   bl = (uint64_t)1 << ((c + l) % 64);
+            PACKMAT_ASSERT(v[wl] & bl);
+            for (uint32_t h = 0; h < kb; h++) {
+                uint64_t * w = e.row(c + h);
+                if (h == l || !(w[wl] & bl))
+                    continue;
+                for (size_t q = 0; q < ms; q++)
+                    w[q] ^= v[q];
+                w[wl] |= bl;
+                if (p.tick(ms))
+                    return PACKMAT_INTERRUPTED;
+            }
+        }
+
+        // the other rows, from tables of the rows R with P^-1 + I in C
+        if (!e.scan())
+            return PACKMAT_INTERRUPTED;
+        if (e.active) {
+            for (uint32_t l = 0; l < kb; l++)
+                e.row(c + l)[(c + l) / 64] ^= (uint64_t)1 << ((c + l) % 64);
+            e.apply();
+            for (uint32_t l = 0; l < kb; l++)
+                e.row(c + l)[(c + l) / 64] ^= (uint64_t)1 << ((c + l) % 64);
+        }
+        if (e.stopped)
+            return PACKMAT_INTERRUPTED;
+    }
+
+    uint32_t j = 0;
+    while (j < n && perm[j] == j)
+        j++;
+    if (j == n)
+        return PACKMAT_OK;
+    if (transpose_square(m, p))
+        return PACKMAT_INTERRUPTED;
+    for (uint32_t q = n; q-- > 0;) {
+        if (perm[q] == q)
+            continue;
+        uint64_t * a = e.row(q);
+        uint64_t * b = e.row(perm[q]);
+        for (size_t w = 0; w < ms; w++) {
+            const uint64_t y = a[w];
+            a[w] = b[w];
+            b[w] = y;
+        }
+        if (p.tick(ms))
+            return PACKMAT_INTERRUPTED;
+    }
+    return transpose_square(m, p) ? PACKMAT_INTERRUPTED : PACKMAT_OK;
+}
+
+int gf2_invert(packmat_mat  m,
+               uint32_t *   perm,
+               void *       scratch,
+               packmat_poll poll,
+               void *       data)
+{
+    if (m.nrows <= 32)
+        return generic_invert(m, perm, scratch, poll, data);
+    const ElimPlan plan =
+        elim_plan(m.nrows, layout_stride(64, m.nrows), INVERSE_TABLES);
+    return invert_by_plan(plan, m, perm, scratch, poll, data);
+}
+
+}    // namespace
+
+const Ops gf2_ops = make_ops<Gf2>(
+    gf2_echelon_scratch, gf2_echelon, gf2_invert_scratch, gf2_invert);
 
 }    // namespace packmat

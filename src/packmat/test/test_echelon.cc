@@ -10,9 +10,9 @@
 **  Unit tests of the elimination routines of packmat.h and of the prime
 **  flag of contexts, against a reference elimination with the core's pivot
 **  rule. Inverses by Fermat, determinants of small matrices by Laplace
-**  expansion, and T * A = M by ref::product check it independently.
-**  ops.h declares the generic code of echelon.cc, which the poll counts of
-**  GF2 call directly.
+**  expansion, and T * A = M by ref::product check it independently. The
+**  GF2 elimination of gf2.cc is also compared with the generic code of
+**  echelon.cc, which ops.h declares, word for word.
 */
 
 #include "common.h"
@@ -468,6 +468,17 @@ bool transforms(const packmat_field * f, Buf & t, const ref::Mat & A, Buf & m)
     return packmat_equal(p.view(f, nr, nc), m.view(f, nr, nc));
 }
 
+// T * A = M for packed T, A and M
+bool transforms_packed(const packmat_field * f,
+                       packmat_mat           T,
+                       packmat_mat           A,
+                       packmat_mat           M)
+{
+    Buf p(words(f, A.nrows, A.ncols));
+    CHECK(mul_checked(p.view(f, A.nrows, A.ncols), T, A, 0, 0) == PACKMAT_OK);
+    return packmat_equal(p.view(f, A.nrows, A.ncols), M);
+}
+
 // L * U for random unitriangular L and U, by the core's product
 ref::Mat nonsingular_mat(const packmat_field * f, uint32_t k)
 {
@@ -655,7 +666,8 @@ int echelon_of(bool          generic,
                                      poll, data);
 }
 
-// The generic code's poll counts, called directly if `generic`
+// The generic code's poll counts, called directly if `generic`: GF2's own
+// elimination counts otherwise (test_gf2_poll_counts)
 void test_poll_counts(const packmat_field * f, uint32_t n, bool generic)
 {
     snprintf(where, sizeof(where),
@@ -713,6 +725,545 @@ void test_poll_counts(const packmat_field * f, uint32_t n, bool generic)
     }
 }
 
+/****************************************************************************
+**
+**  GF2: the elimination of gf2.cc against the generic code of echelon.cc,
+**  on the same inputs, word for word
+*/
+
+enum {
+    G_RANDOM,
+    G_LOW_RANK,
+    G_ZERO,
+    G_IDENTITY,
+    G_PERMUTATION,    // rows of the identity, permuted
+    G_TRIANGULAR,     // random, zero below the diagonal
+    G_GAPS,           // random, a third of the columns copy the previous one
+    G_LEADING,        // random right of 70 zero columns
+    G_SPARSE,         // entries 1 with probability 1/64
+    G_DUPLICATES,     // random, a third of the rows copy an earlier one
+    NUM_GF2_INPUTS
+};
+
+// m = a GF2 input of the given kind
+void gf2_input(packmat_mat m, int kind)
+{
+    const uint32_t nr = m.nrows, nc = m.ncols;
+    packmat_zero(m);
+    switch (kind) {
+    case G_ZERO:
+        return;
+    case G_IDENTITY:
+        packmat_identity(m);
+        return;
+    case G_PERMUTATION:
+        packmat_identity(m);
+        for (uint32_t i = nr; i > 1; i--)
+            packmat_swap_rows(m, i - 1, (uint32_t)(rnd() % i));
+        return;
+    case G_LOW_RANK: {
+        const uint32_t k = (nr < nc ? nr : nc) / 3;
+        Buf            x(words(m.f, nr, k)), y(words(m.f, k, nc));
+        gf2_input(x.view(m.f, nr, k), G_RANDOM);
+        gf2_input(y.view(m.f, k, nc), G_RANDOM);
+        CHECK(mul_checked(m, x.view(m.f, nr, k), y.view(m.f, k, nc), 0, 0) ==
+              PACKMAT_OK);
+        return;
+    }
+    default:
+        break;
+    }
+    for (uint32_t i = 0; i < nr; i++)
+        for (uint32_t j = 0; j < nc; j += 64) {
+            uint64_t x = rnd();
+            if (kind == G_SPARSE)
+                x &= rnd() & rnd() & rnd() & rnd() & rnd();
+            for (uint32_t b = 0; b < 64 && j + b < nc; b++) {
+                const uint32_t c = j + b;
+                if ((kind == G_TRIANGULAR && c < i) ||
+                    (kind == G_LEADING && c < 70))
+                    continue;
+                packmat_mat_set(m, i, c, (x >> b) & 1);
+            }
+        }
+    if (kind == G_GAPS)
+        for (uint32_t c = 1; c < nc; c++)
+            if (rnd() % 3 == 0)
+                for (uint32_t i = 0; i < nr; i++)
+                    packmat_mat_set(m, i, c, packmat_mat_get(m, i, c - 1));
+    if (kind == G_DUPLICATES)
+        for (uint32_t i = 1; i < nr; i++)
+            if (rnd() % 3 == 0) {
+                const uint32_t src = (uint32_t)(rnd() % i);
+                for (uint32_t c = 0; c < nc; c++)
+                    packmat_mat_set(m, i, c, packmat_mat_get(m, src, c));
+            }
+}
+
+// Transformations: none, the identity, or random of width 1, 5, 33, 1100
+const uint32_t T_WIDTHS[] = { 0, ~0u, 1, 5, 33, 1100 };
+const size_t   NUM_T = sizeof(T_WIDTHS) / sizeof(T_WIDTHS[0]);
+
+void gf2_against_generic(
+    const packmat_field * f, uint32_t nr, uint32_t nc, int kind, size_t tvar)
+{
+    snprintf(where, sizeof(where),
+             "GF2 against generic: %u x %u, input %d, transformation %zu", nr,
+             nc, kind, tvar);
+    Buf a(words(f, nr, nc));
+    gf2_input(a.view(f, nr, nc), kind);
+    const packmat_mat va = a.view(f, nr, nc);
+    const bool        square = nr == nc;
+    const uint32_t    dmin = nr < nc ? nr : nc;
+    const uint32_t    tw = T_WIDTHS[tvar] == ~0u ? nr : T_WIDTHS[tvar];
+    Buf               x(words(f, nr, tw));
+    if (T_WIDTHS[tvar] == ~0u)
+        packmat_identity(x.view(f, nr, tw));
+    else
+        gf2_input(x.view(f, nr, tw), G_RANDOM);
+
+    uint32_t rank = ~0u;
+    uint64_t det = ~0ull;
+    for (int reduced = 0; reduced < 2; reduced++) {
+        const unsigned flags = reduced ? PACKMAT_ECHELON_REDUCED : 0;
+        Buf            m1(words(f, nr, nc)), m2(words(f, nr, nc));
+        Buf            t1(words(f, nr, tw)), t2(words(f, nr, tw));
+        packmat_mat    v1 = m1.view(f, nr, nc), v2 = m2.view(f, nr, nc);
+        packmat_mat    u1 = t1.view(f, nr, tw), u2 = t2.view(f, nr, tw);
+        packmat_copy(v1, va);
+        packmat_copy(v2, va);
+        packmat_copy(u1, x.view(f, nr, tw));
+        packmat_copy(u2, x.view(f, nr, tw));
+        vector<uint32_t> p1(dmin + 1, ~0u), p2(dmin + 1, ~0u);
+        uint32_t         r1 = ~0u, r2 = ~0u;
+        uint64_t         d1 = ~0ull, d2 = ~0ull;
+        Scratch          s(packmat_echelon_scratch(f, nr, nc));
+        CHECK(packmat_echelon(v1, tvar ? &u1 : 0, flags, &p1[0], &r1,
+                              square ? &d1 : 0, s.data(), 0,
+                              0) == PACKMAT_OK);
+        CHECK(packmat::generic_echelon(v2, tvar ? &u2 : 0, flags, &p2[0], &r2,
+                                       square ? &d2 : 0, 0, 0,
+                                       0) == PACKMAT_OK);
+        CHECK(m1.same(vector<uint64_t>(m2.data(), m2.data() + m2.words)));
+        CHECK(t1.same(vector<uint64_t>(t2.data(), t2.data() + t2.words)));
+        CHECK(r1 == r2 && p1 == p2 && d1 == d2);
+        CHECK(s.ok() && m1.guards_ok() && t1.guards_ok());
+        CHECK(packmat_check_invariants(v1) && packmat_check_invariants(u1));
+        rank = r2;
+        det = d2;
+    }
+
+    // rank, determinant and inverse, which leave a unchanged
+    Buf      a0(words(f, nr, nc));
+    uint32_t r = ~0u;
+    packmat_copy(a0.view(f, nr, nc), va);
+    Scratch rs(packmat_rank_scratch(f, nr, nc));
+    CHECK(packmat_rank(va, &r, rs.data(), 0, 0) == PACKMAT_OK);
+    CHECK(r == rank && rs.ok());
+    CHECK(a.same(vector<uint64_t>(a0.data(), a0.data() + a0.words)));
+    if (!square)
+        return;
+    uint64_t d = ~0ull;
+    Scratch  ds(packmat_determinant_scratch(f, nr));
+    CHECK(packmat_determinant(va, &d, ds.data(), 0, 0) == PACKMAT_OK);
+    CHECK(d == det && ds.ok());
+    Buf       i1(words(f, nr, nr)), i2(words(f, nr, nr));
+    Scratch   is(packmat_inverse_scratch(f, nr));
+    const int st1 = packmat_inverse(i1.view(f, nr, nr), va, is.data(), 0, 0);
+    const int st2 = inverse_of(true, i2.view(f, nr, nr), va, 0, 0, 0);
+    CHECK(st1 == st2 && st1 == (det ? PACKMAT_OK : PACKMAT_SINGULAR));
+    CHECK(is.ok() && i1.guards_ok());
+    CHECK(packmat_check_invariants(i1.view(f, nr, nr)));
+    CHECK(a.same(vector<uint64_t>(a0.data(), a0.data() + a0.words)));
+    if (st1 == PACKMAT_OK)
+        CHECK(i1.same(vector<uint64_t>(i2.data(), i2.data() + i2.words)));
+}
+
+void test_gf2_against_generic()
+{
+    Field G(PACKMAT_GF2, 2, 0);
+    // word and table boundaries; 0 and 1 in both dimensions
+    const uint32_t rows[] = { 0,  1,  2,  3,  5,  8,   9,   16,  17,
+                              31, 32, 33, 64, 65, 100, 129, 257, 300 };
+    const uint32_t cols[] = { 0,   1,   32,  33,  34,  63,  64,
+                              65,  66,  100, 127, 128, 129, 191,
+                              192, 193, 255, 256, 257, 300, 1100 };
+    size_t         v = 0;
+    for (uint32_t nr : rows)
+        for (uint32_t nc : cols)
+            for (int kind = 0; kind < NUM_GF2_INPUTS; kind++)
+                gf2_against_generic(G.f, nr, nc, kind, v++ % NUM_T);
+
+    // larger, thin and wide shapes
+    const uint32_t big[][2] = {
+        { 1000, 1000 }, { 600, 1300 }, { 1300, 600 },
+        { 3000, 40 },   { 40, 3000 },  { 2049, 2049 }
+    };
+    for (const uint32_t * sh : big)
+        for (int kind = 0; kind < NUM_GF2_INPUTS; kind++)
+            gf2_against_generic(G.f, sh[0], sh[1], kind,
+                                kind % 2 ? 1 : v++ % NUM_T);
+}
+
+/****************************************************************************
+**
+**  GF2: interrupts at every poll
+*/
+
+// Checks the state after the elimination of nonsingular A into M and X,
+// with X0 the transformation before: X = M A^-1 X0
+bool transforms_x(const packmat_field * f,
+                  packmat_mat           A,
+                  packmat_mat           M,
+                  packmat_mat           X0,
+                  packmat_mat           X)
+{
+    const uint32_t n = A.nrows, w = X0.ncols;
+    Buf            inv(words(f, n, n)), e(words(f, n, n)), y(words(f, n, w));
+    Scratch        is(packmat_inverse_scratch(f, n));
+    CHECK(packmat_inverse(inv.view(f, n, n), A, is.data(), 0, 0) ==
+          PACKMAT_OK);
+    CHECK(mul_checked(e.view(f, n, n), M, inv.view(f, n, n), 0, 0) ==
+          PACKMAT_OK);
+    CHECK(mul_checked(y.view(f, n, w), e.view(f, n, n), X0, 0, 0) ==
+          PACKMAT_OK);
+    return packmat_equal(y.view(f, n, w), X);
+}
+
+// Stops op at every poll: the status, exactly that many polls, valid
+// results, and the transformation for packmat_echelon: T A = M if T starts
+// as the identity (tw = ~0), else X = M A^-1 X0 for nonsingular A
+void gf2_every_poll(const packmat_field * f,
+                    int                   op,
+                    uint32_t              nr,
+                    uint32_t              nc,
+                    uint32_t              tw,
+                    int                   reduced,
+                    int                   kind)
+{
+    snprintf(where, sizeof(where),
+             "GF2 every poll: op %d, %u x %u, transformation %u, reduced %d, "
+             "input %d",
+             op, nr, nc, tw, reduced, kind);
+    Buf a(words(f, nr, nc));
+    if (kind < 0) {
+        load(f, a, nonsingular_mat(f, nr));
+    }
+    else
+        gf2_input(a.view(f, nr, nc), kind);
+    const packmat_mat va = a.view(f, nr, nc);
+    const bool        ident = tw == ~0u;
+    const uint32_t    w = ident ? nr : tw;
+    Buf x0(words(f, nr, w)), m(words(f, nr, nc)), t(words(f, nr, w));
+    if (ident)
+        packmat_identity(x0.view(f, nr, w));
+    else
+        gf2_input(x0.view(f, nr, w), G_RANDOM);
+    size_t bytes = packmat_echelon_scratch(f, nr, nc);
+    if (bytes < packmat_rank_scratch(f, nr, nc))
+        bytes = packmat_rank_scratch(f, nr, nc);
+    if (nr == nc && bytes < packmat_determinant_scratch(f, nr))
+        bytes = packmat_determinant_scratch(f, nr);
+    if (nr == nc && bytes < packmat_inverse_scratch(f, nr))
+        bytes = packmat_inverse_scratch(f, nr);
+    Scratch s(bytes);
+
+    unsigned polls = 0;
+    for (unsigned stop = 0; stop == 0 || stop <= polls; stop++) {
+        Poller      p = { 0, stop };
+        packmat_mat vm = m.view(f, nr, nc), vt = t.view(f, nr, w);
+        packmat_copy(vm, va);
+        packmat_copy(vt, x0.view(f, nr, w));
+        uint32_t rank = 0;
+        uint64_t det = 0;
+        int      st;
+        switch (op) {
+        case ECHELON:
+            st = packmat_echelon(vm, &vt,
+                                 reduced ? PACKMAT_ECHELON_REDUCED : 0, 0,
+                                 &rank, 0, s.data(), count_poll, &p);
+            CHECK(ident ? transforms_packed(f, vt, va, vm)
+                        : transforms_x(f, va, vm, x0.view(f, nr, w), vt));
+            break;
+        case RANK:
+            st = packmat_rank(va, &rank, s.data(), count_poll, &p);
+            break;
+        case DETERMINANT:
+            st = packmat_determinant(va, &det, s.data(), count_poll, &p);
+            break;
+        default:
+            st = packmat_inverse(vm, va, s.data(), count_poll, &p);
+        }
+        CHECK(s.ok() && m.guards_ok() && t.guards_ok() && a.guards_ok());
+        CHECK(packmat_check_invariants(vm) && packmat_check_invariants(vt));
+        if (stop == 0) {
+            polls = p.calls;
+            CHECK(st == PACKMAT_OK && polls >= 3);
+            continue;
+        }
+        CHECK(st == PACKMAT_INTERRUPTED && p.calls == stop);
+    }
+}
+
+/****************************************************************************
+**
+**  GF2 poll counts. gf2.cc counts 1 for each window it reads (pivot
+**  searches, and the scan for the tables a block needs), the words of each
+**  row operation, W << bits per table and 1 + tables * W per row it
+**  updates, W words per slice.
+*/
+
+// Words per slice of the rows from word lo of a row of `stride` words,
+// with the slice of word lo last
+vector<uint32_t> slices(uint32_t stride, uint32_t lo, uint32_t W)
+{
+    vector<uint32_t> s;
+    for (uint32_t s0 = lo + W; s0 < stride; s0 += W)
+        s.push_back(stride - s0 < W ? stride - s0 : W);
+    s.push_back(stride - lo < W ? stride - lo : W);
+    return s;
+}
+
+void test_gf2_poll_counts()
+{
+    // the plan for 4000 rows: 7 bits, 56 pivots per block, 16 words
+    const uint32_t        n = 4000, block = 56, W = 16;
+    const uint32_t        sw = (n + 63) / 64;
+    Field                 G(PACKMAT_GF2, 2, 0);
+    const packmat_field * f = G.f;
+    snprintf(where, sizeof(where), "GF2 poll counts, %u x %u", n, n);
+    Buf      a(words(f, n, n)), t(words(f, n, n)), d(words(f, n, n));
+    Scratch  s(packmat_rank_scratch(f, n, n) > packmat_inverse_scratch(f, n)
+                   ? packmat_rank_scratch(f, n, n)
+                   : packmat_inverse_scratch(f, n));
+    Poller   p = { 0, 0 };
+    uint32_t rank = ~0u;
+    uint64_t det = ~0ull;
+    vector<uint64_t> ticks;
+
+    // zero: one search of n rows per window of 64 columns; the
+    // determinant stops after the first
+    const packmat_mat z = a.view(f, n, n);
+    packmat_zero(z);
+    CHECK(packmat_rank(z, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
+    ticks.assign((size_t)sw * n, 1);
+    CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls == 3);
+    p.calls = 0;
+    CHECK(packmat_determinant(z, &det, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(det == 0 && p.calls == 0);
+
+    // identity: block r reads one window per pivot and then those of the
+    // rows below for its tables, which none needs; the inverse also those
+    // of the rows above
+    const packmat_mat id = a.view(f, n, n);
+    packmat_identity(id);
+    ticks.clear();
+    for (uint32_t r = 0; r < n; r += block)
+        ticks.insert(ticks.end(), n - r, 1);
+    p.calls = 0;
+    CHECK(packmat_rank(id, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
+    CHECK(rank == n && p.calls == polls_of(ticks) && p.calls == 2);
+    ticks.assign((size_t)n, 1);
+    for (uint32_t r = block; r < n; r += block)
+        ticks.insert(ticks.end(), n, 1);
+    p.calls = 0;
+    CHECK(packmat_inverse(d.view(f, n, n), id, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(holds(f, d, ref::identity(n, n)) && p.calls == polls_of(ticks) &&
+          p.calls == 4);
+
+    // ones in column 0, reduced: the first pivot, the search for one in
+    // column 1 over n - 1 rows, one window that needs the table; then the
+    // table of one bit and n - 1 rows per slice, t first; then a search of
+    // n - 1 rows per window from column 2 on
+    ref::Mat C(n, n);
+    for (uint32_t i = 0; i < n; i++)
+        C.at(i, 0) = 1;
+    for (int witht = 0; witht < 2; witht++) {
+        ticks.assign(1, 1);
+        ticks.insert(ticks.end(), n - 1, 1);
+        ticks.push_back(1);
+        vector<uint32_t> ws = slices(sw, 0, W);
+        if (witht) {
+            const vector<uint32_t> tw = { 16, 16, 16, 15 };
+            ws.insert(ws.begin(), tw.begin(), tw.end());
+        }
+        for (uint32_t w : ws) {
+            ticks.push_back(2 * w);
+            ticks.insert(ticks.end(), n - 1, 1 + w);
+        }
+        ticks.insert(ticks.end(), (size_t)((n - 2 + 63) / 64) * (n - 1), 1);
+        packmat_mat vt = load(f, t, ref::identity(n, n));
+        p.calls = 0;
+        CHECK(packmat_echelon(load(f, a, C), witht ? &vt : 0,
+                              PACKMAT_ECHELON_REDUCED, 0, &rank, 0, s.data(),
+                              count_poll, &p) == PACKMAT_OK);
+        CHECK(rank == 1 && p.calls == polls_of(ticks));
+        CHECK(p.calls == (witht ? 12u : 7u));
+    }
+
+    // the permutation that swaps rows 2j and 2j + 1, its own inverse: the
+    // pivot of column 2j is row 2j + 1, two windows and a swap, that of
+    // column 2j + 1 the next row; no row needs a table; then the swaps,
+    // between two transpositions of 63 x 64 / 2 pairs of blocks
+    const packmat_mat sw2 = a.view(f, n, n);
+    packmat_zero(sw2);
+    for (uint32_t i = 0; i < n; i++)
+        packmat_mat_set(sw2, i, i ^ 1, 1);
+    ticks.clear();
+    for (uint32_t c = 0; c < n; c += block) {
+        const uint32_t kb = n - c < block ? n - c : block;
+        for (uint32_t j = 0; j < kb; j += 2) {
+            ticks.insert(ticks.end(), 2, 1);
+            ticks.push_back(sw);
+            ticks.push_back(1);
+        }
+        ticks.insert(ticks.end(), n - kb, 1);
+    }
+    ticks.insert(ticks.end(), sw * (sw + 1) / 2, 128);
+    ticks.insert(ticks.end(), n / 2, sw);
+    ticks.insert(ticks.end(), sw * (sw + 1) / 2, 128);
+    p.calls = 0;
+    CHECK(packmat_inverse(d.view(f, n, n), sw2, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(packmat_equal(d.view(f, n, n), sw2));
+    CHECK(p.calls == polls_of(ticks) && p.calls == 16);
+
+    // columns 2j and 2j + 1 equal e_j, for 1000 x 1000: a block per pivot
+    // row j, which reads its own window, those of the rows below for the
+    // next column, which has no pivot and is skipped, and again for the
+    // tables, which no row needs; the determinant stops at column 1
+    const uint32_t    m = 1000;
+    const packmat_mat pairs = a.view(f, m, m);
+    packmat_zero(pairs);
+    for (uint32_t j = 0; j < m / 2; j++) {
+        packmat_mat_set(pairs, j, 2 * j, 1);
+        packmat_mat_set(pairs, j, 2 * j + 1, 1);
+    }
+    ticks.clear();
+    for (uint32_t j = 0; j < m / 2; j++) {
+        ticks.push_back(1);
+        ticks.insert(ticks.end(), 2 * (size_t)(m - j - 1), 1);
+    }
+    p.calls = 0;
+    CHECK(packmat_rank(pairs, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
+    CHECK(rank == m / 2 && p.calls == polls_of(ticks) && p.calls == 11);
+    p.calls = 0;
+    CHECK(packmat_determinant(pairs, &det, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(det == 0 && p.calls == 0);
+}
+
+// Fixed GF2 inputs, from a PRNG of their own so that other tests do not
+// shift them: rows [0, dense) random, the others zero
+void fixed_input(packmat_mat m, uint32_t dense, uint64_t seed)
+{
+    uint64_t x = seed;
+    packmat_zero(m);
+    for (uint32_t i = 0; i < dense; i++)
+        for (uint32_t j = 0; j < m.ncols; j++) {
+            x = x * 6364136223846793005ull + 1442695040888963407ull;
+            packmat_mat_set(m, i, j, x >> 63);
+        }
+}
+
+// Poll counts of inputs whose ticks have no simple formula, as gf2.cc
+// counts them: they pin the ticks of swaps, row additions, back
+// substitution, tables, rows that skip a table, lanes, Gauss-Jordan in the
+// pivot rows of an inverse, and transposition
+void test_gf2_poll_literals()
+{
+    Field                 G(PACKMAT_GF2, 2, 0);
+    const packmat_field * f = G.f;
+    Poller                p = { 0, 0 };
+    uint32_t              rank = 0;
+
+    // rank 200 of 3000 rows, 2800 of them zero: the tables of 8000
+    // columns, and rows that skip them
+    {
+        snprintf(where, sizeof(where), "GF2 poll literals, sparse rows");
+        Buf     a(words(f, 3000, 8000));
+        Scratch s(packmat_rank_scratch(f, 3000, 8000));
+        fixed_input(a.view(f, 3000, 8000), 200, 1);
+        CHECK(packmat_rank(a.view(f, 3000, 8000), &rank, s.data(), count_poll,
+                           &p) == PACKMAT_OK);
+        CHECK(rank == 200 && p.calls == 27);
+    }
+
+    // the reversed identity of 4000: a swap per pivot
+    {
+        snprintf(where, sizeof(where), "GF2 poll literals, reversal");
+        const uint32_t n = 4000;
+        Buf            a(words(f, n, n));
+        Scratch        s(packmat_echelon_scratch(f, n, n));
+        packmat_mat    v = a.view(f, n, n);
+        packmat_zero(v);
+        for (uint32_t i = 0; i < n; i++)
+            packmat_mat_set(v, i, n - 1 - i, 1);
+        p.calls = 0;
+        CHECK(packmat_echelon(v, 0, 0, 0, &rank, 0, s.data(), count_poll,
+                              &p) == PACKMAT_OK);
+        CHECK(rank == n && p.calls == 64);
+    }
+
+    // reduced echelon forms of a random 1000 x 1000 matrix, with a
+    // transformation of 5 columns (lanes) and of 1000
+    for (uint32_t tw : { 5u, 1000u }) {
+        snprintf(where, sizeof(where), "GF2 poll literals, reduced, t %u",
+                 tw);
+        const uint32_t n = 1000;
+        Buf            a(words(f, n, n)), t(words(f, n, tw));
+        Scratch        s(packmat_echelon_scratch(f, n, n));
+        fixed_input(a.view(f, n, n), n, 2);
+        fixed_input(t.view(f, n, tw), n, 3);
+        packmat_mat vt = t.view(f, n, tw);
+        p.calls = 0;
+        CHECK(packmat_echelon(a.view(f, n, n), &vt, PACKMAT_ECHELON_REDUCED,
+                              0, &rank, 0, s.data(), count_poll,
+                              &p) == PACKMAT_OK);
+        CHECK(rank == n && p.calls == (tw == 5 ? 26u : 65u));
+    }
+
+    // the inverse of a random 1000 x 1000 matrix
+    {
+        snprintf(where, sizeof(where), "GF2 poll literals, inverse");
+        const uint32_t n = 1000;
+        Buf            a(words(f, n, n)), d(words(f, n, n));
+        Scratch        s(packmat_inverse_scratch(f, n));
+        uint32_t       seed = 4;
+        uint64_t       det = 0;
+        Scratch        ds(packmat_determinant_scratch(f, n));
+        do {
+            fixed_input(a.view(f, n, n), n, seed++);
+            CHECK(packmat_determinant(a.view(f, n, n), &det, ds.data(), 0,
+                                      0) == PACKMAT_OK);
+        } while (det == 0);
+        p.calls = 0;
+        CHECK(packmat_inverse(d.view(f, n, n), a.view(f, n, n), s.data(),
+                              count_poll, &p) == PACKMAT_OK);
+        CHECK(seed == 5 && p.calls == 43);
+    }
+}
+
+void test_gf2_interrupts()
+{
+    Field                 G(PACKMAT_GF2, 2, 0);
+    const packmat_field * f = G.f;
+    for (int reduced = 0; reduced < 2; reduced++) {
+        gf2_every_poll(f, ECHELON, 700, 700, ~0u, reduced, G_RANDOM);
+        gf2_every_poll(f, ECHELON, 400, 1200, ~0u, reduced, G_GAPS);
+        gf2_every_poll(f, ECHELON, 1500, 300, ~0u, reduced, G_LOW_RANK);
+        gf2_every_poll(f, ECHELON, 600, 600, 5, reduced, -1);
+        gf2_every_poll(f, ECHELON, 600, 600, 1100, reduced, -1);
+    }
+    gf2_every_poll(f, RANK, 1000, 1000, 0, 0, G_RANDOM);
+    gf2_every_poll(f, RANK, 2000, 500, 0, 0, G_DUPLICATES);
+    gf2_every_poll(f, DETERMINANT, 1000, 1000, 0, 0, -1);
+    gf2_every_poll(f, INVERSE, 1000, 1000, 0, 0, -1);
+    gf2_every_poll(f, INVERSE, 1000, 1000, 0, 0, G_PERMUTATION);
+}
+
 }    // namespace
 
 void test_echelon()
@@ -750,4 +1301,9 @@ void test_echelon()
     test_poll_counts(G.f, 1000, true);
     test_poll_counts(M.f, 600, false);
     test_poll_counts(N.f, 600, false);
+
+    test_gf2_against_generic();
+    test_gf2_interrupts();
+    test_gf2_poll_counts();
+    test_gf2_poll_literals();
 }
