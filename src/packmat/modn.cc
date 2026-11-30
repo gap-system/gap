@@ -87,10 +87,12 @@ MulPlan mul_plan(const packmat_field & f)
     return p;
 }
 
+// m*k*n may pass 2^64; m*k does not
 inline bool blocked(uint32_t m, uint32_t k, uint32_t n)
 {
+    const uint64_t mk = (uint64_t)m * k;
     return m >= BLOCKED_DIM && n >= BLOCKED_DIM &&
-           (uint64_t)m * k * n >= BLOCKED_MIN;
+           (mk >= BLOCKED_MIN || mk * n >= BLOCKED_MIN);
 }
 
 inline uint32_t round_up(uint32_t x, uint32_t r)
@@ -548,11 +550,12 @@ int product_blocked(const packmat_field & f,
         static_cast<uint64_t *>(scratch) +
         (size_t)(k < KC ? k : KC) * round_up(n < NC ? n : NC, PANEL_NR);
     uint64_t xi[MR];
-    for (uint32_t jc = 0; jc < n; jc += NC) {
-        const uint32_t nc = n - jc < NC ? n - jc : NC;
+    // steps by the panel just done: jc + NC may pass 2^32
+    for (uint32_t jc = 0, nc = 0; jc < n; jc += nc) {
+        nc = n - jc < NC ? n - jc : NC;
         const uint32_t ncp = round_up(nc, NR);
-        for (uint32_t pc = 0; pc < k; pc += KC) {
-            const uint32_t kc = k - pc < KC ? k - pc : KC;
+        for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
+            kc = k - pc < KC ? k - pc : KC;
             pack<T, P::NR>(panel, b, pc, kc, jc, nc);
             P::col_sums(f, panel, kc, ncp, eta);
             if (poll.tick((uint64_t)kc * ncp + (P::SUMS ? kc / 2 * ncp : 0)))
@@ -630,8 +633,8 @@ int product_direct(const packmat_field & f,
                    Poll &                poll)
 {
     const uint32_t m = a.nrows, k = a.ncols;
-    for (uint32_t pc = 0; pc < k; pc += KC) {
-        const uint32_t kc = k - pc < KC ? k - pc : KC;
+    for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
+        kc = k - pc < KC ? k - pc : KC;
         uint32_t       i = 0;
         for (; m - i >= (uint32_t)MR; i += MR)
             if (direct_rows<A, MR, NR>(f, K, d, a, b, i, pc, kc, poll))

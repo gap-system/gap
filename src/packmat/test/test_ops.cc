@@ -15,6 +15,17 @@
 #include "common.h"
 
 #include <new>
+#include <string>
+
+// Views of 32 GiB of mapped zeros for test_m64_huge_k, in the release
+// build only: 2^21 page faults take about 10 s
+#if (defined(__unix__) || defined(__APPLE__)) &&                             \
+    UINTPTR_MAX > 0xffffffffu && !defined(PACKMAT_DEBUG)
+#define PACKMAT_TEST_HUGE_VIEWS
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 using std::vector;
 
@@ -1260,6 +1271,9 @@ static void test_mul_scratch()
     CHECK(packmat_mul_scratch(M.f, 4, 1, 8192) == 2 * 124 * 8);
     CHECK(packmat_mul_scratch(M.f, 30, 300, 5) == 257 * 8 * 8);
     CHECK(packmat_mul_scratch(M.f, 1000, 1000, 1000) == 257 * 124 * 8);
+    // m*k*n = 2^64
+    CHECK(packmat_mul_scratch(M.f, 1u << 22, 1u << 21, 1u << 21) ==
+          257 * 124 * 8);
 
     size_t most = 0;
     for (int t = 0; t < 20000; t++) {
@@ -1422,6 +1436,59 @@ static void test_m64_split_carry()
     }
 }
 
+// k = 2^32 - 1 in steps of 256: the last step starts at 2^32 - 256, past
+// which a loop adding 256 wraps and starts over. a = 1 x k and b = k x 1
+// view one read-only region of 32 GiB, a 64 MiB file of zeros mapped 512
+// times; one pass takes 65536 polls. Skipped where that cannot be mapped.
+static void test_m64_huge_k()
+{
+#ifdef PACKMAT_TEST_HUGE_VIEWS
+    snprintf(where, sizeof(where), "M64 product, k = 2^32 - 1");
+    const size_t chunk = (size_t)64 << 20, total = (size_t)32 << 30;
+    const char * dir = getenv("TMPDIR");
+    std::string  name =
+        std::string(dir && *dir ? dir : "/tmp") + "/packmat-zeros-XXXXXX";
+    vector<char> path(name.begin(), name.end());
+    path.push_back(0);
+    const int fd = mkstemp(&path[0]);
+    if (fd < 0 || ftruncate(fd, (off_t)chunk) != 0) {
+        printf("packmat: no file for the huge views, skipped\n");
+        if (fd >= 0) {
+            unlink(&path[0]);
+            close(fd);
+        }
+        return;
+    }
+    unlink(&path[0]);
+    char * base =
+        (char *)mmap(0, total, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    bool mapped = base != (char *)MAP_FAILED;
+    for (size_t off = 0; mapped && off < total; off += chunk)
+        mapped = mmap(base + off, chunk, PROT_READ, MAP_SHARED | MAP_FIXED,
+                      fd, 0) != MAP_FAILED;
+    close(fd);
+    if (!mapped) {
+        printf("packmat: no address space for the huge views, skipped\n");
+        if (base != (char *)MAP_FAILED)
+            munmap(base, total);
+        return;
+    }
+
+    Field          F(PACKMAT_M64, 7, 0);
+    const uint32_t k = 0xffffffffu;
+    uint64_t *     w = (uint64_t *)base;
+    uint64_t       d = 5;
+    Poller         p = { 0, 70000 };
+    CHECK(packmat_mul_scratch(F.f, 1, k, 1) == 0);
+    CHECK(packmat_mul(packmat_mat_view(F.f, &d, 1, 1),
+                      packmat_mat_view(F.f, w, 1, k),
+                      packmat_mat_view(F.f, w, k, 1), 0, count_poll,
+                      &p) == PACKMAT_OK);
+    CHECK(d == 0 && p.calls == 65536);
+    munmap(base, total);
+#endif
+}
+
 // The panel of 64-bit cells fills the scratch up to the row of pair sums:
 // its last word changes, and with Winograd's inner product (two-word
 // sums) also the last pair sum
@@ -1530,6 +1597,7 @@ void test_ops()
     test_m64_products();
     test_m64_split_carry();
     test_m64_scratch_used();
+    test_m64_huge_k();
     test_interrupts();
     test_m4rm_interrupts();
     test_poll_spacing();
