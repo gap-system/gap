@@ -1,0 +1,28 @@
+gap> #GAPOPTS -m 32m -o 128m
+gap> # The memory limit interrupts InverseMutable of a packed matrix from inside:
+gap> # allocating the result exceeds the limit, a poll stops the elimination,
+gap> # and since no user interrupt is pending it runs again without polls. The
+gap> # error comes at the next statement. M takes 5/8 of the room below the
+gap> # limit, so that M fits and M with its inverse does not (7/16 to 14/16
+gap> # work). A cyclic permutation matrix needs no row operations.
+gap> GASMAN( "collect" );
+gap> kb := QuoInt( GasmanLimits().max - GasmanStatistics().full.totalkb, 8 ) * 5;;
+gap> n := RootInt( kb * 1024 / 8, 2 );;
+gap> F := GF(7);;
+gap> M := ZeroMatrix( IsPackedMatrixRep, F, n, n );;
+gap> for i in [ 1 .. n ] do M[ i, i mod n + 1 ] := One( F ); od;
+gap> f := function( M ) local inv; inv := InverseMutable( M ); return inv; end;;
+gap> inv := f( M );;
+Error, reached the pre-set memory limit
+(change it with the -o command line option)
+Stack trace:
+*[1] return inv;
+   @ *stdin*:15
+<function "f">( <arguments> )
+ called from read-eval loop at *stdin*:16
+you can enter 'quit;' to quit to outer loop, or
+you can enter 'return;' to continue
+brk> return;
+gap> inv = TransposedMat( M );
+true
+gap> QUIT;

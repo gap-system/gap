@@ -1917,16 +1917,33 @@ static Obj FuncPACKMAT_KRONECKER(Obj self, Obj a, Obj b)
 **  Over fields only. Over Integers mod n for composite n, the methods try
 **  the next method, so that the generic code behaves as before (R4 (e) is
 **  open); the field test is the prime flag of the context. Scratch is a
-**  kernel buffer, allocated before any view (D5). Interrupts are handled
-**  as for the products; every run starts afresh from M.
+**  kernel buffer (D5). An allocation may move M, so dimensions are copied
+**  and views built after the last allocation. Interrupts are handled as
+**  for the products; every run starts afresh from M.
 */
 
 // As CELLS_OFFSET: 8-byte aligned relative to the bag on every platform
 enum { SCRATCH_OFFSET = 8 };
 
-static Obj NewScratch(size_t bytes)
+enum { ELIM_RANK, ELIM_DET, ELIM_INV };
+
+static size_t ScratchBytes(int op, Obj M)
 {
-    return NewKernelBuffer(SCRATCH_OFFSET + bytes);
+    const packmat_field * f = FIELD(TDATA(M));
+    const uint32_t *      d = CONST_DIMS(M);
+    switch (op) {
+    case ELIM_RANK:
+        return packmat_rank_scratch(f, d[0], d[1]);
+    case ELIM_DET:
+        return packmat_determinant_scratch(f, d[0]);
+    default:
+        return packmat_inverse_scratch(f, d[0]);
+    }
+}
+
+static Obj NewScratch(int op, Obj M)
+{
+    return NewKernelBuffer(SCRATCH_OFFSET + ScratchBytes(op, M));
 }
 
 static inline void * SCRATCH(Obj buf)
@@ -1939,13 +1956,12 @@ static BOOL OverField(Obj M)
     return FIELD(TDATA(M))->prime;
 }
 
-enum { ELIM_RANK, ELIM_DET, ELIM_INV };
-
 // Elimination op on M, with the scratch buf and, for ELIM_INV, the result
 // res; returns the status
 static int
 Eliminate(int op, Obj M, Obj buf, Obj res, uint32_t * rank, uint64_t * det)
 {
+    GAP_ASSERT(SIZE_OBJ(buf) >= SCRATCH_OFFSET + ScratchBytes(op, M));
     packmat_poll poll = PollInterrupt;
     for (;;) {
         const packmat_mat m = MAT_VIEW(M);
@@ -1969,11 +1985,10 @@ Eliminate(int op, Obj M, Obj buf, Obj res, uint32_t * rank, uint64_t * det)
 
 static Obj FuncPACKMAT_RANK(Obj self, Obj M)
 {
-    RequirePackedMat("RankMat", M);
+    RequirePackedMat("RankMatrix", M);
     if (!OverField(M))
         return TRY_NEXT_METHOD;
-    const uint32_t * d = CONST_DIMS(M);
-    Obj buf = NewScratch(packmat_rank_scratch(FIELD(TDATA(M)), d[0], d[1]));
+    Obj      buf = NewScratch(ELIM_RANK, M);
     uint32_t rank;
     Eliminate(ELIM_RANK, M, buf, 0, &rank, 0);
     return INTOBJ_INT(rank);
@@ -1981,14 +1996,12 @@ static Obj FuncPACKMAT_RANK(Obj self, Obj M)
 
 static Obj FuncPACKMAT_DETERMINANT(Obj self, Obj M)
 {
-    RequirePackedMat("DeterminantMat", M);
+    RequirePackedMat("DeterminantMatrix", M);
     if (!OverField(M))
         return TRY_NEXT_METHOD;
-    const uint32_t n = CONST_DIMS(M)[0];
-    if (CONST_DIMS(M)[1] != n)
-        ErrorMayQuit("DeterminantMat: <mat> must be a nonempty square matrix",
-                     0, 0);
-    Obj buf = NewScratch(packmat_determinant_scratch(FIELD(TDATA(M)), n));
+    if (CONST_DIMS(M)[0] != CONST_DIMS(M)[1])
+        ErrorMayQuit("DeterminantMat: <mat> must be a square matrix", 0, 0);
+    Obj      buf = NewScratch(ELIM_DET, M);
     uint64_t det;
     Eliminate(ELIM_DET, M, buf, 0, 0, &det);
     return EntryObj(TDATA(M), det);
@@ -2000,13 +2013,13 @@ static Obj InverseMat(const char * funcname, Obj M, int res)
     RequirePackedMat(funcname, M);
     if (!OverField(M))
         return TRY_NEXT_METHOD;
-    const uint32_t * d = CONST_DIMS(M);
-    if (d[0] != d[1])
+    const uint32_t n = CONST_DIMS(M)[0];
+    if (CONST_DIMS(M)[1] != n)
         ErrorMayQuit("Matrix INV: <mat> must be square (not %d by %d)",
-                     (Int)d[0], (Int)d[1]);
+                     (Int)n, (Int)CONST_DIMS(M)[1]);
     const BOOL mut = res == RES_SAME ? IsMutablePacked(M) : res == RES_MUT;
-    Obj inv = NewPackedMat(ResultType(TDATA(M), TRUE, mut), d[0], d[0]);
-    Obj buf = NewScratch(packmat_inverse_scratch(FIELD(TDATA(M)), d[0]));
+    Obj        inv = NewPackedMat(ResultType(TDATA(M), TRUE, mut), n, n);
+    Obj        buf = NewScratch(ELIM_INV, M);
     if (Eliminate(ELIM_INV, M, buf, inv, 0, 0) == PACKMAT_SINGULAR)
         return Fail;
     return inv;

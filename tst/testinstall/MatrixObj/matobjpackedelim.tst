@@ -1,4 +1,4 @@
-#@local Inputs, Check, CheckRing, R, P, Q, L, rs, i, junk, want, M
+#@local Inputs, Check, CheckRing, R, P, Q, L, rs, i, junk, want, M, GcInside
 gap> START_TEST( "matobjpackedelim.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
@@ -129,7 +129,7 @@ gap> Q := NewMatrix( IsPackedMatrixRep, GF(7), 3, [ [ 1, 2, 3 ], [ 4, 5, 6 ] ] *
 gap> RankMat( Q );
 2
 gap> DeterminantMat( Q );
-Error, DeterminantMat: <mat> must be a nonempty square matrix
+Error, DeterminantMat: <mat> must be a square matrix
 gap> InverseMutable( Q );
 Error, Matrix INV: <mat> must be square (not 2 by 3)
 gap> Inverse( Q );
@@ -138,8 +138,10 @@ gap> DeterminantMat( Unpack( Q ) );
 Error, DeterminantMat: <mat> must be a nonempty square matrix
 gap> Inverse( Unpack( Q ) );
 Error, Matrix INV: <mat> must be square (not 2 by 3)
-gap> PACKMAT_RANK( [ [ Z(7) ] ] );
-Error, RankMat: <M> must be a packed matrix (not a dense plain list)
+gap> PACKMAT_RANK( 1 );
+Error, RankMatrix: <M> must be a packed matrix (not the integer 1)
+gap> PACKMAT_DETERMINANT( 1 );
+Error, DeterminantMatrix: <M> must be a packed matrix (not the integer 1)
 gap> PACKMAT_INVERSE_MUT( NewVector( IsPackedVectorRep, GF(7), [ Z(7) ] ) );
 Error, InverseMutable: <M> must be a packed matrix (not a data object)
 
@@ -188,6 +190,35 @@ gap> ForAll( [ 1 .. 30 ], function( i )
 >      return res = want and Unpack( P ) = L;
 >    end );
 true
+
+#
+# A collection inside the kernel function: junk fills the free area, so
+# that the result of InverseMutable or the scratch of RankMat and
+# DeterminantMat does not fit, and the collection moves M. Dimensions read
+# from M before the collection would size the scratch wrongly, and the
+# elimination would write past it into the free area, which the holes of a
+# new list show.
+#
+#@if GAPInfo.KernelInfo.GC = "GASMAN"
+gap> GcInside := function( f, n )
+>      local junk, M, gcs, res, l;
+>      GASMAN( "collect" );
+>      junk := EmptyString( GasmanStatistics().full.freekb * 1024 - 12 * n^2 );
+>      M := IdentityMatrix( IsPackedMatrixRep, GF(7), n );
+>      junk := 0;
+>      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial;
+>      res := f( M );
+>      l := [ ];
+>      l[100000] := 1;
+>      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial - gcs;
+>      if IsMatrixObj( res ) then
+>        res := IsOne( res );
+>      fi;
+>      return [ gcs > 0, Number( l ), res ];
+>    end;;
+gap> List( [ RankMat, DeterminantMat, InverseMutable ], f -> GcInside( f, 300 ) );
+[ [ true, 1, 300 ], [ true, 1, Z(7)^0 ], [ true, 1, true ] ]
+#@fi
 
 #
 gap> STOP_TEST( "matobjpackedelim.tst" );
