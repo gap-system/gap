@@ -1333,7 +1333,7 @@ void test_gf2_poll_literals()
             fixed_input(a.view(f, n, n), n, seed++);
             CHECK(packmat_determinant(a.view(f, n, n), &det, ds.data(), 0,
                                       0) == PACKMAT_OK);
-        } while (det == 0);
+        } while (det == 0 && seed < 20);
         p.calls = 0;
         CHECK(packmat_inverse(d.view(f, n, n), a.view(f, n, n), s.data(),
                               count_poll, &p) == PACKMAT_OK);
