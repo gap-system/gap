@@ -16,6 +16,8 @@ namespace packmat {
 
 const Kernels gf2_kernels = cell_kernels<1>();
 
+namespace {
+
 /****************************************************************************
 **
 **  Rows of a matrix whose rows share words (1 <= ncols <= 32), read or
@@ -270,6 +272,8 @@ struct Gf2 {
         return PACKMAT_OK;
     }
 };
+
+}    // namespace
 
 /****************************************************************************
 **
