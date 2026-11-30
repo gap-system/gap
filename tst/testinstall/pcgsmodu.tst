@@ -26,11 +26,27 @@ gap> pcgs := Pcgs(P);;
 gap> [ Length(pcgs), IndexOfElementaryAbelianTail(pcgs), BruteTail(pcgs) ];
 [ 32, 19, 19 ]
 
+# a composite last relative order gives no tail
+gap> G := GroupByRwsNC(SingleCollector(FreeGroup(IsSyllableWordsFamily, 2),
+>      [ 2, 4 ]));;
+#I  You are creating a Pc group with non-prime relative orders.
+#I  Many algorithms require prime relative orders.
+#I  Use `RefinedPcGroup' to convert.
+gap> IndexOfElementaryAbelianTail(Pcgs(G));
+3
+
 # induced pcgs
 gap> U := Subgroup(P, [ pcgs[2], pcgs[12], pcgs[20] * pcgs[25] ]);;
 gap> BruteTail(InducedPcgs(pcgs, U))
 >    <= IndexOfElementaryAbelianTail(InducedPcgs(pcgs, U));
 true
+
+# no element of the induced pcgs lies in the tail of the parent
+gap> G := Image(IsomorphismPcGroup(SymmetricGroup(4)));;
+gap> U := Subgroup(G, [ Pcgs(G)[1] ]);;
+gap> [ IndexOfElementaryAbelianTail(Pcgs(G)),
+>      IndexOfElementaryAbelianTail(InducedPcgs(Pcgs(G), U)) ];
+[ 3, 2 ]
 
 # pcgs with known elementary abelian steps
 gap> pcgs := PcgsElementaryAbelianSeries(SymmetricGroup(4));;
@@ -82,6 +98,11 @@ gap> M := pcgs mod InducedPcgs(pcgs, N);;
 gap> [ IsNumeratorEATailForExponentsRep(M),
 >      IndexOfElementaryAbelianTail(M) ];
 [ true, 18 ]
+gap> ForAll([ 18 .. Length(M) ], i -> ForAll([ 18 .. Length(M) ],
+>      j -> ExponentsOfConjugate(M, i, j) = ExponentsOfPcElement(M, M[i]^M[j])));
+true
+gap> ExponentsOfPcElement(M, pcgs[1] * pcgs[20], [ 1, 18, 19 ]);
+[ 1, 0, 1 ]
 gap> elms := List([1 .. 50], i -> Random(P));;
 gap> ForAll(elms, g -> ForAll(ExponentsOfPcElement(M, g), e -> e in [0 .. 2])
 >      and LeftQuotient(PcElementByExponents(M, ExponentsOfPcElement(M, g)), g)
