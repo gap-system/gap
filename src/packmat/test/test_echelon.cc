@@ -998,7 +998,11 @@ void gf2_every_poll(const packmat_field * f,
         CHECK(packmat_check_invariants(vm) && packmat_check_invariants(vt));
         if (stop == 0) {
             polls = p.calls;
-            CHECK(st == PACKMAT_OK && polls >= 3);
+            // these runs poll at most 68 times; a broken kernel may poll
+            // thousands, each a rerun here
+            CHECK(st == PACKMAT_OK && polls >= 3 && polls <= 200);
+            if (polls > 200)
+                break;
             continue;
         }
         CHECK(st == PACKMAT_INTERRUPTED && p.calls == stop);
