@@ -1859,6 +1859,7 @@ static Obj Product(int  op,
 {
     const size_t bytes = ProductScratch(op, VIEW(a, amat), VIEW(b, bmat));
     const Obj    buf = bytes ? NewKernelBuffer(SCRATCH_OFFSET + bytes) : 0;
+    GAP_ASSERT(!buf || SIZE_OBJ(buf) >= SCRATCH_OFFSET + bytes);
     packmat_poll poll = PollInterrupt;
     for (;;) {
         Obj res =
