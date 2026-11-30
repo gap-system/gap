@@ -179,6 +179,8 @@ currently  printed. Note that  the result  of the  last operation is  the
 actual value  of  the  object  <C>lll</C>   on  the  right  hand side  of  the
 assignment. In  fact it is  identical to the value  of the whole list
 <C>lll</C> on the left hand side of the assignment.
+See <Ref Subsect="Tilde Expressions" BookName="ref"/> for using <C>~</C>
+in list and record literals.
 <P/>
 <Index>strings</Index>
 <Index Subkey="dense">lists</Index>
