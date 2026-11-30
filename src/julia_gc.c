@@ -261,11 +261,11 @@ static inline int JMarkTyped(jl_ptls_t ptls, void * obj, jl_datatype_t * ty)
 }
 
 // Return whether `v` is never freed, as indicated by bits in its header:
-// it lives in a system or package image, or (since Julia 1.15) was
+// it lives in a system or package image, or (since Julia 1.14) was
 // allocated by `jl_gc_permobj`.
 static inline int IsPermanentObj(jl_value_t * v)
 {
-#if JULIA_VERSION_MAJOR == 1 && JULIA_VERSION_MINOR < 15
+#if JULIA_VERSION_MAJOR == 1 && JULIA_VERSION_MINOR < 14
     return jl_astaggedvalue(v)->bits.in_image;
 #else
     return jl_astaggedvalue(v)->bits.perm;
