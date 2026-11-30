@@ -137,15 +137,19 @@ struct Chunks {
     }
 };
 
-// Tables of an m x k times k x n product: `tables` of 2^bits entries of
-// `words` words; bits = 0 if the product takes none. Every group uses
-// Chunks(g, bits), whose count is at most `tables`.
+// Tables of an m x k times k x n product: chunks of at most `bits` bits,
+// entries of `words` words; bits = 0 if the product takes none. A group
+// of g bits has Chunks(g, bits) and its tables follow each other in the
+// scratch. `entries` is the most a group needs: a group of 64 bits, or
+// the last one, which can need more (63 bits in 7-bit chunks: 1152
+// entries, 64 bits: 896).
 struct M4rmPlan {
-    uint32_t bits, tables, words;
+    uint32_t bits, words;
+    uint64_t entries;
 
     size_t bytes() const
     {
-        return ((size_t)tables << bits) * words * sizeof(uint64_t);
+        return (size_t)entries * words * sizeof(uint64_t);
     }
 };
 
@@ -175,9 +179,16 @@ static M4rmPlan m4rm_plan(uint32_t m, uint32_t k, uint32_t n)
         if (cost < best) {
             best = cost;
             plan.bits = c.widest();
-            plan.tables = c.count;
             plan.words = w;
         }
+    }
+    if (plan.bits == 0)
+        return plan;
+
+    plan.entries = Chunks(g, plan.bits).entries();
+    if (k > 64 && k % 64) {
+        const uint64_t last = Chunks(k % 64, plan.bits).entries();
+        plan.entries = last > plan.entries ? last : plan.entries;
     }
     return plan;
 }
@@ -249,10 +260,11 @@ static bool m4rm_wide(packmat_mat      d,
     const size_t   stride = layout_stride(64, b.ncols);
     ChunkTables    ct;
     ct.count = c.count;
-    uint32_t pos = 0;
+    PACKMAT_ASSERT(c.entries() <= plan.entries);
+    uint64_t * t = scratch;
+    uint32_t   pos = 0;
     for (uint32_t j = 0; j < c.count; j++) {
         const uint32_t   bits = c.width + (j < c.extra);
-        uint64_t *       t = scratch + ((size_t)j << plan.bits) * W;
         const uint64_t * rows = b.w + (size_t)(g0 + pos) * stride + s0;
         sum_table<W>(t, bits,
                      [=](unsigned r) { return rows + (size_t)r * stride; });
@@ -260,6 +272,7 @@ static bool m4rm_wide(packmat_mat      d,
         ct.shift[j] = pos;
         ct.mask[j] = bit_range(0, bits);
         pos += bits;
+        t += (size_t)W << bits;
         if (p.tick((uint64_t)W << bits))
             return true;
     }
@@ -335,11 +348,12 @@ static bool m4rm_narrow(packmat_mat      d,
     const Chunks   c(left < 64 ? (uint32_t)left : 64, plan.bits);
     ChunkTables    ct;
     ct.count = c.count;
+    PACKMAT_ASSERT(c.entries() <= plan.entries);
     LaneReader rb(b, g0);
+    uint64_t * t = scratch;
     uint32_t   pos = 0;
     for (uint32_t j = 0; j < c.count; j++) {
         const uint32_t bits = c.width + (j < c.extra);
-        uint64_t *     t = scratch + ((size_t)j << plan.bits);
         uint64_t       rows[M4RM_BITS];
         for (uint32_t r = 0; r < bits; r++)
             rows[r] = rb.next();
@@ -348,6 +362,7 @@ static bool m4rm_narrow(packmat_mat      d,
         ct.shift[j] = pos;
         ct.mask[j] = bit_range(0, bits);
         pos += bits;
+        t += (size_t)1 << bits;
         if (p.tick((uint64_t)1 << bits))
             return true;
     }

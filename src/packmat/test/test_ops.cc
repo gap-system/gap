@@ -1084,6 +1084,13 @@ static void test_m4rm(uint32_t m, uint32_t k, uint32_t n, int da, int db)
     scramble(e);
     CHECK(mul_checked(e.view(f, m, n), va, vb, count_poll, &p) == PACKMAT_OK);
     CHECK(e.same(want) && e.guards_ok());
+
+    // the query is exact: the last word of the scratch is written
+    Scratch        s(packmat_mul_scratch(f, m, k, n));
+    const size_t   last = s.bytes / 8 - 1;
+    const uint64_t before = s.mem[last];
+    CHECK(packmat_mul(e.view(f, m, n), va, vb, s.data(), 0, 0) == PACKMAT_OK);
+    CHECK(s.ok() && s.mem[last] != before);
 }
 
 // Every plan the row count selects, for a few widths: the scratch size
