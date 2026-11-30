@@ -813,6 +813,24 @@ static void test_interrupts()
         test_interrupt(F.f, MAT_MUL_VEC, 1000, 200, 1, 200);
         test_interrupt(F.f, KRONECKER, 10, 10, 64, 32);
     }
+
+    // M64 products, one modulus per kind of sum: blocked, MR x NR = 4 x 4,
+    // 3 x 4, 3 x 2 with pair sums, 3 x 2; in place, 2 x 4 or 3 x 2, and one
+    // row. Ticks: m*n for zeroing d; kc * ncp per panel, with ncp = nc
+    // rounded up to NR, and kc/2 * ncp for its pair sums; MR*NR*(kc + 1) per
+    // micro-kernel, NR*(kc + 1) for a single row, MR * kc/2 for the pair
+    // sums of MR rows; in place, columns past the last NR take kc + 1 per
+    // row.
+    const uint64_t kinds[] = { 7, 2147483659ull, 2305843009213693967ull,
+                               ~0ull - 58 };
+    const unsigned pins[] = { 31, 30, 33, 30 };
+    for (size_t k = 0; k < 4; k++) {
+        Field F(PACKMAT_M64, kinds[k], 0);
+        CHECK(packmat_mul_scratch(F.f, 7, 2000, 130) > 0);
+        test_interrupt(F.f, MUL, 7, 2000, 2000, 130, pins[k]);
+        test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
+        test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
+    }
 }
 
 /****************************************************************************
@@ -1214,8 +1232,8 @@ static void test_m4rm_interrupts()
     test_m4rm_interrupt(8, 100000, 20, 9);
 }
 
-// Scratch sizes: none for the tiny kernel, one row of a or M64, and at
-// most 256 KiB
+// Scratch sizes: none for the tiny kernel, one row of a, few rows or
+// columns, or small M64 products; at most 256 KiB
 static void test_mul_scratch()
 {
     snprintf(where, sizeof(where), "product scratch sizes");
@@ -1225,17 +1243,212 @@ static void test_mul_scratch()
     CHECK(packmat_mul_scratch(G.f, 1, 2000, 2000) == 0);
     CHECK(packmat_mul_scratch(G.f, 1000, 0, 1000) == 0);
     CHECK(packmat_mul_scratch(G.f, 1000, 1000, 0) == 0);
-    CHECK(packmat_mul_scratch(M.f, 1000, 1000, 1000) == 0);
     CHECK(packmat_mul_scratch(G.f, 1000, 1000, 1000) > 0);
+
+    // M64: a panel of min(k, 256) rows and min(n, 124) columns, rounded up
+    // to 4, of 64-bit cells, and a row of pair sums, for m, n >= 4 and
+    // m*k*n >= 2^15
+    CHECK(packmat_mul_scratch(M.f, 8, 8, 8) == 0);
+    CHECK(packmat_mul_scratch(M.f, 20, 20, 20) == 0);
+    CHECK(packmat_mul_scratch(M.f, 1, 2000, 2000) == 0);
+    CHECK(packmat_mul_scratch(M.f, 2000, 2000, 1) == 0);
+    CHECK(packmat_mul_scratch(M.f, 3, 2000, 2000) == 0);
+    CHECK(packmat_mul_scratch(M.f, 2000, 2000, 3) == 0);
+    CHECK(packmat_mul_scratch(M.f, 2000, 0, 2000) == 0);
+    CHECK(packmat_mul_scratch(M.f, 4, 64, 127) == 0);
+    CHECK(packmat_mul_scratch(M.f, 4, 64, 128) == 65 * 124 * 8);
+    CHECK(packmat_mul_scratch(M.f, 4, 1, 8192) == 2 * 124 * 8);
+    CHECK(packmat_mul_scratch(M.f, 30, 300, 5) == 257 * 8 * 8);
+    CHECK(packmat_mul_scratch(M.f, 1000, 1000, 1000) == 257 * 124 * 8);
+
     size_t most = 0;
     for (int t = 0; t < 20000; t++) {
         const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
                        k = (uint32_t)(rnd() >> (rnd() % 64)),
                        n = (uint32_t)(rnd() >> (rnd() % 64));
         const size_t s = packmat_mul_scratch(G.f, m, k, n);
+        const size_t r = packmat_mul_scratch(M.f, m, k, n);
         most = s > most ? s : most;
+        most = r > most ? r : most;
+        if (n == 1)
+            CHECK(r == 0);
     }
     CHECK(most <= 256 * 1024);
+}
+
+/****************************************************************************
+**
+**  M64 products with delayed reduction (modn.cc): each kind of sum, the
+**  moduli at the edges between them, shapes at the edges of the blocking
+*/
+
+// The largest n of a kind of sum, and the next n; s = n - 1. "K = x": the
+// largest n whose two-word sums take x products, with no room for x + 1
+// on top of a residue (s + x s^2 < 2^128 <= s + (x + 1) s^2).
+// clang-format off
+static const uint64_t EDGE_MODULI[] = {
+    1ull << 28,                // one word, 256 products
+    (1ull << 28) + 1,          // sums and high halves
+    1ull << 32,                // sums and high halves, s = 2^32 - 1
+    (1ull << 32) + 1,          // two words
+    583337266871351579ull,     // K = 1000
+    1152921504606846968ull,    // K = 256
+    1155179923038794656ull,    // K = 255
+    2305843009213693948ull,    // K = 64
+    2305843009213693967ull,    // NextPrimeInt(2^61), K = 63
+    2324071300851905376ull,    // K = 63
+    4611686018427387902ull,    // K = 16, the last with two words
+    4611686018427387903ull,    // three words
+    (1ull << 63) - 1,          // three words, the last with Winograd
+};
+// clang-format on
+static const size_t NUM_EDGE_MODULI =
+    sizeof(EDGE_MODULI) / sizeof(EDGE_MODULI[0]);
+
+// a*b from packmat_vec_dot of the rows of a and the rows of b's transpose:
+// sums of three words, reduced once
+static ref::Mat
+dot_product(const packmat_field * f, packmat_mat a, packmat_mat b)
+{
+    Buf bt(words(f, b.ncols, b.nrows));
+    packmat_transpose(bt.view(f, b.ncols, b.nrows), b);
+    const size_t sa = packmat_stride(f, a.ncols),
+                 sb = packmat_stride(f, b.nrows);
+    ref::Mat d(a.nrows, b.ncols);
+    for (uint32_t i = 0; i < a.nrows; i++)
+        for (uint32_t j = 0; j < b.ncols; j++)
+            d.at(i, j) = packmat_vec_dot(
+                packmat_vec_view(f, a.w + i * sa, a.ncols),
+                packmat_vec_view(f, bt.data() + j * sb, b.nrows));
+    return d;
+}
+
+// Against ref.h for small products, else against dot_product. worst: all
+// entries n - 1, the largest sums.
+static void test_m64_product(
+    const packmat_field * f, uint32_t m, uint32_t k, uint32_t nc, bool worst)
+{
+    snprintf(where, sizeof(where), "M64 product: n = %llu, %u x %u x %u%s",
+             (unsigned long long)f->n, m, k, nc, worst ? ", n - 1" : "");
+    const uint64_t n = f->n;
+    ref::Mat       A = random_mat(n, m, k), B = random_mat(n, k, nc);
+    if (worst) {
+        A.e.assign(A.e.size(), n - 1);
+        B.e.assign(B.e.size(), n - 1);
+    }
+    Buf               a(words(f, m, k)), b(words(f, k, nc));
+    const packmat_mat va = load(f, a, A), vb = load(f, b, B);
+    Buf               d(words(f, m, nc));
+    scramble(d);
+    CHECK(mul_checked(d.view(f, m, nc), va, vb, 0, 0) == PACKMAT_OK);
+    const bool small = (uint64_t)m * k * nc <= 4096;
+    CHECK(
+        holds(f, d, small ? ref::product(n, A, B) : dot_product(f, va, vb)));
+    if (worst) {
+        // (n - 1)^2 = 1 mod n
+        bool ok = true;
+        for (size_t x = 0; x < (size_t)m * nc; x++)
+            ok = ok && d.data()[x] == k % n;
+        CHECK(ok);
+    }
+    CHECK(holds(f, a, A) && holds(f, b, B));
+}
+
+static void test_m64_products()
+{
+    // 0 and 1 in every dimension, few rows or columns, both sides of
+    // BLOCKED_MIN = 2^15, MR in 2..4, NR in 2..4, KC = 256, NC = 124
+    // clang-format off
+    static const uint32_t shapes[][3] = {
+        { 0, 5, 5 }, { 5, 0, 5 }, { 5, 5, 0 }, { 1, 1, 1 }, { 1, 7, 1 },
+        { 7, 1, 7 }, { 2, 3, 5 }, { 8, 8, 8 }, { 1, 300, 9 }, { 9, 300, 1 },
+        { 3, 40, 300 }, { 300, 40, 3 }, { 20, 20, 20 },
+        { 4, 64, 127 }, { 4, 64, 128 }, { 8, 32, 127 }, { 8, 32, 128 },
+        { 4, 1, 8192 }, { 5, 255, 125 }, { 7, 256, 124 }, { 9, 257, 131 },
+        { 13, 513, 4 }, { 6, 100, 249 }, { 300, 7, 600 }, { 4, 600, 5 },
+        { 129, 300, 130 },
+    };
+    static const uint32_t worst[][3] = {
+        { 1, 600, 9 }, { 5, 600, 3 }, { 9, 600, 131 }, { 4, 256, 33 },
+    };
+    // clang-format on
+    vector<uint64_t> moduli(MODULI, MODULI + NUM_MODULI);
+    for (size_t q = 0; q < NUM_EDGE_MODULI; q++)
+        moduli.push_back(EDGE_MODULI[q]);
+    moduli.push_back(7);
+    moduli.push_back(2147483659ull);    // NextPrimeInt(2^31)
+    for (size_t q = 0; q < moduli.size(); q++) {
+        Field F(PACKMAT_M64, moduli[q], 0);
+        for (size_t s = 0; s < sizeof(shapes) / sizeof(shapes[0]); s++)
+            test_m64_product(F.f, shapes[s][0], shapes[s][1], shapes[s][2],
+                             false);
+        for (size_t s = 0; s < sizeof(worst) / sizeof(worst[0]); s++)
+            test_m64_product(F.f, worst[s][0], worst[s][1], worst[s][2],
+                             true);
+    }
+}
+
+// Sums of products below 2^64 kept as their sum mod 2^64 and the sum of
+// their high halves: here the high halves sum to 2^32 - 1 and the low
+// halves to 3 * 2^32 - 8, so recombining them carries into the third word.
+// n = 2^32 - 1 does not divide 2^64, so a lost carry changes the result.
+static void test_m64_split_carry()
+{
+    snprintf(where, sizeof(where), "M64 split sums: carry");
+    const uint64_t n = (1ull << 32) - 1;
+    Field          F(PACKMAT_M64, n, 0);
+    const uint32_t k = 2048;    // 4 x 2048 x 4 is blocked
+    const uint64_t x[4] = { 1, 2, n - 1, 3 };
+    ref::Mat       A(4, k), B(k, 4);
+    for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t t = 0; t < 4; t++) {
+            A.at(i, t) = x[t];
+            B.at(t, i) = n - 1;
+        }
+    // (n - 1) * (1 + 2 + (n - 1) + 3) = -5 mod n
+    for (uint32_t m = 1; m <= 4; m += 3) {
+        Buf a(words(F.f, m, k)), b(words(F.f, k, 4)), d(words(F.f, m, 4));
+        ref::Mat          Am(m, k);
+        for (uint32_t t = 0; t < 4; t++)
+            Am.at(0, t) = x[t];
+        const packmat_mat va = load(F.f, a, m == 4 ? A : Am),
+                          vb = load(F.f, b, B);
+        CHECK((packmat_mul_scratch(F.f, m, k, 4) > 0) == (m == 4));
+        CHECK(mul_checked(d.view(F.f, m, 4), va, vb, 0, 0) == PACKMAT_OK);
+        bool ok = true;
+        for (size_t e = 0; e < (size_t)m * 4; e++)
+            ok = ok && d.data()[e] == n - 5;
+        CHECK(ok);
+    }
+}
+
+// The panel of 64-bit cells fills the scratch up to the row of pair sums:
+// its last word changes, and with Winograd's inner product (two-word
+// sums) also the last pair sum
+static void test_m64_scratch_used()
+{
+    const uint64_t moduli[] = { (1ull << 32) + 1, ~0ull - 58 };
+    for (size_t q = 0; q < 2; q++) {
+        Field F(PACKMAT_M64, moduli[q], 0);
+        snprintf(where, sizeof(where), "M64 scratch use: n = %llu",
+                 (unsigned long long)moduli[q]);
+        const packmat_field * f = F.f;
+        const uint32_t        m = 9, k = 300, nc = 130;
+        const ref::Mat        A = random_mat(f->n, m, k),
+                       B = random_mat(f->n, k, nc);
+        Buf a(words(f, m, k)), b(words(f, k, nc)), d(words(f, m, nc));
+        const packmat_mat va = load(f, a, A), vb = load(f, b, B);
+        const size_t      bytes = packmat_mul_scratch(f, m, k, nc);
+        CHECK(bytes == 257 * 124 * 8);
+        Scratch        s(bytes);
+        const size_t   panel = 256 * 124 - 1, sums = bytes / 8 - 1;
+        const uint64_t p = s.mem[panel], e = s.mem[sums];
+        CHECK(packmat_mul(d.view(f, m, nc), va, vb, s.data(), 0, 0) ==
+              PACKMAT_OK);
+        CHECK(s.ok() && s.mem[panel] != p);
+        CHECK(q == 1 || s.mem[sums] != e);
+        CHECK(holds(f, d, dot_product(f, va, vb)));
+    }
 }
 
 /****************************************************************************
@@ -1314,6 +1527,9 @@ void test_ops()
     test_gf2_products();
     test_m4rm_products();
     test_mul_scratch();
+    test_m64_products();
+    test_m64_split_carry();
+    test_m64_scratch_used();
     test_interrupts();
     test_m4rm_interrupts();
     test_poll_spacing();
