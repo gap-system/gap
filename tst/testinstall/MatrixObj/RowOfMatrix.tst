@@ -1,4 +1,4 @@
-#@local l, mats, M, v
+#@local l, mats, M, v, generic
 gap> START_TEST( "RowOfMatrix.tst" );
 
 #
@@ -28,6 +28,17 @@ gap> ForAll( mats, function( M )
 >      od;
 >      return true;
 >    end );
+true
+
+# the generic method, which no core representation reaches, agrees
+gap> generic := First( MethodsOperation( RowOfMatrix, 2 ), m -> m.info =
+>      "RowOfMatrix: for a matrix or matrix object, and a row number" ).func;;
+gap> ForAll( mats, M -> ForAll( [ 1 .. NrRows( M ) ], function( i )
+>      local v;
+>      v := generic( M, i );
+>      return v = RowOfMatrix( M, i ) and IsMutable( v ) and
+>             CompatibleVectorFilter( M )( v );
+>    end ) );
 true
 
 # no row access needed

@@ -241,10 +241,7 @@ InstallMethod( Vector,
     local v;
 
     v:= NewVector( CompatibleVectorFilter( M ), BaseDomain( M ), list );
-    # mutable iff <list> is; 'NewVector' may return <list> itself
-    if IsMutable( list ) and not IsMutable( v ) then
-      v:= ShallowCopy( v );
-    elif not IsMutable( list ) and IsMutable( v ) then
+    if not IsMutable( list ) then
       MakeImmutable( v );
     fi;
     return v;

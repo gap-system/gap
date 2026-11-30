@@ -693,9 +693,9 @@ DeclareOperation( "StandardBasisVector",
 ##  <Oper Name="Vector" Arg='vecobj,example_vecobj'
 ##   Label="for two vector objects"/>
 ##  <Oper Name="Vector" Arg='list,example_mat'
-##   Label="for a list and a matrix"/>
+##   Label="for a list and a matrix or matrix object"/>
 ##  <Oper Name="Vector" Arg='vecobj,example_mat'
-##   Label="for a vector object and a matrix"/>
+##   Label="for a vector object and a matrix or matrix object"/>
 ##  <Oper Name="Vector" Arg='[filt,]R,list'
 ##   Label="for filter, base domain, and list"/>
 ##  <Oper Name="Vector" Arg='[filt,]R,vecobj'
@@ -1511,13 +1511,15 @@ DeclareAttribute( "RowsOfMatrix", IsMatrixOrMatrixObj );
 ##  <ManSection>
 ##  <Oper Name="RowOfMatrix" Arg='M, i'/>
 ##
-##  <Returns>a mutable vector</Returns>
+##  <Returns>a vector</Returns>
 ##
 ##  <Description>
 ##  For a matrix or matrix object <A>M</A> and a row number <A>i</A>,
-##  this operation returns a new mutable vector with the entries of the
+##  this operation returns a new vector with the entries of the
 ##  <A>i</A>-th row of <A>M</A>, which can be multiplied with <A>M</A>.
-##  Changing it does not change <A>M</A>.
+##  If its <Ref Attr="ConstructingFilter" Label="for a vector object"/>
+##  value implies <Ref Filt="IsCopyable"/> then it is mutable, and
+##  changing it does not change <A>M</A>.
 ##  For a matrix object <A>M</A>, the result has the
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> of <A>M</A> and
 ##  its <Ref Attr="ConstructingFilter" Label="for a vector object"/> is the
