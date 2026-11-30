@@ -50,6 +50,9 @@
 
 #ifdef SYS_IS_MINGW
 #include <io.h>                         // for _mktemp
+// omit rarely used parts of windows.h, whose names clash with GAP's
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>                    // for GetFinalPathNameByHandleA
 #endif
 
 #ifndef HAVE_MKDTEMP
@@ -1008,6 +1011,22 @@ static Obj FuncREAD_GAP_ROOT(Obj self, Obj filename)
 }
 
 
+#ifdef SYS_IS_MINGW
+// the Windows temp directory from TEMP or TMP; NULL if neither is set
+static const char * syWinTempDir(void)
+{
+    static char  buf[GAP_PATH_MAX];
+    const char * tmp = getenv("TEMP");
+    if (tmp == NULL || *tmp == '\0')
+        tmp = getenv("TMP");
+    if (tmp == NULL || *tmp == '\0')
+        return NULL;
+    gap_strlcpy(buf, tmp, sizeof(buf));
+    SyWinConvertBackslashes(buf);
+    return buf;
+}
+#endif
+
 /****************************************************************************
 **
 *F  FuncTmpName( <self> ) . . . . . . . . . . . . . . return a temporary name
@@ -1016,13 +1035,23 @@ static Obj FuncTmpName(Obj self)
 {
     char name[GAP_PATH_MAX] = "/tmp/gaptempfile.XXXXXX";
 #ifdef SYS_IS_WINDOWS
-    // If /tmp is missing, write into Window's temp directory
-    DIR* dir = opendir("/tmp");
-    if(dir) {
-        closedir(dir);
+    const char * wintmp = NULL;
+#ifdef SYS_IS_MINGW
+    wintmp = syWinTempDir();
+#endif
+    if (wintmp) {
+        gap_strlcpy(name, wintmp, sizeof(name));
+        gap_strlcat(name, "/gaptempfile.XXXXXX", sizeof(name));
     }
     else {
-        strcpy(name, "C:/WINDOWS/Temp/gaptempfile.XXXXXX");
+        // If /tmp is missing, write into Window's temp directory
+        DIR* dir = opendir("/tmp");
+        if(dir) {
+            closedir(dir);
+        }
+        else {
+            strcpy(name, "C:/WINDOWS/Temp/gaptempfile.XXXXXX");
+        }
     }
 #endif
     int fd = mkstemp(name);
@@ -1046,14 +1075,23 @@ static Obj FuncTmpDirectory(Obj self)
     }
     else {
 #ifdef SYS_IS_WINDOWS
-        // If /tmp is missing, write into Window's temp directory
-        DIR* dir = opendir("/tmp");
-        if(dir) {
-            closedir(dir);
-            name = MakeString("/tmp");
+        const char * wintmp = NULL;
+#ifdef SYS_IS_MINGW
+        wintmp = syWinTempDir();
+#endif
+        if (wintmp) {
+            name = MakeString(wintmp);
         }
         else {
-            name = MakeString("C:/WINDOWS/Temp/");
+            // If /tmp is missing, write into Window's temp directory
+            DIR* dir = opendir("/tmp");
+            if(dir) {
+                closedir(dir);
+                name = MakeString("/tmp");
+            }
+            else {
+                name = MakeString("C:/WINDOWS/Temp/");
+            }
         }
 #else
         name = MakeString("/tmp");
@@ -1135,6 +1173,9 @@ static Obj FuncGAP_getcwd(Obj self)
         SySetErrorNo();
         return Fail;
     }
+#ifdef SYS_IS_MINGW
+    SyWinConvertBackslashes(buf);
+#endif
     return MakeImmString(buf);
 }
 
@@ -1154,6 +1195,59 @@ static Obj FuncGAP_chdir(Obj self, Obj path)
     return True;
 }
 
+#ifdef SYS_IS_MINGW
+// Emulate realpath, which Windows lacks: store in <resolved>, of <size>
+// bytes, the absolute path of the existing file or directory <path>, with
+// links resolved. Return <resolved>, or NULL on failure.
+//
+// GetFullPathName only rewrites the string: it neither resolves links nor
+// checks that the file exists. So open the file instead and ask Windows for
+// the path of the open handle, which it reports with all links resolved.
+static char * syWinRealpath(const char * path, char * resolved, DWORD size)
+{
+    // access mode 0 only queries the file, so no read permission is needed,
+    // and sharing everything works even if other programs have it open;
+    // FILE_FLAG_BACKUP_SEMANTICS is required to open a directory
+    HANDLE h = CreateFileA(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE |
+                               FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+                           NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = ENOENT;
+        return NULL;
+    }
+    DWORD len = GetFinalPathNameByHandleA(
+        h, resolved, size, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (len == 0 || len >= size) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
+
+    // Windows returns \\?\C:\dir\file, or \\?\UNC\server\share\file for a
+    // network share. Windows passes paths with this prefix to the file
+    // system verbatim, without turning slashes into backslashes, so the
+    // paths the GAP library builds from it by appending "/name" would not
+    // work. Strip the prefix to get C:\dir\file and \\server\share\file.
+    static const char prefix[] = "\\\\?\\";
+    static const char uncPrefix[] = "\\\\?\\UNC\\";
+    const size_t      prefixLen = sizeof(prefix) - 1;
+    const size_t      uncPrefixLen = sizeof(uncPrefix) - 1;
+    if (strncmp(resolved, uncPrefix, uncPrefixLen) == 0) {
+        // keep two of the leading backslashes
+        memmove(resolved + 2, resolved + uncPrefixLen,
+                len - uncPrefixLen + 1);
+    }
+    else if (strncmp(resolved, prefix, prefixLen) == 0) {
+        memmove(resolved, resolved + prefixLen, len - prefixLen + 1);
+    }
+
+    SyWinConvertBackslashes(resolved);
+    return resolved;
+}
+#endif
+
 /****************************************************************************
 **
 *F  FuncGAP_realpath( <self>, <path> ) . . . .  TODO
@@ -1164,7 +1258,7 @@ static Obj FuncGAP_realpath(Obj self, Obj path)
     char resolved_path[GAP_PATH_MAX];
 
 #ifdef SYS_IS_MINGW
-    if (NULL == _fullpath(resolved_path, CONST_CSTR_STRING(path), sizeof(resolved_path))) {
+    if (NULL == syWinRealpath(CONST_CSTR_STRING(path), resolved_path, sizeof(resolved_path))) {
 #else
     if (NULL == realpath(CONST_CSTR_STRING(path), resolved_path)) {
 #endif
