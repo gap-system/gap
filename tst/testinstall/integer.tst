@@ -45,6 +45,27 @@ gap> last = List([1..10], n->PrimeDivisors(-n));
 true
 
 #
+gap> SmallestPrimeDivisor(0);
+Error, <n> must be a non-zero integer
+gap> LargestPrimeDivisor(0);
+Error, <n> must be a non-zero integer
+gap> SmallestPrimeDivisor(1/2);
+Error, <n> must be a non-zero integer
+gap> List([1..10], SmallestPrimeDivisor);
+[ 1, 2, 3, 2, 5, 2, 7, 2, 3, 2 ]
+gap> last = List([1..10], n->SmallestPrimeDivisor(-n));
+true
+gap> List([1..10], LargestPrimeDivisor);
+[ 1, 2, 3, 2, 5, 3, 7, 2, 3, 5 ]
+gap> last = List([1..10], n->LargestPrimeDivisor(-n));
+true
+gap> n := 1009 * 1013 * 1019;;  # no prime divisor below 1000
+gap> List([n, -n], SmallestPrimeDivisor);
+[ 1009, 1009 ]
+gap> List([n, -n], LargestPrimeDivisor);
+[ 1019, 1019 ]
+
+#
 gap> n:=(2^31-1)*(2^61-1);; # product of two "small" primes
 gap> PartialFactorization(n);
 [ 2147483647, 2305843009213693951 ]

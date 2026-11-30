@@ -773,6 +773,47 @@ end);
 
 #############################################################################
 ##
+#F  SmallestPrimeDivisor( <n> ) . . . . . . . . . . .  smallest prime divisor
+##
+InstallGlobalFunction( SmallestPrimeDivisor, function( n )
+    local p;
+
+    if not IsInt( n ) or n = 0 then
+        Error( "<n> must be a non-zero integer" );
+    fi;
+    n := AbsInt( n );
+    if n = 1 then
+        return 1;
+    fi;
+
+    # trial division avoids factoring <n> in most cases
+    for p in Primes do
+        if n mod p = 0 then
+            return p;
+        fi;
+    od;
+    return Factors( Integers, n )[ 1 ];
+end );
+
+
+#############################################################################
+##
+#F  LargestPrimeDivisor( <n> )  . . . . . . . . . . . . largest prime divisor
+##
+InstallGlobalFunction( LargestPrimeDivisor, function( n )
+    if not IsInt( n ) or n = 0 then
+        Error( "<n> must be a non-zero integer" );
+    fi;
+    n := AbsInt( n );
+    if n = 1 then
+        return 1;
+    fi;
+    return Last( Factors( Integers, n ) );
+end );
+
+
+#############################################################################
+##
 #M  PartialFactorization( <n>, <effort> ) . . . . . . . . . .  generic method
 ##
 InstallMethod( PartialFactorization,
