@@ -457,11 +457,11 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
 **  without executing anything and without printing anything, and classifies
 **  the input. It returns a record with these components:
 **
-**  - 'status' is one of "complete" (the input consists of zero or more
-**    complete statements), "incomplete" (the input ends in the middle of a
-**    statement, i.e., it is a truncated prefix of potentially valid input,
-**    and a frontend should request more input), or "error" (the input
-**    contains a syntax error before its end).
+**  - 'status' is one of 'INPUT_COMPLETE' (the input consists of zero or
+**    more complete statements), 'INPUT_INCOMPLETE' (the input ends in the
+**    middle of a statement, i.e., it is a truncated prefix of potentially
+**    valid input, and a frontend should request more input), or
+**    'INPUT_ERROR' (the input contains a syntax error before its end).
 **
 **  - 'statements' is the number of complete statements parsed before the
 **    end of the input or the first erroneous statement.
@@ -475,7 +475,7 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
 **
 **  The classification is best-effort: a genuine syntax error whose first
 **  diagnostic coincides with the end of the input is reported as
-**  "incomplete"; it surfaces as an error once the completed input is
+**  'INPUT_INCOMPLETE'; it surfaces as an error once the completed input is
 **  evaluated.
 */
 static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
@@ -489,7 +489,7 @@ static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
 
     Obj           diagnostics = NEW_PLIST(T_PLIST, 0);
     volatile UInt nrStatements = 0;
-    const Char * volatile status = "complete";
+    volatile Int  status = INPUT_COMPLETE;
     BOOL rethrow = FALSE;
 
     GAP_TRY
@@ -501,7 +501,7 @@ static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
             if (st == STATUS_EOF)
                 break;
             if (st == STATUS_ERROR) {
-                status = errorAtEOF ? "incomplete" : "error";
+                status = errorAtEOF ? INPUT_INCOMPLETE : INPUT_ERROR;
                 break;
             }
             nrStatements++;
@@ -517,7 +517,7 @@ static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
         GAP_THROW();
 
     Obj result = NEW_PREC(3);
-    AssPRec(result, RNamName("status"), MakeImmString(status));
+    AssPRec(result, RNamName("status"), INTOBJ_INT(status));
     AssPRec(result, RNamName("statements"), INTOBJ_INT(nrStatements));
     AssPRec(result, RNamName("diagnostics"), diagnostics);
     return result;
@@ -2251,6 +2251,9 @@ static Int InitLibrary (
     // init filters and functions
     InitGVarFuncsFromTable( GVarFuncs );
 
+    ExportAsConstantGVar(INPUT_COMPLETE);
+    ExportAsConstantGVar(INPUT_INCOMPLETE);
+    ExportAsConstantGVar(INPUT_ERROR);
 
     return PostRestore( module );
 }

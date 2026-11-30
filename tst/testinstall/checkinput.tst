@@ -1,37 +1,46 @@
 #@local check, count, e, sideEffect
 #
 # Test CHECK_ALL_COMMANDS, the parse-only input completeness check: it
-# classifies input as "complete", "incomplete" (truncated prefix of
-# potentially valid input; a frontend should request more input) or "error",
-# without executing or printing anything.
+# classifies input as INPUT_COMPLETE, INPUT_INCOMPLETE (truncated prefix of
+# potentially valid input; a frontend should request more input) or
+# INPUT_ERROR, without executing or printing anything.
 #
 gap> START_TEST("checkinput.tst");
-gap> check := s -> CHECK_ALL_COMMANDS(InputTextString(s)).status;;
+gap> [ INPUT_COMPLETE, INPUT_INCOMPLETE, INPUT_ERROR ];
+[ 0, 1, 2 ]
+gap> check := function(s)
+>      local st;
+>      st := CHECK_ALL_COMMANDS(InputTextString(s)).status;
+>      if st = INPUT_COMPLETE then return "INPUT_COMPLETE";
+>      elif st = INPUT_INCOMPLETE then return "INPUT_INCOMPLETE";
+>      elif st = INPUT_ERROR then return "INPUT_ERROR";
+>      fi;
+>    end;;
 gap> count := s -> CHECK_ALL_COMMANDS(InputTextString(s)).statements;;
 
 # complete inputs
 gap> check("1+1;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("1+1;;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("1+1; 2+2;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("");
-"complete"
+"INPUT_COMPLETE"
 gap> check("# comment only\n");
-"complete"
+"INPUT_COMPLETE"
 gap> check("# comment only");
-"complete"
+"INPUT_COMPLETE"
 gap> check("1+1; # trailing comment");
-"complete"
+"INPUT_COMPLETE"
 gap> check("f := function(x) return x; end;;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("if true then fi;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("x := 'a';");
-"complete"
+"INPUT_COMPLETE"
 gap> check("s := \"\"\"a\"\"\";");
-"complete"
+"INPUT_COMPLETE"
 gap> count("1+1; 2+2;");
 2
 gap> count("# comment only");
@@ -40,87 +49,87 @@ gap> count("# comment only");
 # quit, QUIT, help and pragmas parse as complete statements, and like
 # everything else they are not executed by the check
 gap> check("quit;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("QUIT;");
-"complete"
+"INPUT_COMPLETE"
 gap> check("?some help topic");
-"complete"
+"INPUT_COMPLETE"
 gap> check("#%some pragma\n");
-"complete"
+"INPUT_COMPLETE"
 gap> check("while true do od;");
-"complete"
+"INPUT_COMPLETE"
 
 # nothing is executed and nothing is printed
 gap> sideEffect := 0;;
 gap> check("sideEffect := 1;");
-"complete"
+"INPUT_COMPLETE"
 gap> sideEffect;
 0
 gap> check("Print(999);");
-"complete"
+"INPUT_COMPLETE"
 
 # incomplete inputs: open constructs
 gap> check("1+");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("1+1");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("quit");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("if 2 >");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("if 2 > 1 then");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("while true do");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("for i in [1..3] do");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("repeat");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("f := function(x)");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("f := x ->");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("x := [1, 2");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("r := rec(a := 1,");
-"incomplete"
+"INPUT_INCOMPLETE"
 
 # incomplete inputs: end of input hit inside a token
 gap> check("s := \"abc");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("s := \"\"\"abc\nline2");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("x := 'a");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("1.5e");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> check("1+1;\\");
-"incomplete"
+"INPUT_INCOMPLETE"
 
 # a complete statement followed by an open construct is incomplete; the
 # statement count reports how many statements already parsed completely
 gap> check("1+1; if 2 >");
-"incomplete"
+"INPUT_INCOMPLETE"
 gap> count("1+1; if 2 >");
 1
 
 # genuine syntax errors, including ones followed by valid statements
 gap> check("1+;");
-"error"
+"INPUT_ERROR"
 gap> check("1+; 2+2;");
-"error"
+"INPUT_ERROR"
 gap> check("if then fi;");
-"error"
+"INPUT_ERROR"
 gap> check("fi;");
-"error"
+"INPUT_ERROR"
 gap> check("od;");
-"error"
+"INPUT_ERROR"
 gap> check("f(;");
-"error"
+"INPUT_ERROR"
 gap> check("x := \"abc\ndef\";");
-"error"
+"INPUT_ERROR"
 gap> check("1+1;\n1+;");
-"error"
+"INPUT_ERROR"
 gap> count("1+1;\n1+;");
 1
 
