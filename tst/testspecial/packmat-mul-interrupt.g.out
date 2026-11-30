@@ -1,0 +1,30 @@
+gap> #GAPOPTS -m 32m -o 128m
+gap> # The memory limit interrupts a GF(2) product with tables, as in
+gap> # packmat-interrupt.g: allocating the result after the scratch exceeds the
+gap> # limit, a poll stops the product, and it runs again without polls, with
+gap> # the same scratch. A, stacked identities with one word per row, takes 5/8
+gap> # of the room below the limit.
+gap> GASMAN( "collect" );
+gap> kb := QuoInt( GasmanLimits().max - GasmanStatistics().full.totalkb, 8 ) * 5;;
+gap> F := GF(2);;
+gap> C := ZeroMatrix( IsPackedMatrixRep, F, kb * 2, 1 );;
+gap> for i in [ 1 .. kb * 2 ] do C[ i, 1 ] := One( F ); od;
+gap> I := IdentityMatrix( IsPackedMatrixRep, F, 64 );;
+gap> A := KroneckerProduct( C, I );;
+gap> B := IdentityMatrix( IsPackedMatrixRep, F, 64 );;
+gap> B[ 1, 2 ] := One( F );;
+gap> f := function( A ) local p; p := A * B; return p; end;;
+gap> p := f( A );;
+Error, reached the pre-set memory limit
+(change it with the -o command line option)
+Stack trace:
+*[1] return p;
+   @ *stdin*:17
+<function "f">( <arguments> )
+ called from read-eval loop at *stdin*:18
+you can enter 'quit;' to quit to outer loop, or
+you can enter 'return;' to continue
+brk> return;
+gap> p = KroneckerProduct( C, B );
+true
+gap> QUIT;

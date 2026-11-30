@@ -789,8 +789,9 @@ static void test_interrupt(const packmat_field * f,
 static void test_interrupts()
 {
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0);
-    test_interrupt(G.f, MUL, 300, 300, 300, 300);
-    test_interrupt(G.f, MUL, 2000, 200, 200, 20);    // rows share words
+    // few rows of a: no tables
+    CHECK(packmat_mul_scratch(G.f, 2, 3000, 3000) == 0);
+    test_interrupt(G.f, MUL, 2, 3000, 3000, 3000);
     test_interrupt(G.f, VEC_MUL_MAT, 1, 5000, 5000, 5000);
     test_interrupt(G.f, MAT_MUL_VEC, 100000, 64, 1, 64);
     test_interrupt(G.f, KRONECKER, 64, 64, 100, 1);
@@ -1012,6 +1013,221 @@ static void test_gf2_products()
 
 /****************************************************************************
 **
+**  GF2 products with M4RM tables in scratch, against ref.h for small
+**  shapes and against products row by row for large ones: a product with
+**  one row of a takes no tables.
+*/
+
+// Random GF(2) matrix, row by row: entries 1 with probability 0, 1, 1/2
+// or 1/8 for dens 0, 1, 2, 3
+static vector<uint64_t>
+random_gf2(const packmat_field * f, uint32_t nrows, uint32_t ncols, int dens)
+{
+    vector<uint64_t>  w(words(f, nrows, ncols) + 1);
+    const packmat_mat m = packmat_mat_view(f, &w[0], nrows, ncols);
+    const size_t      vw = (size_t)packmat_vector_words(f, ncols);
+    vector<uint64_t>  v(vw + 1);
+    packmat_zero(m);
+    for (uint32_t i = 0; i < nrows && ncols > 0; i++) {
+        for (size_t t = 0; t < vw; t++)
+            v[t] = dens == 0   ? 0
+                   : dens == 1 ? ~0ull
+                   : dens == 2 ? rnd()
+                               : rnd() & rnd() & rnd();
+        if (ncols % 64)
+            v[vw - 1] &= ~0ull >> (64 - ncols % 64);
+        packmat_copy_vector_to_row(m, i, packmat_vec_view(f, &v[0], ncols));
+    }
+    CHECK(packmat_check_invariants(m));
+    return w;
+}
+
+// d = a * b, one row at a time; d is zero on entry
+static void rowwise_product(packmat_mat d, packmat_mat a, packmat_mat b)
+{
+    const packmat_field * f = d.f;
+    vector<uint64_t>      v((size_t)packmat_vector_words(f, a.ncols) + 1);
+    vector<uint64_t>      x((size_t)packmat_vector_words(f, b.ncols) + 1);
+    const packmat_mat     vv = packmat_vec_view(f, &v[0], a.ncols);
+    const packmat_mat     vx = packmat_vec_view(f, &x[0], b.ncols);
+    CHECK(packmat_mul_scratch(f, 1, a.ncols, b.ncols) == 0);
+    for (uint32_t i = 0; i < a.nrows; i++) {
+        packmat_copy_row_to_vector(vv, a, i);
+        CHECK(packmat_vec_mul_mat(vx, vv, b, 0, 0, 0) == PACKMAT_OK);
+        packmat_copy_vector_to_row(d, i, vx);
+    }
+}
+
+// m x k times k x n, which must take tables
+static void test_m4rm(uint32_t m, uint32_t k, uint32_t n, int da, int db)
+{
+    snprintf(where, sizeof(where), "M4RM: %u x %u x %u, density %d, %d", m, k,
+             n, da, db);
+    Field                 G(PACKMAT_GF2, 2, 0);
+    const packmat_field * f = G.f;
+    CHECK(packmat_mul_scratch(f, m, k, n) > 0);
+    vector<uint64_t> a = random_gf2(f, m, k, da), b = random_gf2(f, k, n, db);
+    const packmat_mat va = packmat_mat_view(f, &a[0], m, k);
+    const packmat_mat vb = packmat_mat_view(f, &b[0], k, n);
+    vector<uint64_t>  want(words(f, m, n) + 1);
+    const packmat_mat vw = packmat_mat_view(f, &want[0], m, n);
+    packmat_zero(vw);
+    rowwise_product(vw, va, vb);
+    want.pop_back();
+
+    Buf d(words(f, m, n));
+    scramble(d);
+    CHECK(mul_checked(d.view(f, m, n), va, vb, 0, 0) == PACKMAT_OK);
+    CHECK(d.same(want) && d.guards_ok());
+    Poller p = { 0, 0 };
+    Buf    e(words(f, m, n));
+    scramble(e);
+    CHECK(mul_checked(e.view(f, m, n), va, vb, count_poll, &p) == PACKMAT_OK);
+    CHECK(e.same(want) && e.guards_ok());
+}
+
+// Every plan the row count selects, for a few widths: the scratch size
+// changes with the table width or count
+static void test_m4rm_plans(uint32_t k, uint32_t n)
+{
+    Field  G(PACKMAT_GF2, 2, 0);
+    size_t last = 0;
+    for (uint32_t m = 2; m <= 3000; m++) {
+        const size_t bytes = packmat_mul_scratch(G.f, m, k, n);
+        if (bytes == last)
+            continue;
+        last = bytes;
+        if (bytes > 0)
+            test_m4rm(m, k, n, 2, 2);
+    }
+}
+
+static void test_m4rm_products()
+{
+    // chunk and group boundaries in k, and slices in n
+    const uint32_t ks[] = {
+        33, 40, 63, 64, 65, 127, 128, 129, 191, 193, 257
+    };
+    const uint32_t ns[] = { 33, 64, 65, 100, 1023, 1024, 1025 };
+    const uint32_t ms[] = { 64, 257 };
+    for (size_t x = 0; x < sizeof(ks) / sizeof(ks[0]); x++)
+        for (size_t y = 0; y < sizeof(ns) / sizeof(ns[0]); y++)
+            for (size_t z = 0; z < sizeof(ms) / sizeof(ms[0]); z++)
+                test_m4rm(ms[z], ks[x], ns[y], (int)(x + y + z) % 4,
+                          (int)(x + 2 * y) % 4 ? 2 : 3);
+
+    // slices: 16 words, partial last slices
+    const uint32_t wide[] = { 2047, 2048, 2049, 3071, 3072, 3073 };
+    for (size_t y = 0; y < sizeof(wide) / sizeof(wide[0]); y++)
+        test_m4rm(100, y % 2 ? 64 : 200, wide[y], 2, 2);
+
+    // rows of b and d share words; rows of a share words (with at least 5
+    // columns, else no tables)
+    const uint32_t narrow[] = { 1, 2, 3, 20, 21, 22, 31, 32 };
+    for (size_t y = 0; y < sizeof(narrow) / sizeof(narrow[0]); y++) {
+        test_m4rm(1000, 33 + (uint32_t)y * 37, narrow[y], 2, 2);
+        test_m4rm(300, 1000, narrow[y], 3, 2);
+        test_m4rm(1000, narrow[y] + 4, y % 2 ? 33 : 1100, 2, 2);
+    }
+
+    // each plan
+    test_m4rm_plans(64 * 3 + 5, 100);
+    test_m4rm_plans(1000, 20);
+    test_m4rm_plans(20, 1000);
+    test_m4rm_plans(40, 2000);
+
+    // small shapes against ref.h, and random large ones
+    Field G(PACKMAT_GF2, 2, 0);
+    for (int t = 0; t < 30; t++) {
+        const uint32_t m = 2 + (uint32_t)(rnd() % 120),
+                       k = 1 + (uint32_t)(rnd() % 200),
+                       n = 1 + (uint32_t)(rnd() % 200);
+        test_product(G.f, m, k, n);
+    }
+    for (int t = 0; t < 8; t++) {
+        const uint32_t m = 2 + (uint32_t)(rnd() % 2000),
+                       k = 33 + (uint32_t)(rnd() % 2000),
+                       n = 1 + (uint32_t)(rnd() % 3000);
+        if (packmat_mul_scratch(G.f, m, k, n) > 0)
+            test_m4rm(m, k, n, 2, (int)(rnd() % 4));
+    }
+}
+
+// Stopped at each poll of an m x k times k x n product with tables: a
+// valid object; never stopped: the product, after want_polls polls,
+// which depend on the shapes only
+static void
+test_m4rm_interrupt(uint32_t m, uint32_t k, uint32_t n, unsigned want_polls)
+{
+    snprintf(where, sizeof(where), "M4RM interrupt: %u x %u x %u", m, k, n);
+    Field                 G(PACKMAT_GF2, 2, 0);
+    const packmat_field * f = G.f;
+    CHECK(packmat_mul_scratch(f, m, k, n) > 0);
+    vector<uint64_t>  a = random_gf2(f, m, k, 2), b = random_gf2(f, k, n, 2);
+    const packmat_mat va = packmat_mat_view(f, &a[0], m, k);
+    const packmat_mat vb = packmat_mat_view(f, &b[0], k, n);
+    vector<uint64_t>  want(words(f, m, n) + 1);
+    packmat_zero(packmat_mat_view(f, &want[0], m, n));
+    rowwise_product(packmat_mat_view(f, &want[0], m, n), va, vb);
+    want.pop_back();
+
+    unsigned polls = 0;
+    for (unsigned stop = 0; stop == 0 || stop <= polls; stop++) {
+        Buf d(words(f, m, n));
+        scramble(d);
+        Poller    p = { 0, stop };
+        const int st = mul_checked(d.view(f, m, n), va, vb, count_poll, &p);
+        if (stop == 0) {
+            polls = p.calls;
+            CHECK(st == PACKMAT_OK && polls == want_polls);
+            CHECK(d.same(want) && d.guards_ok());
+        }
+        else {
+            CHECK(st == PACKMAT_INTERRUPTED && p.calls == stop);
+            CHECK(packmat_check_invariants(d.view(f, m, n)) && d.guards_ok());
+        }
+    }
+}
+
+// One slice, several, rows of b or of a sharing words. The poll counts
+// follow from the plans and the ticks, e.g. for 3000 x 1000 x 20, with
+// 8-bit tables of one word: 1000 words of d, then 15 groups of 64 bits of
+// 8 tables of 256 entries and 3000 rows of 1 + 8 lookups, and one of 40
+// bits with 5 tables and 1 + 5 lookups: 456000 ticks, 6 polls.
+static void test_m4rm_interrupts()
+{
+    test_m4rm_interrupt(1000, 1000, 1000, 44);
+    test_m4rm_interrupt(300, 300, 2100, 9);
+    test_m4rm_interrupt(3000, 1000, 20, 6);
+    test_m4rm_interrupt(30000, 20, 1000, 23);
+}
+
+// Scratch sizes: none for the tiny kernel, one row of a or M64, and at
+// most 256 KiB
+static void test_mul_scratch()
+{
+    snprintf(where, sizeof(where), "product scratch sizes");
+    Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, 7, 0);
+    CHECK(packmat_mul_scratch(G.f, 8, 8, 8) == 0);
+    CHECK(packmat_mul_scratch(G.f, 1000, 20, 20) == 0);
+    CHECK(packmat_mul_scratch(G.f, 1, 2000, 2000) == 0);
+    CHECK(packmat_mul_scratch(G.f, 1000, 0, 1000) == 0);
+    CHECK(packmat_mul_scratch(G.f, 1000, 1000, 0) == 0);
+    CHECK(packmat_mul_scratch(M.f, 1000, 1000, 1000) == 0);
+    CHECK(packmat_mul_scratch(G.f, 1000, 1000, 1000) > 0);
+    size_t most = 0;
+    for (int t = 0; t < 20000; t++) {
+        const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
+                       k = (uint32_t)(rnd() >> (rnd() % 64)),
+                       n = (uint32_t)(rnd() >> (rnd() % 64));
+        const size_t s = packmat_mul_scratch(G.f, m, k, n);
+        most = s > most ? s : most;
+    }
+    CHECK(most <= 256 * 1024);
+}
+
+/****************************************************************************
+**
 **  Driver
 */
 
@@ -1084,7 +1300,10 @@ void test_ops()
 
     test_gf2_transposes();
     test_gf2_products();
+    test_m4rm_products();
+    test_mul_scratch();
     test_interrupts();
+    test_m4rm_interrupts();
     test_poll_spacing();
     test_huge_vector();
 }

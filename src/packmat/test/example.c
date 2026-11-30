@@ -226,6 +226,32 @@ static void zmod7_rows(void)
     free(g);
 }
 
+// A GF(2) product large enough for tables, which live in scratch that the
+// caller sizes and provides
+static void gf2_product(void)
+{
+    packmat_field *   f = new_field(2, 0);
+    const packmat_mat a = new_matrix(f, 100, 100);
+    const packmat_mat b = new_matrix(f, 100, 100);
+    const packmat_mat p = new_matrix(f, 100, 100);
+    packmat_identity(a);
+    packmat_mat_set(b, 3, 99, 1);
+    packmat_mat_set(b, 98, 0, 1);
+
+    const size_t bytes = packmat_mul_scratch(f, 100, 100, 100);
+    void *       scratch = malloc(bytes);
+    CHECK(bytes > 0 && scratch != NULL);
+    CHECK(packmat_mul(p, a, b, scratch, 0, 0) == PACKMAT_OK);
+    CHECK(packmat_equal(p, b));
+    CHECK(packmat_mul_scratch(f, 8, 8, 8) == 0);    // small: no tables
+
+    free(scratch);
+    free(a.w);
+    free(b.w);
+    free(p.w);
+    free(f);
+}
+
 // Elimination over GF(7), which needs a prime modulus. The caller sizes
 // and provides the scratch memory.
 static void gf7_elimination(void)
@@ -276,6 +302,7 @@ int main(void)
     gf2_vector();
     residues();
     zmod7_rows();
+    gf2_product();
     gf7_elimination();
     printf("packmat example: ok\n");
     return 0;
