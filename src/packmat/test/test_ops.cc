@@ -722,12 +722,15 @@ static void test_kronecker(const packmat_field * f,
 
 enum { MUL, VEC_MUL_MAT, MAT_MUL_VEC, KRONECKER };
 
+// want_polls: the exact number of polls, if it does not depend on the
+// entries; 0 if it does
 static void test_interrupt(const packmat_field * f,
                            int                   op,
                            uint32_t              ar,
                            uint32_t              ac,
                            uint32_t              br,
-                           uint32_t              bc)
+                           uint32_t              bc,
+                           unsigned              want_polls = 0)
 {
     snprintf(where, sizeof(where),
              "interrupt: kind %u, n = %llu, op %d, %u x %u, %u x %u", f->kind,
@@ -773,6 +776,7 @@ static void test_interrupt(const packmat_field * f,
         if (stop == 0) {
             polls = p.calls;
             CHECK(st == PACKMAT_OK && polls >= 2);
+            CHECK(want_polls == 0 || polls == want_polls);
             CHECK(holds(f, d, want));
         }
         else {
@@ -790,10 +794,12 @@ static void test_interrupts()
     test_interrupt(G.f, VEC_MUL_MAT, 1, 5000, 5000, 5000);
     test_interrupt(G.f, MAT_MUL_VEC, 100000, 64, 1, 64);
     test_interrupt(G.f, KRONECKER, 64, 64, 100, 1);
-    // both factors' rows share words, with lanes of either factor's width
-    test_interrupt(G.f, MUL, 100000, 20, 20, 20);
-    test_interrupt(G.f, MUL, 40000, 30, 30, 7);
-    test_interrupt(G.f, MUL, 40000, 7, 7, 30);
+    // both factors' rows share words, with lanes of either factor's width:
+    // a fixed number of polls, which also shows that this kernel ran
+    test_interrupt(G.f, MUL, 100000, 20, 20, 20, 10);
+    test_interrupt(G.f, MUL, 40000, 30, 30, 7, 10);
+    test_interrupt(G.f, MUL, 40000, 7, 7, 30, 3);
+    test_interrupt(G.f, MUL, 80000, 17, 17, 3, 8);
     test_interrupt(M.f, MUL, 64, 64, 64, 64);
 
     // with and without Shoup, prime and composite

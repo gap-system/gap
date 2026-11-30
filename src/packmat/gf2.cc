@@ -182,7 +182,8 @@ struct Gf2 {
             else
                 for (uint32_t l = 0; l < rows; l++)
                     wd.put((acc >> (l * w)) & bmask);
-            if (p.tick(1 + k)) {
+            // repacked rows count as work too
+            if (p.tick(1 + k + (k == n ? 0 : rows))) {
                 Generic<Gf2>::zero(d);
                 return PACKMAT_INTERRUPTED;
             }
