@@ -1008,14 +1008,17 @@ struct Elim {
             for (uint32_t l = 0; l < kb; l++)
                 for (unsigned w = 0; w < W; w++)
                     qbuf[(size_t)l * W + w] = q[(size_t)l * stride + w];
+            tick((uint64_t)kb * W);
             back_substitute<W>(qbuf);
             if (quit())
                 return;
-            if (above)
+            if (above) {
                 for (uint32_t l = 0; l < kb; l++)
                     for (unsigned w = 0; w < W; w++)
                         base[(size_t)(r + l) * stride + s0 + w] =
                             qbuf[(size_t)l * W + w];
+                tick((uint64_t)kb * W);
+            }
             q = qbuf;
             qs = W;
         }
@@ -1078,15 +1081,18 @@ struct Elim {
             const uint32_t i = r + l;
             qbuf[l] = (t.w[i / rpw] >> (i % rpw * n)) & lane;
         }
+        tick(kb);
         back_substitute<1>(qbuf);
         if (quit())
             return;
-        if (above)
+        if (above) {
             for (uint32_t l = 0; l < kb; l++) {
                 const uint32_t i = r + l;
                 uint64_t &     w = t.w[i / rpw];
                 w = (w & ~(lane << (i % rpw * n))) | qbuf[l] << (i % rpw * n);
             }
+            tick(kb);
+        }
         if (!active || quit())
             return;
 
@@ -1202,7 +1208,7 @@ int echelon_by_plan(const ElimPlan & plan,
                 break;
             for (i = r + kb; i < nr; i++) {
                 x = reduce(e.win(i), pk, kb, &used);
-                if (p.tick(1))
+                if (p.tick(1 + kb))
                     return PACKMAT_INTERRUPTED;
                 if ((x >> kb) & 1)
                     break;
@@ -1333,7 +1339,7 @@ int invert_by_plan(const ElimPlan & plan,
             uint32_t i = c + kb;
             for (; i < n; i++) {
                 x = reduce(e.win(i), pk, kb, &used);
-                if (p.tick(1))
+                if (p.tick(1 + kb))
                     return PACKMAT_INTERRUPTED;
                 if ((x >> kb) & 1)
                     break;
