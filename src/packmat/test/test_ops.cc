@@ -1200,6 +1200,9 @@ static void test_m4rm_interrupts()
     test_m4rm_interrupt(300, 300, 2100, 9);
     test_m4rm_interrupt(3000, 1000, 20, 6);
     test_m4rm_interrupt(30000, 20, 1000, 23);
+    // one-word entries, where the 1 + of each row's tick shows
+    test_m4rm_interrupt(100000, 40, 40, 10);
+    test_m4rm_interrupt(200000, 40, 20, 19);
 }
 
 // Scratch sizes: none for the tiny kernel, one row of a or M64, and at
