@@ -11,9 +11,13 @@
 **  flag of contexts, against a reference elimination with the core's pivot
 **  rule. Inverses by Fermat, determinants of small matrices by Laplace
 **  expansion, and T * A = M by ref::product check it independently.
+**  ops.h declares the generic code of echelon.cc, which the poll counts of
+**  GF2 call directly.
 */
 
 #include "common.h"
+
+#include "../ops.h"
 
 using std::vector;
 
@@ -583,7 +587,76 @@ uint64_t row_words(const packmat_field * f, uint32_t ncols)
     return 1 + (uint64_t)ncols * f->bits / 64;
 }
 
-void test_poll_counts(const packmat_field * f, uint32_t n)
+// packmat_rank, packmat_determinant and packmat_inverse, or with
+// `generic` the generic code of echelon.cc on a copy, as they call it
+int rank_of(bool         generic,
+            packmat_mat  a,
+            uint32_t *   rank,
+            void *       scratch,
+            packmat_poll poll,
+            void *       data)
+{
+    if (!generic)
+        return packmat_rank(a, rank, scratch, poll, data);
+    Buf c(words(a.f, a.nrows, a.ncols));
+    packmat_copy(c.view(a.f, a.nrows, a.ncols), a);
+    return packmat::generic_echelon(c.view(a.f, a.nrows, a.ncols), 0, 0, 0,
+                                    rank, 0, 0, poll, data);
+}
+
+int det_of(bool         generic,
+           packmat_mat  a,
+           uint64_t *   det,
+           void *       scratch,
+           packmat_poll poll,
+           void *       data)
+{
+    if (!generic)
+        return packmat_determinant(a, det, scratch, poll, data);
+    Buf c(words(a.f, a.nrows, a.ncols));
+    packmat_copy(c.view(a.f, a.nrows, a.ncols), a);
+    const int st = packmat::generic_echelon(c.view(a.f, a.nrows, a.ncols), 0,
+                                            packmat::ECHELON_STOP_SINGULAR, 0,
+                                            0, det, 0, poll, data);
+    if (st != PACKMAT_SINGULAR)
+        return st;
+    *det = 0;
+    return PACKMAT_OK;
+}
+
+int inverse_of(bool         generic,
+               packmat_mat  d,
+               packmat_mat  a,
+               void *       scratch,
+               packmat_poll poll,
+               void *       data)
+{
+    if (!generic)
+        return packmat_inverse(d, a, scratch, poll, data);
+    vector<uint32_t> perm(a.nrows + 1);
+    packmat_copy(d, a);
+    return packmat::generic_invert(d, &perm[0], 0, poll, data);
+}
+
+int echelon_of(bool          generic,
+               packmat_mat   m,
+               packmat_mat * t,
+               unsigned      flags,
+               uint32_t *    pivots,
+               uint32_t *    rank,
+               uint64_t *    det,
+               void *        scratch,
+               packmat_poll  poll,
+               void *        data)
+{
+    return generic ? packmat::generic_echelon(m, t, flags, pivots, rank, det,
+                                              0, poll, data)
+                   : packmat_echelon(m, t, flags, pivots, rank, det, scratch,
+                                     poll, data);
+}
+
+// The generic code's poll counts, called directly if `generic`
+void test_poll_counts(const packmat_field * f, uint32_t n, bool generic)
 {
     snprintf(where, sizeof(where),
              "echelon poll counts: kind %u, n = %llu, %u x %u", f->kind,
@@ -598,12 +671,12 @@ void test_poll_counts(const packmat_field * f, uint32_t n)
     vector<uint64_t> ticks(n, 1 + n);
     uint32_t         rank = ~0u;
     uint64_t         det = ~0ull;
-    CHECK(packmat_rank(load(f, a, Z), &rank, s.data(), count_poll, &p) ==
+    CHECK(rank_of(generic, load(f, a, Z), &rank, s.data(), count_poll, &p) ==
           PACKMAT_OK);
     CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls > 0);
     p.calls = 0;
-    CHECK(packmat_determinant(load(f, a, Z), &det, s.data(), count_poll,
-                              &p) == PACKMAT_OK);
+    CHECK(det_of(generic, load(f, a, Z), &det, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
     CHECK(det == 0 && p.calls == 0);
 
     // identity: the search for pivot k reads one entry of n - k rows, and
@@ -613,12 +686,12 @@ void test_poll_counts(const packmat_field * f, uint32_t n)
     for (uint32_t k = 0; k < n; k++)
         ticks.push_back(1 + n - k);
     p.calls = 0;
-    CHECK(packmat_rank(load(f, a, I), &rank, s.data(), count_poll, &p) ==
+    CHECK(rank_of(generic, load(f, a, I), &rank, s.data(), count_poll, &p) ==
           PACKMAT_OK);
     CHECK(rank == n && p.calls == polls_of(ticks) && p.calls > 0);
     p.calls = 0;
-    CHECK(packmat_inverse(d.view(f, n, n), load(f, a, I), s.data(),
-                          count_poll, &p) == PACKMAT_OK);
+    CHECK(inverse_of(generic, d.view(f, n, n), load(f, a, I), s.data(),
+                     count_poll, &p) == PACKMAT_OK);
     CHECK(holds(f, d, I) && p.calls == polls_of(ticks));
 
     // ones in column 0: n - 1 row operations, on t too if given, then
@@ -633,9 +706,9 @@ void test_poll_counts(const packmat_field * f, uint32_t n)
         ticks.insert(ticks.end(), n - 1, n);
         packmat_mat vt = load(f, t, I);
         p.calls = 0;
-        CHECK(packmat_echelon(load(f, a, C), witht ? &vt : 0,
-                              PACKMAT_ECHELON_REDUCED, 0, &rank, 0, s.data(),
-                              count_poll, &p) == PACKMAT_OK);
+        CHECK(echelon_of(generic, load(f, a, C), witht ? &vt : 0,
+                         PACKMAT_ECHELON_REDUCED, 0, &rank, 0, s.data(),
+                         count_poll, &p) == PACKMAT_OK);
         CHECK(rank == 1 && p.calls == polls_of(ticks) && p.calls > 0);
     }
 }
@@ -674,7 +747,7 @@ void test_echelon()
         test_interrupt(M.f, op, 100);
         test_interrupt(N.f, op, 100);
     }
-    test_poll_counts(G.f, 1000);
-    test_poll_counts(M.f, 600);
-    test_poll_counts(N.f, 600);
+    test_poll_counts(G.f, 1000, true);
+    test_poll_counts(M.f, 600, false);
+    test_poll_counts(N.f, 600, false);
 }

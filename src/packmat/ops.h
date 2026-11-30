@@ -14,7 +14,8 @@
 **  neg, and mul and addmul by a scalar that K::scalar prepares. Each acts
 **  on every cell of a word and maps zero cells to zero, so applied to a
 **  masked word it changes only the cells the mask keeps. K also supplies
-**  inverse, dot, mul_scratch, product and mat_mul_vec.
+**  inverse, dot, mul_scratch, product and mat_mul_vec; elimination is
+**  echelon.cc's unless make_ops gets the kind's own.
 **
 **  Rows are bit strings (Cells<B> in kernels.h). A vector is row 0 of a
 **  1 x len view.
@@ -28,6 +29,43 @@
 #include <string.h>
 
 namespace packmat {
+
+/****************************************************************************
+**
+**  Elimination entries of the kernel table, over prime n. An Echelon is
+**  packmat_echelon with EchelonScratch(m.nrows, m.ncols) bytes of scratch,
+**  and also takes the flag ECHELON_STOP_SINGULAR. An Invert inverts the
+**  square m in place, with room for m.nrows indices in perm and
+**  InvertScratch(m.nrows) bytes of scratch, and returns PACKMAT_OK,
+**  PACKMAT_SINGULAR or PACKMAT_INTERRUPTED, leaving a valid matrix.
+*/
+
+// For square m: stop with PACKMAT_SINGULAR at the first column without a
+// pivot
+static const unsigned ECHELON_STOP_SINGULAR = 1u << 31;
+
+typedef size_t EchelonScratch(uint32_t nrows, uint32_t ncols);
+typedef int    Echelon(packmat_mat   m,
+                       packmat_mat * t,
+                       unsigned      flags,
+                       uint32_t *    pivots,
+                       uint32_t *    rank,
+                       uint64_t *    det,
+                       void *        scratch,
+                       packmat_poll  poll,
+                       void *        data);
+typedef size_t InvertScratch(uint32_t n);
+typedef int    Invert(packmat_mat  m,
+                      uint32_t *   perm,
+                      void *       scratch,
+                      packmat_poll poll,
+                      void *       data);
+
+// echelon.cc: row by row on the row kernels of m's kind, without scratch
+EchelonScratch generic_echelon_scratch;
+Echelon        generic_echelon;
+InvertScratch  generic_invert_scratch;
+Invert         generic_invert;
 
 /****************************************************************************
 **
@@ -120,6 +158,11 @@ struct Ops {
                      packmat_mat  b,
                      packmat_poll poll,
                      void *       data);
+
+    EchelonScratch * echelon_scratch;
+    Echelon *        echelon;
+    InvertScratch *  invert_scratch;
+    Invert *         invert;
 };
 
 extern const Ops gf2_ops;
@@ -778,9 +821,13 @@ const unsigned Generic<K>::B;
 template <class K>
 const uint32_t Generic<K>::CPW;
 
-// The table for kind K
+// The table for kind K, with the generic elimination unless given others
 template <class K>
-constexpr Ops make_ops()
+constexpr Ops
+make_ops(EchelonScratch * echelon_scratch = generic_echelon_scratch,
+         Echelon *        echelon = generic_echelon,
+         InvertScratch *  invert_scratch = generic_invert_scratch,
+         Invert *         invert = generic_invert)
 {
     return Ops{ &Generic<K>::add,
                 &Generic<K>::sub,
@@ -805,7 +852,11 @@ constexpr Ops make_ops()
                 &K::mul_scratch,
                 &K::product,
                 &K::mat_mul_vec,
-                &Generic<K>::kronecker };
+                &Generic<K>::kronecker,
+                echelon_scratch,
+                echelon,
+                invert_scratch,
+                invert };
 }
 
 }    // namespace packmat

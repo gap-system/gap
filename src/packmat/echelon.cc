@@ -7,17 +7,14 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Gaussian elimination over prime n, row by row on the row kernels of
-**  ops.h, so that every kind gets it from its Ops table.
+**  Gaussian elimination over prime n: the functions of packmat.h, which
+**  call the elimination entries of the kind's Ops table, and the generic
+**  entries, row by row on the row kernels of ops.h.
 */
 
 #include "ops.h"
 
 using namespace packmat;
-
-// Internal flag for square m: stop with PACKMAT_SINGULAR at the first
-// column without a pivot
-static const unsigned STOP_SINGULAR = 1u << 31;
 
 // Words that row operations on cells [from, ncols) of a row touch
 static uint64_t
@@ -26,15 +23,20 @@ row_words(const packmat_field & f, uint32_t from, uint32_t ncols)
     return 1 + (uint64_t)(ncols - from) * f.bits / 64;
 }
 
-// packmat_echelon, which also takes STOP_SINGULAR
-static int echelon(packmat_mat   m,
-                   packmat_mat * t,
-                   unsigned      flags,
-                   uint32_t *    pivots,
-                   uint32_t *    rank,
-                   uint64_t *    det,
-                   packmat_poll  poll,
-                   void *        data)
+size_t packmat::generic_echelon_scratch(uint32_t, uint32_t)
+{
+    return 0;
+}
+
+int packmat::generic_echelon(packmat_mat   m,
+                             packmat_mat * t,
+                             unsigned      flags,
+                             uint32_t *    pivots,
+                             uint32_t *    rank,
+                             uint64_t *    det,
+                             void *,
+                             packmat_poll poll,
+                             void *       data)
 {
     const packmat_field & f = *m.f;
     PACKMAT_ASSERT(f.prime);
@@ -59,7 +61,7 @@ static int echelon(packmat_mat   m,
         if (p.tick(1 + nr - r))
             return PACKMAT_INTERRUPTED;
         if (i == nr) {
-            if (flags & STOP_SINGULAR)
+            if (flags & ECHELON_STOP_SINGULAR)
                 return PACKMAT_SINGULAR;
             continue;
         }
@@ -111,12 +113,17 @@ static int echelon(packmat_mat   m,
     return PACKMAT_OK;
 }
 
+size_t packmat::generic_invert_scratch(uint32_t)
+{
+    return 0;
+}
+
 // Gauss-Jordan inversion of the square m in place. Step k turns column k
 // into a unit vector and stores column k of the inverse there instead,
 // which needs no second matrix; the row swaps of the steps, in perm,
 // become column swaps at the end, in reverse order.
-static int
-invert(packmat_mat m, uint32_t * perm, packmat_poll poll, void * data)
+int packmat::generic_invert(
+    packmat_mat m, uint32_t * perm, void *, packmat_poll poll, void * data)
 {
     const packmat_field & f = *m.f;
     PACKMAT_ASSERT(f.prime);
@@ -164,7 +171,7 @@ matrix_bytes(const packmat_field * f, uint32_t nrows, uint32_t ncols)
     return (size_t)layout_words(f->cpw, nrows, ncols) * sizeof(uint64_t);
 }
 
-// A copy of a in scratch, which has matrix_bytes of a
+// A copy of a at the start of scratch, which has matrix_bytes of a
 static packmat_mat copy_to_scratch(packmat_mat a, void * scratch)
 {
     const packmat_mat s = packmat_mat_view(
@@ -174,11 +181,25 @@ static packmat_mat copy_to_scratch(packmat_mat a, void * scratch)
     return s;
 }
 
+// The scratch after the first `bytes` bytes, a multiple of 8
+static void * after(void * scratch, size_t bytes)
+{
+    return static_cast<char *>(scratch) + bytes;
+}
+
+// The permutation of packmat_inverse, in words
+static size_t perm_bytes(uint32_t n)
+{
+    return ((size_t)n * sizeof(uint32_t) + 7) & ~(size_t)7;
+}
+
 extern "C" {
 
-size_t packmat_echelon_scratch(const packmat_field *, uint32_t, uint32_t)
+size_t packmat_echelon_scratch(const packmat_field * f,
+                               uint32_t              nrows,
+                               uint32_t              ncols)
 {
-    return 0;
+    return ops(f).echelon_scratch(nrows, ncols);
 }
 
 int packmat_echelon(packmat_mat   m,
@@ -187,18 +208,20 @@ int packmat_echelon(packmat_mat   m,
                     uint32_t *    pivots,
                     uint32_t *    rank,
                     uint64_t *    det,
-                    void *,
-                    packmat_poll poll,
-                    void *       data)
+                    void *        scratch,
+                    packmat_poll  poll,
+                    void *        data)
 {
     PACKMAT_ASSERT((flags & ~(unsigned)PACKMAT_ECHELON_REDUCED) == 0);
-    return echelon(m, t, flags, pivots, rank, det, poll, data);
+    return ops(m.f).echelon(m, t, flags, pivots, rank, det, scratch, poll,
+                            data);
 }
 
 size_t
 packmat_rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
-    return matrix_bytes(f, nrows, ncols);
+    return matrix_bytes(f, nrows, ncols) +
+           ops(f).echelon_scratch(nrows, ncols);
 }
 
 int packmat_rank(packmat_mat  a,
@@ -207,12 +230,14 @@ int packmat_rank(packmat_mat  a,
                  packmat_poll poll,
                  void *       data)
 {
-    return echelon(copy_to_scratch(a, scratch), 0, 0, 0, rank, 0, poll, data);
+    const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
+    return ops(a.f).echelon(copy_to_scratch(a, scratch), 0, 0, 0, rank, 0,
+                            after(scratch, bytes), poll, data);
 }
 
 size_t packmat_determinant_scratch(const packmat_field * f, uint32_t n)
 {
-    return matrix_bytes(f, n, n);
+    return matrix_bytes(f, n, n) + ops(f).echelon_scratch(n, n);
 }
 
 int packmat_determinant(packmat_mat  a,
@@ -222,17 +247,19 @@ int packmat_determinant(packmat_mat  a,
                         void *       data)
 {
     PACKMAT_ASSERT(a.nrows == a.ncols);
-    const int res = echelon(copy_to_scratch(a, scratch), 0, STOP_SINGULAR, 0,
-                            0, det, poll, data);
+    const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
+    const int    res = ops(a.f).echelon(copy_to_scratch(a, scratch), 0,
+                                        ECHELON_STOP_SINGULAR, 0, 0, det,
+                                        after(scratch, bytes), poll, data);
     if (res != PACKMAT_SINGULAR)
         return res;
     *det = 0;
     return PACKMAT_OK;
 }
 
-size_t packmat_inverse_scratch(const packmat_field *, uint32_t n)
+size_t packmat_inverse_scratch(const packmat_field * f, uint32_t n)
 {
-    return ((size_t)n * sizeof(uint32_t) + 7) & ~(size_t)7;
+    return perm_bytes(n) + ops(f).invert_scratch(n);
 }
 
 int packmat_inverse(packmat_mat  dst,
@@ -244,7 +271,8 @@ int packmat_inverse(packmat_mat  dst,
     PACKMAT_ASSERT(a.nrows == a.ncols && same_shape(dst, a));
     PACKMAT_ASSERT(disjoint(dst, a));
     packmat_copy(dst, a);
-    return invert(dst, static_cast<uint32_t *>(scratch), poll, data);
+    return ops(a.f).invert(dst, static_cast<uint32_t *>(scratch),
+                           after(scratch, perm_bytes(a.nrows)), poll, data);
 }
 
 }    // extern "C"
