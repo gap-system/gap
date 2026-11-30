@@ -1,4 +1,4 @@
-#@local rs, Check, shapes, s, MulAlloc, P, Q, GcInside, want
+#@local rs, Check, shapes, s, MulAlloc, P, Q, v, GcInside, want
 gap> START_TEST( "matobjpackedgf2mul.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
@@ -64,6 +64,10 @@ gap> MulAlloc( P, P );
 gap> P := RandomMatrix( IsPackedMatrixRep, GF(2), 1, 1000 );;
 gap> Q := RandomMatrix( IsPackedMatrixRep, GF(2), 1000, 1000 );;
 gap> MulAlloc( P, Q );
+0
+gap> v := Vector( IsPackedVectorRep, GF(2),
+>                 List( [ 1 .. 1000 ], i -> Random( rs, GF(2) ) ) );;
+gap> MulAlloc( v, Q );
 0
 gap> MulAlloc( Q, Q ) > 0;
 true

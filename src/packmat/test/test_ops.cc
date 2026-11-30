@@ -1210,6 +1210,8 @@ static void test_m4rm_interrupts()
     // one-word entries, where the 1 + of each row's tick shows
     test_m4rm_interrupt(100000, 40, 40, 10);
     test_m4rm_interrupt(200000, 40, 20, 19);
+    // few rows, so that the narrow tables are most of the ticks
+    test_m4rm_interrupt(8, 100000, 20, 9);
 }
 
 // Scratch sizes: none for the tiny kernel, one row of a or M64, and at
