@@ -57,9 +57,15 @@ gap> g:= mem[1];; s:= StripMemory( g );; v:= RowsOfMatrix( s )[1];;
 gap> x:= MutableCopyMatrix( s );;
 gap> g[1]:= v;
 Error, objects with memory cannot be changed
+#@if IsHPCGAP
+gap> g[1,1]:= Z(3);
+Error, Matrix Assignment: <mat> must be a mutable matrix (not an atomic compon\
+ent object)
+#@else
 gap> g[1,1]:= Z(3);
 Error, Matrix Assignment: <mat> must be a mutable matrix (not a component obje\
 ct)
+#@fi
 gap> g{ [ 1 ] }:= [ v ];
 Error, objects with memory cannot be changed
 gap> Unbind( g[1] );
