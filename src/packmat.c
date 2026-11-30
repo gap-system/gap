@@ -1811,7 +1811,9 @@ static Obj FuncPACKMAT_TRANSPOSED_IMM(Obj self, Obj M)
 **  An interrupted product is discarded. TakeInterrupt then runs the break
 **  loop; if the user returns from it, the product starts again. If no user
 **  interrupt is pending (the memory limit, say), the product runs without
-**  polls, and the interrupt fires at the next statement.
+**  polls, and the interrupt fires at the next statement. Scratch for the
+**  tables of GF2 products is a kernel buffer (D5); small products need
+**  none.
 */
 
 static int PollInterrupt(void * data)
@@ -1819,26 +1821,67 @@ static int PollInterrupt(void * data)
     return STATE(CurrExecStatFuncs) == IntrExecStatFuncs;
 }
 
-typedef int (*ProductFunc)(
-    packmat_mat dst, packmat_mat a, packmat_mat b, packmat_poll, void *);
+// As CELLS_OFFSET: 8-byte aligned relative to the bag on every platform
+enum { SCRATCH_OFFSET = 8 };
 
-// res = a*b, with fn and the kinds of all three; dims of res as for NewPacked
-static Obj Product(ProductFunc fn,
-                   Obj         type,
-                   BOOL        resmat,
-                   UInt        d0,
-                   UInt        d1,
-                   Obj         a,
-                   BOOL        amat,
-                   Obj         b,
-                   BOOL        bmat)
+static inline void * SCRATCH(Obj buf)
 {
+    return (char *)ADDR_OBJ(buf) + SCRATCH_OFFSET;
+}
+
+enum { PROD_MUL, PROD_VEC_MUL_MAT, PROD_MAT_MUL_VEC, PROD_KRONECKER };
+
+// Bytes of scratch for the product op of the views a and b
+static size_t ProductScratch(int op, packmat_mat a, packmat_mat b)
+{
+    switch (op) {
+    case PROD_MUL:
+        return packmat_mul_scratch(a.f, a.nrows, a.ncols, b.ncols);
+    case PROD_VEC_MUL_MAT:
+        return packmat_mul_scratch(a.f, 1, b.nrows, b.ncols);
+    default:
+        return 0;
+    }
+}
+
+// res = a*b by the product op, with the kinds of all three; dims of res
+// as for NewPacked. The scratch, if any, and res are allocated before the
+// views are taken, since an allocation may move a and b.
+static Obj Product(int  op,
+                   Obj  type,
+                   BOOL resmat,
+                   UInt d0,
+                   UInt d1,
+                   Obj  a,
+                   BOOL amat,
+                   Obj  b,
+                   BOOL bmat)
+{
+    const size_t bytes = ProductScratch(op, VIEW(a, amat), VIEW(b, bmat));
+    const Obj    buf = bytes ? NewKernelBuffer(SCRATCH_OFFSET + bytes) : 0;
     packmat_poll poll = PollInterrupt;
     for (;;) {
         Obj res =
             resmat ? NewPackedMat(type, d0, d1) : NewPackedVec(type, d0);
-        if (fn(VIEW(res, resmat), VIEW(a, amat), VIEW(b, bmat), poll, 0) !=
-            PACKMAT_INTERRUPTED)
+        const packmat_mat vd = VIEW(res, resmat), va = VIEW(a, amat),
+                          vb = VIEW(b, bmat);
+        void * scratch = buf ? SCRATCH(buf) : 0;
+        GAP_ASSERT(ProductScratch(op, va, vb) == bytes);
+        int st;
+        switch (op) {
+        case PROD_MUL:
+            st = packmat_mul(vd, va, vb, scratch, poll, 0);
+            break;
+        case PROD_VEC_MUL_MAT:
+            st = packmat_vec_mul_mat(vd, va, vb, scratch, poll, 0);
+            break;
+        case PROD_MAT_MUL_VEC:
+            st = packmat_mat_mul_vec(vd, va, vb, poll, 0);
+            break;
+        default:
+            st = packmat_kronecker(vd, va, vb, poll, 0);
+        }
+        if (st != PACKMAT_INTERRUPTED)
             return res;
         if (!TakeInterrupt())
             poll = 0;
@@ -1860,9 +1903,8 @@ static Obj FuncPACKMAT_MAT_MUL(Obj self, Obj a, Obj b)
     if (da[1] != db[0])
         ErrorMayQuit("*: <a> must have as many columns as <b> has rows", 0,
                      0);
-    return Product(packmat_mul,
-                   ResultType(TDATA(a), TRUE, MutableResult(a, b)), TRUE,
-                   da[0], db[1], a, TRUE, b, TRUE);
+    return Product(PROD_MUL, ResultType(TDATA(a), TRUE, MutableResult(a, b)),
+                   TRUE, da[0], db[1], a, TRUE, b, TRUE);
 }
 
 static Obj FuncPACKMAT_VEC_MUL_MAT(Obj self, Obj v, Obj M)
@@ -1873,7 +1915,7 @@ static Obj FuncPACKMAT_VEC_MUL_MAT(Obj self, Obj v, Obj M)
     if (CONST_DIMS(v)[0] != CONST_DIMS(M)[0])
         ErrorMayQuit("*: the length of <v> must be the number of rows of <M>",
                      0, 0);
-    return Product(packmat_vec_mul_mat,
+    return Product(PROD_VEC_MUL_MAT,
                    ResultType(TDATA(v), FALSE, MutableResult(v, M)), FALSE,
                    CONST_DIMS(M)[1], 0, v, FALSE, M, TRUE);
 }
@@ -1887,7 +1929,7 @@ static Obj FuncPACKMAT_MAT_MUL_VEC(Obj self, Obj M, Obj v)
         ErrorMayQuit(
             "*: the length of <v> must be the number of columns of <M>", 0,
             0);
-    return Product(packmat_mat_mul_vec,
+    return Product(PROD_MAT_MUL_VEC,
                    ResultType(TDATA(v), FALSE, MutableResult(M, v)), FALSE,
                    CONST_DIMS(M)[0], 0, M, TRUE, v, FALSE);
 }
@@ -1904,7 +1946,7 @@ static Obj FuncPACKMAT_KRONECKER(Obj self, Obj a, Obj b)
         ErrorMayQuit(
             "KroneckerProduct: the result has too many rows or columns", 0,
             0);
-    return Product(packmat_kronecker,
+    return Product(PROD_KRONECKER,
                    ResultType(TDATA(a), TRUE, MutableResult(a, b)), TRUE,
                    (UInt)nr, (UInt)nc, a, TRUE, b, TRUE);
 }
@@ -1921,9 +1963,6 @@ static Obj FuncPACKMAT_KRONECKER(Obj self, Obj a, Obj b)
 **  and views built after the last allocation. Interrupts are handled as
 **  for the products; every run starts afresh from M.
 */
-
-// As CELLS_OFFSET: 8-byte aligned relative to the bag on every platform
-enum { SCRATCH_OFFSET = 8 };
 
 enum { ELIM_RANK, ELIM_DET, ELIM_INV };
 
@@ -1944,11 +1983,6 @@ static size_t ScratchBytes(int op, Obj M)
 static Obj NewScratch(int op, Obj M)
 {
     return NewKernelBuffer(SCRATCH_OFFSET + ScratchBytes(op, M));
-}
-
-static inline void * SCRATCH(Obj buf)
-{
-    return (char *)ADDR_OBJ(buf) + SCRATCH_OFFSET;
 }
 
 static BOOL OverField(Obj M)

@@ -661,17 +661,17 @@ test_product(const packmat_field * f, uint32_t m, uint32_t k, uint32_t nc)
     const ref::Mat AB = ref::product(n, A, B);
     Buf            d(words(f, m, nc));
     scramble(d);
-    CHECK(packmat_mul(d.view(f, m, nc), va, vb, 0, 0) == PACKMAT_OK);
+    CHECK(mul_checked(d.view(f, m, nc), va, vb, 0, 0) == PACKMAT_OK);
     CHECK(holds(f, d, AB));
     Poller p = { 0, 0 };
     Buf    e(words(f, m, nc));
     scramble(e);
-    CHECK(packmat_mul(e.view(f, m, nc), va, vb, count_poll, &p) ==
+    CHECK(mul_checked(e.view(f, m, nc), va, vb, count_poll, &p) ==
           PACKMAT_OK);
     CHECK(holds(f, e, AB));
     if (m == k && k == nc) {
         Buf s(words(f, m, m));
-        CHECK(packmat_mul(s.view(f, m, m), va, va, 0, 0) == PACKMAT_OK);
+        CHECK(mul_checked(s.view(f, m, m), va, va, 0, 0) == PACKMAT_OK);
         CHECK(holds(f, s, ref::product(n, A, A)));
     }
     CHECK(holds(f, a, A) && holds(f, b, B));
@@ -681,7 +681,7 @@ test_product(const packmat_field * f, uint32_t m, uint32_t k, uint32_t nc)
     Buf               v((size_t)packmat_vector_words(f, k));
     const packmat_mat vv = load(f, v, V);
     Buf               x((size_t)packmat_vector_words(f, nc));
-    CHECK(packmat_vec_mul_mat(x.view(f, 1, nc), vv, vb, 0, 0) == PACKMAT_OK);
+    CHECK(vec_mul_mat_checked(x.view(f, 1, nc), vv, vb, 0, 0) == PACKMAT_OK);
     CHECK(holds(f, x, ref::product(n, V, B)));
     Buf y((size_t)packmat_vector_words(f, m));
     CHECK(packmat_mat_mul_vec(y.view(f, 1, m), va, vv, 0, 0) == PACKMAT_OK);
@@ -762,10 +762,10 @@ static void test_interrupt(const packmat_field * f,
         int               st;
         switch (op) {
         case MUL:
-            st = packmat_mul(vd, va, vb, count_poll, &p);
+            st = mul_checked(vd, va, vb, count_poll, &p);
             break;
         case VEC_MUL_MAT:
-            st = packmat_vec_mul_mat(vd, va, vb, count_poll, &p);
+            st = vec_mul_mat_checked(vd, va, vb, count_poll, &p);
             break;
         case MAT_MUL_VEC:
             st = packmat_mat_mul_vec(vd, va, vb, count_poll, &p);
@@ -842,7 +842,7 @@ static void test_long_sums(const packmat_field * f)
     CHECK(packmat_vec_dot(vm, vm) == k % n);
     CHECK(packmat_vec_dot(va, vb) == dot);
     uint64_t x = n;
-    CHECK(packmat_mul(packmat_mat_view(f, &x, 1, 1), vm,
+    CHECK(mul_checked(packmat_mat_view(f, &x, 1, 1), vm,
                       packmat_mat_view(f, m.data(), k, 1), 0,
                       0) == PACKMAT_OK &&
           x == k % n);
@@ -924,7 +924,7 @@ static void test_poll_spacing()
     vector<uint64_t> a(words(G.f, m, k)), b(words(G.f, k, nc));
     vector<uint64_t> d(words(G.f, m, nc), ~0ull);
     Poller           p = { 0, 0 };
-    CHECK(packmat_mul(packmat_mat_view(G.f, &d[0], m, nc),
+    CHECK(mul_checked(packmat_mat_view(G.f, &d[0], m, nc),
                       packmat_mat_view(G.f, &a[0], m, k),
                       packmat_mat_view(G.f, &b[0], k, nc), count_poll,
                       &p) == PACKMAT_OK);
@@ -936,7 +936,7 @@ static void test_poll_spacing()
     vector<uint64_t> z(words(G.f, tall, 1)), e(z.size(), ~0ull);
     uint64_t         one = 1;
     Poller           q = { 0, 0 };
-    CHECK(packmat_mul(packmat_mat_view(G.f, &e[0], tall, 1),
+    CHECK(mul_checked(packmat_mat_view(G.f, &e[0], tall, 1),
                       packmat_mat_view(G.f, &z[0], tall, 1),
                       packmat_mat_view(G.f, &one, 1, 1), count_poll,
                       &q) == PACKMAT_OK);

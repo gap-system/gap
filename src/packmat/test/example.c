@@ -196,12 +196,13 @@ static void zmod7_rows(void)
                               packmat_indices(cols, 1));
     CHECK(packmat_mat_get(c, 0, 0) == 0 && packmat_mat_get(c, 1, 0) == 5);
 
-    // m times its transpose: [[5, 10], [10, 50]] mod 7
+    // m times its transpose: [[5, 10], [10, 50]] mod 7; no scratch needed
     const packmat_mat t = new_matrix(f, 3, 2);
     const packmat_mat p = new_matrix(f, 2, 2);
     int               stop = 0;
     packmat_transpose(t, m);
-    CHECK(packmat_mul(p, m, t, poll_flag, &stop) == PACKMAT_OK);
+    CHECK(packmat_mul_scratch(f, 2, 3, 2) == 0);
+    CHECK(packmat_mul(p, m, t, NULL, poll_flag, &stop) == PACKMAT_OK);
     CHECK(packmat_mat_get(p, 0, 0) == 5 && packmat_mat_get(p, 0, 1) == 3);
     CHECK(packmat_mat_get(p, 1, 0) == 3 && packmat_mat_get(p, 1, 1) == 1);
 

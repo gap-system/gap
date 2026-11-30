@@ -74,10 +74,16 @@ struct M64 {
         return acc.reduce(*a.f);
     }
 
+    static size_t mul_scratch(uint32_t, uint32_t, uint32_t)
+    {
+        return 0;
+    }
+
     // One reduction per output entry; b is read by columns
-    static int product(packmat_mat  d,
-                       packmat_mat  a,
-                       packmat_mat  b,
+    static int product(packmat_mat d,
+                       packmat_mat a,
+                       packmat_mat b,
+                       void *,
                        packmat_poll poll,
                        void *       data)
     {

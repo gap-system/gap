@@ -14,7 +14,7 @@
 **  neg, and mul and addmul by a scalar that K::scalar prepares. Each acts
 **  on every cell of a word and maps zero cells to zero, so applied to a
 **  masked word it changes only the cells the mask keeps. K also supplies
-**  inverse, dot, product and mat_mul_vec.
+**  inverse, dot, mul_scratch, product and mat_mul_vec.
 **
 **  Rows are bit strings (Cells<B> in kernels.h). A vector is row 0 of a
 **  1 x len view.
@@ -101,10 +101,13 @@ struct Ops {
 
     void (*transpose)(packmat_mat dst, packmat_mat src);
 
-    // packmat_mul, packmat_mat_mul_vec, packmat_kronecker
+    // packmat_mul_scratch, packmat_mul, packmat_mat_mul_vec,
+    // packmat_kronecker
+    size_t (*mul_scratch)(uint32_t m, uint32_t k, uint32_t n);
     int (*mul)(packmat_mat  dst,
                packmat_mat  a,
                packmat_mat  b,
+               void *       scratch,
                packmat_poll poll,
                void *       data);
     int (*mat_mul_vec)(packmat_mat  dst,
@@ -156,6 +159,13 @@ inline bool disjoint(packmat_mat a, packmat_mat b)
 inline bool same_or_disjoint(packmat_mat a, packmat_mat b)
 {
     return a.w == b.w || disjoint(a, b);
+}
+
+// The bytes [s, s + bytes) and the words of m do not overlap
+inline bool disjoint_bytes(const void * s, size_t bytes, packmat_mat m)
+{
+    const uintptr_t ps = (uintptr_t)s, pm = (uintptr_t)m.w;
+    return ps + bytes <= pm || pm + num_words(m) * sizeof(uint64_t) <= ps;
 }
 
 inline uint32_t index_at(const packmat_index & x, uint32_t k)
@@ -706,15 +716,18 @@ struct Generic {
     **  Products
     */
 
-    // A vector of length len is also a len x 1 matrix
+    // A vector of length len is also a len x 1 matrix; K's product of
+    // these shapes takes no scratch
     static int mat_mul_vec_by_product(packmat_mat  d,
                                       packmat_mat  m,
                                       packmat_mat  v,
                                       packmat_poll poll,
                                       void *       data)
     {
+        PACKMAT_ASSERT(K::mul_scratch(m.nrows, m.ncols, 1) == 0);
         return K::product(packmat_mat_view(d.f, d.w, d.ncols, 1), m,
-                          packmat_mat_view(v.f, v.w, v.ncols, 1), poll, data);
+                          packmat_mat_view(v.f, v.w, v.ncols, 1), 0, poll,
+                          data);
     }
 
     // Each nonzero a[i,j] gives a block of b.nrows times b.ncols cells:
@@ -789,6 +802,7 @@ constexpr Ops make_ops()
                 &Generic<K>::copy_row,
                 &Generic<K>::copy_submatrix,
                 &Generic<K>::transpose,
+                &K::mul_scratch,
                 &K::product,
                 &K::mat_mul_vec,
                 &Generic<K>::kronecker };

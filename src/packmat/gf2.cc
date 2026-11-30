@@ -194,11 +194,17 @@ struct Gf2 {
         return PACKMAT_OK;
     }
 
+    static size_t mul_scratch(uint32_t, uint32_t, uint32_t)
+    {
+        return 0;
+    }
+
     // Row i of d is the XOR of the rows k of b with a[i,k] = 1. If rows
     // of b share words, they are at most 32 bits and add up in a register.
-    static int product(packmat_mat  d,
-                       packmat_mat  a,
-                       packmat_mat  b,
+    static int product(packmat_mat d,
+                       packmat_mat a,
+                       packmat_mat b,
+                       void *,
                        packmat_poll poll,
                        void *       data)
     {

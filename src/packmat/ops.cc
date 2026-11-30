@@ -31,6 +31,20 @@ static inline void assert_product(packmat_mat d, packmat_mat a, packmat_mat b)
     PACKMAT_ASSERT(disjoint(d, a) && disjoint(d, b));
 }
 
+// The scratch of d = a*b is aligned and overlaps none of them, if needed.
+// Not static: it is used only in debug builds.
+namespace packmat {
+inline bool
+scratch_ok(packmat_mat d, packmat_mat a, packmat_mat b, const void * s)
+{
+    const size_t bytes = ops(d.f).mul_scratch(a.nrows, a.ncols, b.ncols);
+    return bytes == 0 ||
+           (s && (uintptr_t)s % sizeof(uint64_t) == 0 &&
+            disjoint_bytes(s, bytes, d) && disjoint_bytes(s, bytes, a) &&
+            disjoint_bytes(s, bytes, b));
+}
+}    // namespace packmat
+
 extern "C" {
 
 void packmat_add(packmat_mat dst, packmat_mat a, packmat_mat b)
@@ -227,29 +241,41 @@ void packmat_transpose(packmat_mat dst, packmat_mat src)
     ops(dst.f).transpose(dst, src);
 }
 
+size_t packmat_mul_scratch(const packmat_field * f,
+                           uint32_t              m,
+                           uint32_t              k,
+                           uint32_t              n)
+{
+    return ops(f).mul_scratch(m, k, n);
+}
+
 int packmat_mul(packmat_mat  dst,
                 packmat_mat  a,
                 packmat_mat  b,
+                void *       scratch,
                 packmat_poll poll,
                 void *       data)
 {
     assert_product(dst, a, b);
     PACKMAT_ASSERT(a.ncols == b.nrows);
     PACKMAT_ASSERT(dst.nrows == a.nrows && dst.ncols == b.ncols);
-    return ops(dst.f).mul(dst, a, b, poll, data);
+    PACKMAT_ASSERT(scratch_ok(dst, a, b, scratch));
+    return ops(dst.f).mul(dst, a, b, scratch, poll, data);
 }
 
 // v is the only row of a 1 x m.nrows matrix
 int packmat_vec_mul_mat(packmat_mat  dst,
                         packmat_mat  v,
                         packmat_mat  m,
+                        void *       scratch,
                         packmat_poll poll,
                         void *       data)
 {
     assert_product(dst, v, m);
     PACKMAT_ASSERT(v.nrows == 1 && v.ncols == m.nrows);
     PACKMAT_ASSERT(dst.nrows == 1 && dst.ncols == m.ncols);
-    return ops(dst.f).mul(dst, v, m, poll, data);
+    PACKMAT_ASSERT(scratch_ok(dst, v, m, scratch));
+    return ops(dst.f).mul(dst, v, m, scratch, poll, data);
 }
 
 int packmat_mat_mul_vec(packmat_mat  dst,

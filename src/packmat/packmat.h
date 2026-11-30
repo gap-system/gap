@@ -385,17 +385,29 @@ void packmat_transpose(packmat_mat dst, packmat_mat src);
 // the factors may be the same. They return PACKMAT_OK, or
 // PACKMAT_INTERRUPTED with some valid object in dst.
 
-// dst = a*b, with a.ncols = b.nrows; dst is a.nrows x b.ncols.
+// Bytes of scratch for packmat_mul of an m x k by a k x n matrix, and for
+// packmat_vec_mul_mat with m = 1. At most 256 KiB; 0 if the product uses
+// no tables, and then scratch may be NULL.
+size_t packmat_mul_scratch(const packmat_field * f,
+                           uint32_t              m,
+                           uint32_t              k,
+                           uint32_t              n);
+
+// dst = a*b, with a.ncols = b.nrows; dst is a.nrows x b.ncols. scratch
+// may hold anything on entry and does not overlap dst or a factor.
 int packmat_mul(packmat_mat  dst,
                 packmat_mat  a,
                 packmat_mat  b,
+                void *       scratch,
                 packmat_poll poll,
                 void *       data);
 
-// dst = v*m, of length m.ncols; v has length m.nrows.
+// dst = v*m, of length m.ncols; v has length m.nrows. scratch as for
+// packmat_mul.
 int packmat_vec_mul_mat(packmat_mat  dst,
                         packmat_mat  v,
                         packmat_mat  m,
+                        void *       scratch,
                         packmat_poll poll,
                         void *       data);
 

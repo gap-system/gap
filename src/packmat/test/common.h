@@ -132,6 +132,64 @@ struct Buf {
     Buf & operator=(const Buf &);
 };
 
+// Scratch of exactly `bytes` bytes of garbage, followed by canary bytes
+// inside the allocation, where ASan does not see an overrun
+struct Scratch {
+    enum { CANARY = 0xA5, CANARY_BYTES = 32 };
+    std::vector<uint64_t> mem;
+    size_t                bytes;
+
+    explicit Scratch(size_t n) : mem((n + CANARY_BYTES + 7) / 8), bytes(n)
+    {
+        memset(&mem[0], CANARY, mem.size() * sizeof(uint64_t));
+        // an LCG of its own, so that the inputs of the tests stay the same
+        uint64_t x = n;
+        for (size_t k = 0; k < n / 8; k++) {
+            x = x * 6364136223846793005ull + 1442695040888963407ull;
+            mem[k] = x ^ (x >> 29);
+        }
+    }
+    void * data()
+    {
+        return &mem[0];
+    }
+    bool ok() const
+    {
+        const unsigned char * p = (const unsigned char *)&mem[0];
+        for (size_t k = bytes; k < bytes + CANARY_BYTES; k++)
+            if (p[k] != CANARY)
+                return false;
+        return true;
+    }
+};
+
+// packmat_mul and packmat_vec_mul_mat with the scratch they ask for, or
+// NULL if none; the canary is checked
+inline int mul_checked(packmat_mat  d,
+                       packmat_mat  a,
+                       packmat_mat  b,
+                       packmat_poll poll,
+                       void *       data)
+{
+    Scratch   s(packmat_mul_scratch(d.f, a.nrows, a.ncols, b.ncols));
+    const int st = packmat_mul(d, a, b, s.bytes ? s.data() : 0, poll, data);
+    CHECK(s.ok());
+    return st;
+}
+
+inline int vec_mul_mat_checked(packmat_mat  d,
+                               packmat_mat  v,
+                               packmat_mat  m,
+                               packmat_poll poll,
+                               void *       data)
+{
+    Scratch   s(packmat_mul_scratch(d.f, 1, m.nrows, m.ncols));
+    const int st =
+        packmat_vec_mul_mat(d, v, m, s.bytes ? s.data() : 0, poll, data);
+    CHECK(s.ok());
+    return st;
+}
+
 /****************************************************************************
 **
 **  Contexts

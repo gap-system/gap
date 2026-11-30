@@ -51,31 +51,6 @@ bool holds(const packmat_field * f, Buf & b, const ref::Mat & m)
            packmat_check_invariants(b.view(f, m.nrows, m.ncols));
 }
 
-// Scratch of exactly `bytes` bytes, followed by canary bytes inside the
-// allocation, where ASan does not see an overrun
-struct Scratch {
-    enum { CANARY = 0xA5, CANARY_BYTES = 32 };
-    vector<uint64_t> mem;
-    size_t           bytes;
-
-    explicit Scratch(size_t n) : mem((n + CANARY_BYTES + 7) / 8), bytes(n)
-    {
-        memset(&mem[0], CANARY, mem.size() * sizeof(uint64_t));
-    }
-    void * data()
-    {
-        return &mem[0];
-    }
-    bool ok() const
-    {
-        const unsigned char * p = (const unsigned char *)&mem[0];
-        for (size_t k = bytes; k < bytes + CANARY_BYTES; k++)
-            if (p[k] != CANARY)
-                return false;
-        return true;
-    }
-};
-
 /****************************************************************************
 **
 **  Reference
@@ -484,7 +459,7 @@ bool transforms(const packmat_field * f, Buf & t, const ref::Mat & A, Buf & m)
 {
     const uint32_t nr = A.nrows, nc = A.ncols;
     Buf            a(words(f, nr, nc)), p(words(f, nr, nc));
-    CHECK(packmat_mul(p.view(f, nr, nc), t.view(f, nr, nr), load(f, a, A), 0,
+    CHECK(mul_checked(p.view(f, nr, nc), t.view(f, nr, nr), load(f, a, A), 0,
                       0) == PACKMAT_OK);
     return packmat_equal(p.view(f, nr, nc), m.view(f, nr, nc));
 }
@@ -501,7 +476,7 @@ ref::Mat nonsingular_mat(const packmat_field * f, uint32_t k)
                 U.at(i, j) = i == j;
         }
     Buf l(words(f, k, k)), u(words(f, k, k)), p(words(f, k, k));
-    CHECK(packmat_mul(p.view(f, k, k), load(f, l, L), load(f, u, U), 0, 0) ==
+    CHECK(mul_checked(p.view(f, k, k), load(f, l, L), load(f, u, U), 0, 0) ==
           PACKMAT_OK);
     return unpack(p.view(f, k, k));
 }
@@ -559,7 +534,7 @@ void test_interrupt(const packmat_field * f, int op, uint32_t k)
             CHECK(st == PACKMAT_OK && polls >= 4);
             if (op == INVERSE) {
                 Buf q(words(f, k, k));
-                CHECK(packmat_mul(q.view(f, k, k), vt, va, 0, 0) ==
+                CHECK(mul_checked(q.view(f, k, k), vt, va, 0, 0) ==
                       PACKMAT_OK);
                 CHECK(packmat_is_identity(q.view(f, k, k)));
             }
