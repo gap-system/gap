@@ -842,6 +842,11 @@ static void test_interrupts()
         test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
         test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
     }
+    // ticks that the shapes above do not show: the pair sums of row blocks
+    // (9 polls without them), and zeroing d (2 without it)
+    Field P61(PACKMAT_M64, 2305843009213693967ull, 0), F7(PACKMAT_M64, 7, 0);
+    test_interrupt(P61.f, MUL, 300, 512, 512, 4, 10);
+    test_interrupt(F7.f, MUL, 5000, 1, 1, 16, 3);
 }
 
 /****************************************************************************
@@ -1298,7 +1303,9 @@ static void test_mul_scratch()
 
 // The largest n of a kind of sum, and the next n; s = n - 1. "K = x": the
 // largest n whose two-word sums take x products, with no room for x + 1
-// on top of a residue (s + x s^2 < 2^128 <= s + (x + 1) s^2).
+// on top of a residue (s + x s^2 < 2^128 <= s + (x + 1) s^2). "Tight":
+// also no room for x + 1, past an edge, with mulhi(s, s) odd, where
+// (2^64 - 1) / mulhi(s, s) would give x + 1.
 // clang-format off
 static const uint64_t EDGE_MODULI[] = {
     1ull << 28,                // one word, 256 products
@@ -1308,9 +1315,12 @@ static const uint64_t EDGE_MODULI[] = {
     583337266871351579ull,     // K = 1000
     1152921504606846968ull,    // K = 256
     1155179923038794656ull,    // K = 255
+    1155179923038794657ull,    // K = 254, tight
+    2719824030916492246ull,    // K = 45, tight
     2305843009213693948ull,    // K = 64
     2305843009213693967ull,    // NextPrimeInt(2^61), K = 63
     2324071300851905376ull,    // K = 63
+    4473992603802417235ull,    // K = 16, tight
     4611686018427387902ull,    // K = 16, the last with two words
     4611686018427387903ull,    // three words
     (1ull << 63) - 1,          // three words, the last with Winograd
