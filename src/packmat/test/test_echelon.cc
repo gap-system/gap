@@ -1320,6 +1320,28 @@ void test_gf2_poll_literals()
         CHECK(rank == n && p.calls == 52);
     }
 
+    // reduced form of 4000 x 4000, block diagonal with random upper
+    // unitriangular blocks of 56: no row needs a table, but the pivot rows
+    // of each block are back substituted and written back
+    {
+        snprintf(where, sizeof(where), "GF2 poll literals, diagonal blocks");
+        const uint32_t n = 4000;
+        Buf            a(words(f, n, n));
+        Scratch        s(packmat_echelon_scratch(f, n, n));
+        packmat_mat    v = a.view(f, n, n);
+        uint64_t       x = 8;
+        packmat_identity(v);
+        for (uint32_t i = 0; i < n; i++)
+            for (uint32_t j = i + 1; j < n && j / 56 == i / 56; j++) {
+                x = x * 6364136223846793005ull + 1442695040888963407ull;
+                packmat_mat_set(v, i, j, x >> 63);
+            }
+        p.calls = 0;
+        CHECK(packmat_echelon(v, 0, PACKMAT_ECHELON_REDUCED, 0, &rank, 0,
+                              s.data(), count_poll, &p) == PACKMAT_OK);
+        CHECK(rank == n && packmat_is_identity(v) && p.calls == 37);
+    }
+
     // the inverse of a random 1000 x 1000 matrix
     {
         snprintf(where, sizeof(where), "GF2 poll literals, inverse");
