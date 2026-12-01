@@ -145,7 +145,10 @@ struct Ops {
 
     // packmat_mul_scratch, packmat_mul, packmat_mat_mul_vec,
     // packmat_kronecker
-    size_t (*mul_scratch)(uint32_t m, uint32_t k, uint32_t n);
+    size_t (*mul_scratch)(const packmat_field * f,
+                          uint32_t              m,
+                          uint32_t              k,
+                          uint32_t              n);
     int (*mul)(packmat_mat  dst,
                packmat_mat  a,
                packmat_mat  b,
@@ -771,7 +774,7 @@ struct Generic {
                                       packmat_poll poll,
                                       void *       data)
     {
-        PACKMAT_ASSERT(K::mul_scratch(m.nrows, m.ncols, 1) == 0);
+        PACKMAT_ASSERT(K::mul_scratch(m.f, m.nrows, m.ncols, 1) == 0);
         return K::product(packmat_mat_view(d.f, d.w, d.ncols, 1), m,
                           packmat_mat_view(v.f, v.w, v.ncols, 1), 0, poll,
                           data);

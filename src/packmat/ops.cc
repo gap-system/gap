@@ -37,7 +37,7 @@ namespace packmat {
 inline bool
 scratch_ok(packmat_mat d, packmat_mat a, packmat_mat b, const void * s)
 {
-    const size_t bytes = ops(d.f).mul_scratch(a.nrows, a.ncols, b.ncols);
+    const size_t bytes = ops(d.f).mul_scratch(d.f, a.nrows, a.ncols, b.ncols);
     return bytes == 0 ||
            (s && (uintptr_t)s % sizeof(uint64_t) == 0 &&
             disjoint_bytes(s, bytes, d) && disjoint_bytes(s, bytes, a) &&
@@ -246,7 +246,7 @@ size_t packmat_mul_scratch(const packmat_field * f,
                            uint32_t              k,
                            uint32_t              n)
 {
-    return ops(f).mul_scratch(m, k, n);
+    return ops(f).mul_scratch(f, m, k, n);
 }
 
 int packmat_mul(packmat_mat  dst,

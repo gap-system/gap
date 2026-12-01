@@ -76,7 +76,8 @@ true
 
 #
 # Scratch: none for small products, few rows or columns, or vectors; a
-# panel of at most 256 x 124 entries and a row of pair sums otherwise
+# panel of at most 256 x 124 entries otherwise, of 32-bit cells for
+# n <= 2^32, with a row of pair sums for 2^32 < n < 2^63
 #
 #@if GAPInfo.KernelInfo.GC = "GASMAN"
 gap> MulAlloc := function( A, B )
@@ -105,7 +106,7 @@ gap> Q := RandomMatrix( IsPackedMatrixRep, GF(7), 64, 127 );;
 gap> MulAlloc( P, Q );
 0
 gap> Q := RandomMatrix( IsPackedMatrixRep, GF(7), 64, 128 );;
-gap> MulAlloc( P, Q ) - 65 * 124 * 8;
+gap> MulAlloc( P, Q ) - 64 * 124 * 4;
 8
 
 #

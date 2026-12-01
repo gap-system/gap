@@ -529,7 +529,8 @@ struct Gf2 {
         return PACKMAT_OK;
     }
 
-    static size_t mul_scratch(uint32_t m, uint32_t k, uint32_t n)
+    static size_t
+    mul_scratch(const packmat_field *, uint32_t m, uint32_t k, uint32_t n)
     {
         const M4rmPlan plan = m4rm_plan(m, k, n);
         return plan.bits ? plan.bytes() : 0;

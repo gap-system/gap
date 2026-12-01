@@ -1261,24 +1261,35 @@ static void test_mul_scratch()
     CHECK(packmat_mul_scratch(G.f, 1000, 1000, 0) == 0);
     CHECK(packmat_mul_scratch(G.f, 1000, 1000, 1000) > 0);
 
-    // M64: a panel of min(k, 256) rows and min(n, 124) columns, rounded up
-    // to 4, of 64-bit cells, and a row of pair sums, for m, n >= 4 and
-    // m*k*n >= 2^15
+    // M64, for m, n >= 4 and m*k*n >= 2^15: a panel of min(k, 256) rows and
+    // min(n, 124) columns rounded up to NR, of 32-bit cells with NR = 4 for
+    // n <= 2^32, else of 64-bit cells with NR = 2, then for 2^32 < n < 2^63
+    // (Winograd's form) a word of pair sums per column
+    Field H(PACKMAT_M64, 2147483659ull, 0),
+        W(PACKMAT_M64, 2305843009213693967ull, 0),
+        T(PACKMAT_M64, ~0ull - 58, 0);
     CHECK(packmat_mul_scratch(M.f, 8, 8, 8) == 0);
     CHECK(packmat_mul_scratch(M.f, 20, 20, 20) == 0);
     CHECK(packmat_mul_scratch(M.f, 1, 2000, 2000) == 0);
     CHECK(packmat_mul_scratch(M.f, 2000, 2000, 1) == 0);
+    CHECK(packmat_mul_scratch(W.f, 2000, 2000, 1) == 0);
     CHECK(packmat_mul_scratch(M.f, 3, 2000, 2000) == 0);
     CHECK(packmat_mul_scratch(M.f, 2000, 2000, 3) == 0);
     CHECK(packmat_mul_scratch(M.f, 2000, 0, 2000) == 0);
     CHECK(packmat_mul_scratch(M.f, 4, 64, 127) == 0);
-    CHECK(packmat_mul_scratch(M.f, 4, 64, 128) == 65 * 124 * 8);
-    CHECK(packmat_mul_scratch(M.f, 4, 1, 8192) == 2 * 124 * 8);
-    CHECK(packmat_mul_scratch(M.f, 30, 300, 5) == 257 * 8 * 8);
-    CHECK(packmat_mul_scratch(M.f, 1000, 1000, 1000) == 257 * 124 * 8);
+    CHECK(packmat_mul_scratch(M.f, 4, 64, 128) == 64 * 124 * 4);
+    CHECK(packmat_mul_scratch(M.f, 4, 1, 8192) == 1 * 124 * 4);
+    CHECK(packmat_mul_scratch(M.f, 30, 300, 5) == 256 * 8 * 4);
+    CHECK(packmat_mul_scratch(M.f, 1000, 1000, 1000) == 256 * 124 * 4);
+    CHECK(packmat_mul_scratch(H.f, 1000, 1000, 1000) == 256 * 124 * 4);
+    CHECK(packmat_mul_scratch(W.f, 4, 1, 8192) == (1 + 1) * 124 * 8);
+    CHECK(packmat_mul_scratch(W.f, 30, 300, 5) == (256 + 1) * 6 * 8);
+    CHECK(packmat_mul_scratch(W.f, 1000, 1000, 1000) == (256 + 1) * 124 * 8);
+    CHECK(packmat_mul_scratch(T.f, 30, 300, 5) == 256 * 6 * 8);
+    CHECK(packmat_mul_scratch(T.f, 1000, 1000, 1000) == 256 * 124 * 8);
     // m*k*n = 2^64
     CHECK(packmat_mul_scratch(M.f, 1u << 22, 1u << 21, 1u << 21) ==
-          257 * 124 * 8);
+          256 * 124 * 4);
 
     size_t most = 0;
     for (int t = 0; t < 20000; t++) {
@@ -1286,7 +1297,7 @@ static void test_mul_scratch()
                        k = (uint32_t)(rnd() >> (rnd() % 64)),
                        n = (uint32_t)(rnd() >> (rnd() % 64));
         const size_t s = packmat_mul_scratch(G.f, m, k, n);
-        const size_t r = packmat_mul_scratch(M.f, m, k, n);
+        const size_t r = packmat_mul_scratch(W.f, m, k, n);
         most = s > most ? s : most;
         most = r > most ? r : most;
         if (n == 1)
@@ -1499,33 +1510,46 @@ static void test_m64_huge_k()
 #endif
 }
 
-// The panel of 64-bit cells fills the scratch up to the row of pair sums:
-// its last word changes, and with Winograd's inner product (two-word
-// sums) also the last pair sum
+// The scratch is exactly the panel, and the pair sums with Winograd's
+// form: the last cell of each is written. Panel widths 5, 6 and 124 are 1,
+// 2 and 0 mod 4.
 static void test_m64_scratch_used()
 {
-    const uint64_t moduli[] = { (1ull << 32) + 1, ~0ull - 58 };
-    for (size_t q = 0; q < 2; q++) {
-        Field F(PACKMAT_M64, moduli[q], 0);
-        snprintf(where, sizeof(where), "M64 scratch use: n = %llu",
-                 (unsigned long long)moduli[q]);
-        const packmat_field * f = F.f;
-        const uint32_t        m = 9, k = 300, nc = 130;
-        const ref::Mat        A = random_mat(f->n, m, k),
-                       B = random_mat(f->n, k, nc);
-        Buf a(words(f, m, k)), b(words(f, k, nc)), d(words(f, m, nc));
-        const packmat_mat va = load(f, a, A), vb = load(f, b, B);
-        const size_t      bytes = packmat_mul_scratch(f, m, k, nc);
-        CHECK(bytes == 257 * 124 * 8);
-        Scratch        s(bytes);
-        const size_t   panel = 256 * 124 - 1, sums = bytes / 8 - 1;
-        const uint64_t p = s.mem[panel], e = s.mem[sums];
-        CHECK(packmat_mul(d.view(f, m, nc), va, vb, s.data(), 0, 0) ==
-              PACKMAT_OK);
-        CHECK(s.ok() && s.mem[panel] != p);
-        CHECK(q == 1 || s.mem[sums] != e);
-        CHECK(holds(f, d, dot_product(f, va, vb)));
-    }
+    const uint64_t moduli[] = { 7, 2147483659ull, (1ull << 32) + 1,
+                                2305843009213693967ull, ~0ull - 58 };
+    const uint32_t widths[] = { 5, 6, 130 };
+    for (size_t q = 0; q < 5; q++)
+        for (size_t w = 0; w < 3; w++) {
+            const uint64_t n = moduli[q];
+            Field          F(PACKMAT_M64, n, 0);
+            const uint32_t m = 30, k = 300, nc = widths[w];
+            snprintf(where, sizeof(where), "M64 scratch use: n = %llu, %u",
+                     (unsigned long long)n, nc);
+            const packmat_field * f = F.f;
+            const ref::Mat A = random_mat(n, m, k), B = random_mat(n, k, nc);
+            Buf a(words(f, m, k)), b(words(f, k, nc)), d(words(f, m, nc));
+            const packmat_mat va = load(f, a, A), vb = load(f, b, B);
+
+            const bool     narrow = n - 1 < (1ull << 32);
+            const uint32_t nr = narrow ? 4 : 2, cell = narrow ? 4 : 8;
+            const uint32_t ncp = ((nc < 124 ? nc : 124) + nr - 1) / nr * nr;
+            const size_t   panel = (size_t)256 * ncp * cell;
+            const size_t   sums = !narrow && n >> 63 == 0 ? ncp * 8 : 0;
+            const size_t   bytes = packmat_mul_scratch(f, m, k, nc);
+            CHECK(bytes == panel + sums);
+
+            // the last 4 bytes of the panel and of the scratch
+            Scratch       s(bytes);
+            unsigned char p0[4], s0[4], p1[4], s1[4];
+            memcpy(p0, (char *)s.data() + panel - 4, 4);
+            memcpy(s0, (char *)s.data() + bytes - 4, 4);
+            CHECK(packmat_mul(d.view(f, m, nc), va, vb, s.data(), 0, 0) ==
+                  PACKMAT_OK);
+            memcpy(p1, (char *)s.data() + panel - 4, 4);
+            memcpy(s1, (char *)s.data() + bytes - 4, 4);
+            CHECK(s.ok() && memcmp(p0, p1, 4) != 0 && memcmp(s0, s1, 4) != 0);
+            CHECK(holds(f, d, dot_product(f, va, vb)));
+        }
 }
 
 /****************************************************************************

@@ -55,7 +55,6 @@ enum AccKind { ACC1, ACC1H, ACC2, ACC3 };
 
 const uint32_t KC = 256;
 const uint32_t NC = 124;
-const uint32_t PANEL_NR = 4;       // a multiple of each kind's NR
 const uint32_t BLOCKED_DIM = 4;    // the largest MR and NR
 const uint64_t BLOCKED_MIN = (uint64_t)1 << 15;
 const uint64_t ACC2_MIN = 16;
@@ -530,6 +529,38 @@ void pack(
     }
 }
 
+// Cells of the largest panel of a k x n right factor under P
+template <class P>
+size_t panel_cells(uint32_t k, uint32_t n)
+{
+    return (size_t)(k < KC ? k : KC) * round_up(n < NC ? n : NC, P::NR);
+}
+
+// The scratch of a blocked product: the panel, then for SUMS a word of
+// pair sums per panel column
+template <class P>
+size_t panel_bytes(uint32_t k, uint32_t n)
+{
+    const size_t sums = P::SUMS ? round_up(n < NC ? n : NC, P::NR) : 0;
+    return panel_cells<P>(k, n) * sizeof(typename P::T) +
+           sums * sizeof(uint64_t);
+}
+
+// The panel policy of blocked products over f
+enum PanelKind { PANEL1, PANEL1H, PANELW, PANEL3 };
+
+PanelKind panel_kind(const packmat_field & f, const MulPlan & plan)
+{
+    switch (plan.kind) {
+    case ACC1:
+        return PANEL1;
+    case ACC1H:
+        return PANEL1H;
+    default:
+        return f.n >> 63 == 0 ? PANELW : PANEL3;
+    }
+}
+
 // Ticks: each entry of a micro-kernel counts 1 + kc, as in a dot product;
 // a pair sum counts 1 per pair. The column pair sums follow the panel in
 // the scratch.
@@ -546,9 +577,9 @@ int product_blocked(const packmat_field & f,
     const uint32_t        MR = P::MR, NR = P::NR;
     const uint32_t        m = a.nrows, k = a.ncols, n = b.ncols;
     T *                   panel = static_cast<T *>(scratch);
-    uint64_t *            eta =
-        static_cast<uint64_t *>(scratch) +
-        (size_t)(k < KC ? k : KC) * round_up(n < NC ? n : NC, PANEL_NR);
+    uint64_t * const      eta =
+        P::SUMS ? reinterpret_cast<uint64_t *>(panel + panel_cells<P>(k, n))
+                     : 0;
     uint64_t xi[MR];
     // steps by the panel just done: jc + NC may pass 2^32
     for (uint32_t jc = 0, nc = 0; jc < n; jc += nc) {
@@ -571,7 +602,8 @@ int product_blocked(const packmat_field & f,
                     P::template run<P::MR>(
                         f, K, ar, k, panel + (size_t)jr * kc, kc,
                         d.w + (size_t)i * n + jc + jr, n,
-                        nc - jr < NR ? nc - jr : NR, pc > 0, xi, eta + jr);
+                        nc - jr < NR ? nc - jr : NR, pc > 0, xi,
+                        P::SUMS ? eta + jr : 0);
                     if (poll.tick(tick))
                         return PACKMAT_INTERRUPTED;
                 }
@@ -583,7 +615,7 @@ int product_blocked(const packmat_field & f,
                     P::template run<1>(f, K, ar, k, panel + (size_t)jr * kc,
                                        kc, d.w + (size_t)i * n + jc + jr, n,
                                        nc - jr < NR ? nc - jr : NR, pc > 0,
-                                       xi, eta + jr);
+                                       xi, P::SUMS ? eta + jr : 0);
                     if (poll.tick(tick / MR))
                         return PACKMAT_INTERRUPTED;
                 }
@@ -706,14 +738,21 @@ struct M64 {
         return acc.reduce(*a.f);
     }
 
-    // The panel of the blocked products, sized for 64-bit cells, which
-    // narrow moduli halve, and a word per column for its pair sums
-    static size_t mul_scratch(uint32_t m, uint32_t k, uint32_t n)
+    static size_t
+    mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
     {
         if (!blocked(m, k, n))
             return 0;
-        return (size_t)((k < KC ? k : KC) + 1) *
-               round_up(n < NC ? n : NC, PANEL_NR) * sizeof(uint64_t);
+        switch (panel_kind(*f, mul_plan(*f))) {
+        case PANEL1:
+            return panel_bytes<Panel1>(k, n);
+        case PANEL1H:
+            return panel_bytes<Panel1h>(k, n);
+        case PANELW:
+            return panel_bytes<PanelW>(k, n);
+        default:
+            return panel_bytes<Panel3>(k, n);
+        }
     }
 
     static int product(packmat_mat  d,
@@ -730,17 +769,17 @@ struct M64 {
         const packmat_field f = *d.f;
         const MulPlan       plan = mul_plan(f);
         if (blocked(a.nrows, a.ncols, b.ncols)) {
-            switch (plan.kind) {
-            case ACC1:
+            switch (panel_kind(f, plan)) {
+            case PANEL1:
                 return product_blocked<Panel1>(f, plan.K, d, a, b, scratch,
                                                p);
-            case ACC1H:
+            case PANEL1H:
                 return product_blocked<Panel1h>(f, plan.K, d, a, b, scratch,
                                                 p);
+            case PANELW:
+                return product_blocked<PanelW>(f, plan.K, d, a, b, scratch,
+                                               p);
             default:
-                if (f.n >> 63 == 0)
-                    return product_blocked<PanelW>(f, plan.K, d, a, b,
-                                                   scratch, p);
                 return product_blocked<Panel3>(f, plan.K, d, a, b, scratch,
                                                p);
             }
