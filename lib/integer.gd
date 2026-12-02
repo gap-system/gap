@@ -458,13 +458,14 @@ DeclareAttribute("PrimeDivisors", IsInt);
 ##  <Func Name="SmallestPrimeDivisor" Arg='n'/>
 ##  <Func Name="LargestPrimeDivisor" Arg='n'/>
 ##  <Description>
-##  These functions return for a non-zero integer <A>n</A> its smallest and
+##  These functions return for an integer <A>n</A> its smallest and
 ##  largest positive (probable) prime divisor, respectively, or <C>1</C> if
-##  <M>|n| = 1</M>. The caveat about probable primes in
-##  <Ref Func="FactorsInt"/> applies.
+##  <M>|n| = 1</M>. For <M>n = 0</M>, <Ref Func="SmallestPrimeDivisor"/>
+##  returns <C>2</C> and <Ref Func="LargestPrimeDivisor"/> signals an error.
+##  The caveat about probable primes in <Ref Func="FactorsInt"/> applies.
 ##  <P/>
-##  <Ref Func="SmallestPrimeDivisor"/> tries small primes first and only
-##  factors <A>n</A> if none of them divides it;
+##  <Ref Func="SmallestPrimeDivisor"/> factors <A>n</A> completely only if
+##  it has no prime divisor below <M>10^6</M>;
 ##  <Ref Func="LargestPrimeDivisor"/> always factors <A>n</A>.
 ##  <Example>
 ##  gap> SmallestPrimeDivisor(-12);

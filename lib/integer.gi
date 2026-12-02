@@ -776,22 +776,31 @@ end);
 #F  SmallestPrimeDivisor( <n> ) . . . . . . . . . . .  smallest prime divisor
 ##
 InstallGlobalFunction( SmallestPrimeDivisor, function( n )
-    local p;
+    local p, f;
 
-    if not IsInt( n ) or n = 0 then
-        Error( "<n> must be a non-zero integer" );
+    if not IsInt( n ) then
+        Error( "<n> must be an integer" );
+    elif n = 0 then
+        return 2;
     fi;
     n := AbsInt( n );
     if n = 1 then
         return 1;
     fi;
 
-    # trial division avoids factoring <n> in most cases
+    # trial division settles most cases cheaply
     for p in Primes do
         if n mod p = 0 then
             return p;
         fi;
     od;
+
+    # PartialFactorization finds all prime divisors below 10^6, so a hard
+    # cofactor need not be factored
+    f := PartialFactorization( n );
+    if f[1] < 10^6 then
+        return f[1];
+    fi;
     return Factors( Integers, n )[ 1 ];
 end );
 

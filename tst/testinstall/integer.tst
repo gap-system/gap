@@ -46,11 +46,11 @@ true
 
 #
 gap> SmallestPrimeDivisor(0);
-Error, <n> must be a non-zero integer
+2
 gap> LargestPrimeDivisor(0);
 Error, <n> must be a non-zero integer
 gap> SmallestPrimeDivisor(1/2);
-Error, <n> must be a non-zero integer
+Error, <n> must be an integer
 gap> List([1..10], SmallestPrimeDivisor);
 [ 1, 2, 3, 2, 5, 2, 7, 2, 3, 2 ]
 gap> last = List([1..10], n->SmallestPrimeDivisor(-n));
@@ -64,6 +64,10 @@ gap> List([n, -n], SmallestPrimeDivisor);
 [ 1009, 1009 ]
 gap> List([n, -n], LargestPrimeDivisor);
 [ 1019, 1019 ]
+gap> n := 1009 * 23852402216721875599098703791131123
+>                * 60541295144235229286558971545026783;;  # hard to factor
+gap> SmallestPrimeDivisor(n);
+1009
 
 #
 gap> n:=(2^31-1)*(2^61-1);; # product of two "small" primes
