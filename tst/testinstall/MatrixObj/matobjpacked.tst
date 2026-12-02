@@ -401,4 +401,61 @@ gap> SparseIntKey( false, v )( v ) = SparseIntKey( false, v )( ShallowCopy( v ) 
 true
 
 #
+# Compressed copies made by the kernel equal those of the generic route
+# through Unpack, type for type, rows too; over Integers mod p they take
+# the generic route. GF(3) and GF(5) pack 5 and 3 entries per byte.
+#
+gap> t := function( q, nr, nc, imm )
+>      local F, L, P, v, mf, vf, G, ok, same;
+>      same := function( A, B )
+>        return A = B and IsIdenticalObj( TypeObj( A ), TypeObj( B ) ) and
+>               ( not IsMatrix( A ) or ForAll( [ 1 .. Length( A ) ],
+>                   i -> IsIdenticalObj( TypeObj( A[i] ), TypeObj( B[i] ) ) ) );
+>      end;
+>      F := GF(q);
+>      if q = 2 then mf := IsGF2MatrixRep; vf := IsGF2VectorRep;
+>      else mf := Is8BitMatrixRep; vf := Is8BitVectorRep; fi;
+>      L := List( [ 1 .. nr ], i -> List( [ 1 .. nc ], j -> Random( F ) ) );
+>      P := Matrix( IsPackedMatrixRep, F, L, nc );
+>      v := Vector( IsPackedVectorRep, F, L[1] );
+>      if imm then P := Immutable( P ); v := Immutable( v ); fi;
+>      G := NewMatrix( mf, F, nc, Unpack( P ) );
+>      ok := same( Matrix( mf, F, P ), G ) and
+>            same( Matrix( P, ImmutableMatrix( F, L ) ), G );
+>      G := NewVector( vf, F, Unpack( v ) );
+>      return ok and same( Vector( vf, F, v ), G ) and
+>             same( Vector( v, ImmutableVector( F, L[1] ) ), G );
+>    end;;
+gap> ForAll( [ 2, 3, 5, 7, 11, 251 ], q -> ForAll( [ [ 1, 1 ], [ 2, 4 ],
+>        [ 3, 7 ], [ 9, 3 ], [ 2, 17 ], [ 3, 70 ] ],
+>        d -> t( q, d[1], d[2], false ) and t( q, d[1], d[2], true ) ) );
+true
+gap> M := Matrix( IsPackedMatrixRep, Integers mod 7, [ [ 1, 2 ] ] * ZmodnZObj( 1, 7 ) );;
+gap> PACKMAT_Compressed( Is8BitMatrixRep, Integers mod 7, M );
+fail
+gap> Matrix( Is8BitMatrixRep, GF(7), M );
+[ [ Z(7)^0, Z(7)^2 ] ]
+
+#
+# Compressed copies: the kernel allocates the rows one by one while it
+# reads the packed matrix, which collections move
+#
+#@if GAPInfo.KernelInfo.GC = "GASMAN"
+gap> t := function( q, n )
+>      local P, C, junk, gcs;
+>      P := RandomMatrix( IsPackedMatrixRep, GF(q), n, n );
+>      GASMAN( "collect" );
+>      junk := EmptyString( GasmanStatistics().full.freekb * 1024
+>                           - QuoInt( MemoryUsage( P ), 4 ) );
+>      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial;
+>      C := PACKMAT_COMPRESSED( P );
+>      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial - gcs;
+>      junk := 0;
+>      return [ gcs > 0, C = Unpack( P ) ];
+>    end;;
+gap> List( [ 2, 7, 251 ], q -> t( q, 300 ) );
+[ [ true, true ], [ true, true ], [ true, true ] ]
+#@fi
+
+#
 gap> STOP_TEST( "matobjpacked.tst" );

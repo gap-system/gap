@@ -153,6 +153,71 @@ InstallMethod( Vector,
   { v, example } ->
     PACKMAT_VECTOR( PackedRepContext( BaseDomain( example ) ).vector, v ) );
 
+# Compressed copies over GF(p), p <= 256, made by the kernel without entry
+# objects, for R the base domain of obj and GF(p) itself (not Integers mod
+# p); other targets, base domains and empty matrices take the generic
+# methods. The results are those of the generic ones: a new vector, or a
+# matrix that ConvertToMatrixRep made from new rows.
+BindGlobal( "PACKMAT_Compressed", function( filt, R, obj )
+    local C;
+    if IsPackedMatrixRep( obj ) then
+      if not filt in [ IsGF2MatrixRep, Is8BitMatrixRep ] or
+         NrRows( obj ) = 0 then
+        return fail;
+      fi;
+    elif not filt in [ IsGF2VectorRep, Is8BitVectorRep ] then
+      return fail;
+    fi;
+    if not IsIdenticalObj( R, BaseDomain( obj ) ) or not IsField( R ) or
+       Size( R ) > 256 or not IsIdenticalObj( R, GF( Size( R ) ) ) or
+       ( Size( R ) = 2 ) <> ( filt in [ IsGF2MatrixRep, IsGF2VectorRep ] ) then
+      return fail;
+    fi;
+    C := PACKMAT_COMPRESSED( obj );
+    if C <> fail and IsPackedMatrixRep( obj ) then
+      ConvertToMatrixRep( C, Size( R ) );
+    fi;
+    return C;
+  end );
+
+InstallMethod( Matrix,
+  [ IsOperation, IsSemiring, IsPackedMatrixRep ],
+  function( filt, R, M )
+    local C;
+    C := PACKMAT_Compressed( filt, R, M );
+    if C = fail then
+      TryNextMethod();
+    fi;
+    return C;
+  end );
+
+InstallMethod( Vector,
+  [ IsOperation, IsSemiring, IsPackedVectorRep ],
+  function( filt, R, v )
+    local C;
+    C := PACKMAT_Compressed( filt, R, v );
+    if C = fail then
+      TryNextMethod();
+    fi;
+    return C;
+  end );
+
+InstallMethod( Matrix,
+  [ IsPackedMatrixRep, IsGF2MatrixRep ],
+  { M, example } -> Matrix( IsGF2MatrixRep, BaseDomain( example ), M ) );
+
+InstallMethod( Matrix,
+  [ IsPackedMatrixRep, Is8BitMatrixRep ],
+  { M, example } -> Matrix( Is8BitMatrixRep, BaseDomain( example ), M ) );
+
+InstallMethod( Vector,
+  [ IsPackedVectorRep, IsGF2VectorRep ],
+  { v, example } -> Vector( IsGF2VectorRep, BaseDomain( example ), v ) );
+
+InstallMethod( Vector,
+  [ IsPackedVectorRep, Is8BitVectorRep ],
+  { v, example } -> Vector( Is8BitVectorRep, BaseDomain( example ), v ) );
+
 
 #############################################################################
 ##

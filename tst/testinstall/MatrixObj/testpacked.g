@@ -103,11 +103,19 @@ PackedTestMatrix := function( rs, R, L, nc )
      or ( Length( L ) > 0 and Matrix( L, P ) <> P ) then
     return PackedTestFail( "round trip of ", L );
   fi;
+  # from and to compressed matrices, either of them immutable
   C := PackedTestCompressed( R, L );
   if C = false or
      ( C <> fail and ( NewMatrix( IsPackedMatrixRep, R, nc, C ) <> P or
+                       NewMatrix( IsPackedMatrixRep, R, nc,
+                                  Immutable( C ) ) <> P or
                        Matrix( IsPackedMatrixRep, R, C ) <> P or
-                       Matrix( C, P ) <> P ) ) then
+                       Matrix( C, P ) <> P or
+                       Matrix( Immutable( C ), Immutable( P ) ) <> P or
+                       Matrix( P, C ) <> C or
+                       Matrix( Immutable( P ), C ) <> C or
+                       not ( IsGF2MatrixRep( Matrix( P, C ) ) or
+                             Is8BitMatrixRep( Matrix( P, C ) ) ) ) ) then
     return PackedTestFail( "compressed round trip of ", L );
   fi;
 
@@ -157,8 +165,13 @@ PackedTestVector := function( rs, R, l )
   C := PackedTestCompressed( R, l );
   if C = false or
      ( C <> fail and ( NewVector( IsPackedVectorRep, R, C ) <> v or
+                       NewVector( IsPackedVectorRep, R, Immutable( C ) ) <> v or
                        Vector( IsPackedVectorRep, R, C ) <> v or
-                       Vector( C, v ) <> v ) ) then
+                       Vector( C, v ) <> v or
+                       Vector( v, C ) <> C or
+                       Vector( Immutable( v ), C ) <> C or
+                       not ( IsGF2VectorRep( Vector( v, C ) ) or
+                             Is8BitVectorRep( Vector( v, C ) ) ) ) ) then
     return PackedTestFail( "compressed vector round trip of ", l );
   fi;
   l2 := ShallowCopy( l );

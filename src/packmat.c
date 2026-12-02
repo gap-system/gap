@@ -733,28 +733,22 @@ static uint64_t GF2VecWord(Obj vec, UInt k)
 #endif
 }
 
-static uint64_t PackedVecWord(Obj vec, UInt k)
-{
-    return CELLS(vec)[k];
-}
-
-// Store the first m.ncols bits that word() reads from src as row i of the
+// Store the first m.ncols bits of the GF(2) vector src as row i of the
 // GF(2) matrix m, whose row i is still zero
-static void
-SetGF2Row(packmat_mat m, uint32_t i, Obj src, uint64_t (*word)(Obj, UInt))
+static void SetGF2Row(packmat_mat m, uint32_t i, Obj src)
 {
     const uint32_t nc = m.ncols;
     const uint32_t r = packmat_rows_per_word(m.f, nc);
     if (r > 1) {
         // nc <= 32 cells of one bit each
-        const uint64_t w = word(src, 0) & (((uint64_t)1 << nc) - 1);
+        const uint64_t w = GF2VecWord(src, 0) & (((uint64_t)1 << nc) - 1);
         m.w[i / r] |= w << ((i % r) * nc);
         return;
     }
     const uint32_t stride = packmat_stride(m.f, nc);
     uint64_t *     dst = m.w + (size_t)i * stride;
     for (uint32_t k = 0; k < stride; k++)
-        dst[k] = word(src, k);
+        dst[k] = GF2VecWord(src, k);
     if (nc % 64)
         dst[stride - 1] &= ((uint64_t)1 << (nc % 64)) - 1;
 }
@@ -765,12 +759,44 @@ static void RequireRowLength(UInt len, uint32_t nc)
         ErrorMayQuit("the entries of <list> must have length <ncols>", 0, 0);
 }
 
+// Residues of the e entries of each byte of an 8-bit vector over GF(q),
+// for the bytes below q^e; q = 0 until filled
+typedef struct {
+    UInt    q, e;
+    uint8_t res[256][5];
+} Decode8Bit;
+
+// Fill dec for GF(q) and the field bag f; allocates nothing, since the
+// field info exists when a vector over GF(q) does
+static void FillDecode8Bit(Decode8Bit * dec, UInt q, packmat_field * f)
+{
+    Obj              info = GetFieldInfo8Bit(q);
+    const UInt       e = ELS_BYTE_FIELDINFO_8BIT(info);
+    const UInt1 *    getelt = GETELT_FIELDINFO_8BIT(info);
+    const Obj *      felt = CONST_FFE_FELT_FIELDINFO_8BIT(info);
+    const uint16_t * inv = INVERSE(f);
+    UInt             bytes = 1;
+    for (UInt u = 0; u < e; u++)
+        bytes *= q;
+    memset(dec->res, 0, sizeof(dec->res));
+    for (UInt b = 0; b < bytes; b++)
+        for (UInt u = 0; u < e; u++)
+            dec->res[b][u] = (uint8_t)inv[VAL_FFE(felt[getelt[256 * u + b]])];
+    dec->q = q;
+    dec->e = e;
+}
+
 // Set row i of the packed matrix (or, with i = 0, the packed vector) dst,
 // which is still zero, from the list or vector object row. view() gives
 // the view of dst. Compressed rows, and packed rows with the same base
-// domain, are copied without entry objects.
-static void SetRowFrom(
-    Obj dst, packmat_mat (*view)(Obj), uint32_t i, Obj row, uint32_t nc)
+// domain, are copied without entry objects; 8-bit rows through dec, which
+// the first one fills.
+static void SetRowFrom(Obj dst,
+                       packmat_mat (*view)(Obj),
+                       uint32_t     i,
+                       Obj          row,
+                       uint32_t     nc,
+                       Decode8Bit * dec)
 {
     Obj            tdata = TDATA(dst);
     const uint64_t n = FIELD(tdata)->n;
@@ -778,38 +804,44 @@ static void SetRowFrom(
 
     if (IS_PACKED_VEC(row) && TDATA(row) == tdata) {
         RequireRowLength(CONST_DIMS(row)[0], nc);
-        packmat_mat m = view(dst);
-        if (gf2) {
-            SetGF2Row(m, i, row, PackedVecWord);
-            return;
-        }
-        packmat_mat v = VEC_VIEW(row);
-        for (uint32_t j = 0; j < nc; j++)
-            packmat_mat_set(m, i, j, packmat_vec_get(v, j));
+        packmat_copy_vector_to_row(view(dst), i, VEC_VIEW(row));
         return;
     }
 
     if (gf2 && IS_GF2VEC_REP(row)) {
         RequireRowLength(LEN_GF2VEC(row), nc);
-        SetGF2Row(view(dst), i, row, GF2VecWord);
+        SetGF2Row(view(dst), i, row);
         return;
     }
 
-    // over GF(p) with FFE entries, decode the bytes into FFE values, then
-    // residues; the field info exists, since row does
+    // over GF(p) with FFE entries, decode each byte into its residues
     if (IS_FFE(ELM_PLIST(tdata, TDATA_ONE)) && IS_VEC8BIT_REP(row) &&
         FIELD_VEC8BIT(row) == n) {
         RequireRowLength(LEN_VEC8BIT(row), nc);
-        Obj              info = GetFieldInfo8Bit(n);
-        const UInt       e = ELS_BYTE_FIELDINFO_8BIT(info);
-        const UInt1 *    getelt = GETELT_FIELDINFO_8BIT(info);
-        const Obj *      felt = CONST_FFE_FELT_FIELDINFO_8BIT(info);
-        const UInt1 *    bytes = CONST_BYTES_VEC8BIT(row);
-        packmat_mat      m = view(dst);
-        const uint16_t * inv = INVERSE((packmat_field *)m.f);
-        for (uint32_t j = 0; j < nc; j++) {
-            const UInt1 x = getelt[256 * (j % e) + bytes[j / e]];
-            packmat_mat_set(m, i, j, inv[VAL_FFE(felt[x])]);
+        if (dec->q != n)
+            FillDecode8Bit(dec, n, FIELD(tdata));
+        const UInt    e = dec->e;
+        const UInt1 * bytes = CONST_BYTES_VEC8BIT(row);
+        packmat_mat   m = view(dst);
+        if (packmat_rows_per_word(m.f, nc) > 1) {
+            for (uint32_t j = 0; j < nc; j++)
+                packmat_mat_set(m, i, j, dec->res[bytes[j / e]][j % e]);
+            return;
+        }
+        // the row starts a word; cell j of a word is at bit j * bits
+        uint64_t *     w = m.w + (size_t)i * packmat_stride(m.f, nc);
+        const unsigned bits = m.f->bits;
+        unsigned       shift = 0;
+        for (uint32_t j = 0; j < nc; j += e) {
+            const uint8_t * r = dec->res[bytes[j / e]];
+            for (UInt u = 0; u < e && j + u < nc; u++) {
+                *w |= (uint64_t)r[u] << shift;
+                shift += bits;
+                if (shift == 64) {
+                    shift = 0;
+                    w++;
+                }
+            }
         }
         return;
     }
@@ -864,9 +896,11 @@ static Obj FuncPACKMAT_MATRIX(Obj self, Obj type, Obj ncols, Obj src)
     const UInt nr = LEN_LIST(src);
     if (nr > MAX_DIM)
         ErrorMayQuit("PACKMAT_MATRIX: too many rows", 0, 0);
-    Obj M = NewPackedMat(type, nr, nc);
+    Obj        M = NewPackedMat(type, nr, nc);
+    Decode8Bit dec;
+    dec.q = 0;
     for (UInt i = 0; i < nr; i++)
-        SetRowFrom(M, MAT_VIEW, i, ELM_LIST(src, i + 1), nc);
+        SetRowFrom(M, MAT_VIEW, i, ELM_LIST(src, i + 1), nc, &dec);
     return M;
 }
 
@@ -882,8 +916,10 @@ static Obj FuncPACKMAT_VECTOR(Obj self, Obj type, Obj src)
     const UInt len = IS_PACKED_VEC(src) ? CONST_DIMS(src)[0] : LEN_LIST(src);
     if (len > MAX_DIM)
         ErrorMayQuit("PACKMAT_VECTOR: <src> is too long", 0, 0);
-    Obj v = NewPackedVec(type, len);
-    SetRowFrom(v, VEC_VIEW, 0, src, len);
+    Obj        v = NewPackedVec(type, len);
+    Decode8Bit dec;
+    dec.q = 0;
+    SetRowFrom(v, VEC_VIEW, 0, src, len, &dec);
     return v;
 }
 
@@ -1002,6 +1038,126 @@ static Obj FuncPACKMAT_UNPACK(Obj self, Obj obj)
     Obj            list = NEW_PLIST(T_PLIST, nr);
     for (uint32_t i = 0; i < nr; i++) {
         Obj row = UnpackRow(obj, MAT_VIEW, i);
+        SET_ELM_PLIST(list, i + 1, row);
+        SET_LEN_PLIST(list, i + 1);
+        CHANGED_BAG(list);
+    }
+    return list;
+}
+
+// Residue r of cell j of row i of m, for rows read in order: rows that
+// start a word are read word by word, cell j at bit j * bits
+typedef struct {
+    packmat_mat      m;
+    uint32_t         i;
+    const uint64_t * w;
+    unsigned         shift;
+    BOOL             shared;
+} RowReader;
+
+static void StartRow(RowReader * rd, packmat_mat m, uint32_t i)
+{
+    rd->m = m;
+    rd->i = i;
+    rd->shared = packmat_rows_per_word(m.f, m.ncols) > 1;
+    rd->w = rd->shared ? 0 : m.w + (size_t)i * packmat_stride(m.f, m.ncols);
+    rd->shift = 0;
+}
+
+static uint64_t NextCell(RowReader * rd, uint32_t j)
+{
+    if (rd->shared)
+        return packmat_mat_get(rd->m, rd->i, j);
+    const unsigned bits = rd->m.f->bits;
+    const uint64_t x =
+        bits == 64 ? *rd->w
+                   : (*rd->w >> rd->shift) & (((uint64_t)1 << bits) - 1);
+    rd->shift += bits;
+    if (rd->shift == 64) {
+        rd->shift = 0;
+        rd->w++;
+    }
+    return x;
+}
+
+// Row i of the packed object obj over GF(q), q <= 256, as a new mutable
+// GF(2) or 8-bit vector; enc maps residues to the numbers of 8-bit
+// elements
+static Obj
+CompressedRow(Obj obj, BOOL mat, uint32_t i, UInt q, const UInt1 * enc)
+{
+    const uint32_t nc = VIEW(obj, mat).ncols;
+    if (q == 2) {
+        // the bits of the row, by words; unused bits are zero in both
+        Obj vec;
+        NEW_GF2VEC(vec, TYPE_LIST_GF2VEC, (UInt)nc);
+        UInt *            blocks = BLOCKS_GF2VEC(vec);
+        const packmat_mat m = VIEW(obj, mat);
+        const uint32_t    r = packmat_rows_per_word(m.f, nc);
+        const uint32_t    stride = packmat_stride(m.f, nc);
+        const uint64_t *  w = m.w + (size_t)(r > 1 ? i / r : i * stride);
+        for (uint32_t k = 0; k < (r > 1 ? 1 : stride); k++) {
+            const uint64_t x =
+                r > 1 ? (w[k] >> (i % r * nc)) & (((uint64_t)1 << nc) - 1)
+                      : w[k];
+#ifdef SYS_IS_64_BIT
+            blocks[k] = x;
+#else
+            blocks[2 * k] = (UInt)x;
+            if (2 * k + 1 < NUMBER_BLOCKS_GF2VEC(vec))
+                blocks[2 * k + 1] = (UInt)(x >> 32);
+#endif
+        }
+        return vec;
+    }
+    Obj           vec = ZeroVec8Bit(q, nc, 1);
+    Obj           info = GetFieldInfo8Bit(q);
+    const UInt    e = ELS_BYTE_FIELDINFO_8BIT(info);
+    const UInt1 * setelt = SETELT_FIELDINFO_8BIT(info);
+    UInt1 *       bytes = BYTES_VEC8BIT(vec);
+    RowReader     rd;
+    StartRow(&rd, VIEW(obj, mat), i);
+    for (uint32_t j = 0; j < nc; j++) {
+        const UInt x = enc[NextCell(&rd, j)];
+        UInt1 *    b = bytes + j / e;
+        *b = setelt[256 * (e * x + j % e) + *b];
+    }
+    return vec;
+}
+
+/****************************************************************************
+**
+*F  FuncPACKMAT_COMPRESSED( <self>, <obj> )
+**
+**  A compressed copy of the packed matrix or vector <obj> over GF(q) with
+**  internal FFE entries, q <= 256: a mutable GF(2) or 8-bit vector, or for
+**  a matrix a new plain list of such rows, which ConvertToMatrixRepNC
+**  turns into a matrix; fail over other base domains.
+*/
+static Obj FuncPACKMAT_COMPRESSED(Obj self, Obj obj)
+{
+    const BOOL mat = RequirePackedObj(SELF_NAME, obj, "<obj>");
+    Obj        tdata = TDATA(obj);
+    const UInt q = (UInt)FIELD(tdata)->n;
+    if (!IS_FFE(ELM_PLIST(tdata, TDATA_ONE)) || q > 256)
+        return Fail;
+
+    // residue -> number of the 8-bit element; the rank table holds the
+    // FFE value of each residue
+    UInt1 enc[256];
+    if (q > 2) {
+        Obj              info = GetFieldInfo8Bit(q);
+        const UInt1 *    felt = FELT_FFE_FIELDINFO_8BIT(info);
+        const uint16_t * rank = packmat_field_rank(FIELD(tdata));
+        for (UInt r = 0; r < q; r++)
+            enc[r] = felt[rank[r]];
+    }
+    if (!mat)
+        return CompressedRow(obj, FALSE, 0, q, enc);
+    const uint32_t nr = CONST_DIMS(obj)[0];
+    Obj            list = NEW_PLIST(T_PLIST, nr);
+    for (uint32_t i = 0; i < nr; i++) {
+        Obj row = CompressedRow(obj, TRUE, i, q, enc);
         SET_ELM_PLIST(list, i + 1, row);
         SET_LEN_PLIST(list, i + 1);
         CHANGED_BAG(list);
@@ -2194,6 +2350,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_2ARGS(PACKMAT_VEC_ELM, v, pos),
     GVAR_FUNC_3ARGS(PACKMAT_SET_VEC_ELM, v, pos, x),
     GVAR_FUNC_1ARGS(PACKMAT_UNPACK, obj),
+    GVAR_FUNC_1ARGS(PACKMAT_COMPRESSED, obj),
     GVAR_FUNC_2ARGS(PACKMAT_EQ_MAT, a, b),
     GVAR_FUNC_2ARGS(PACKMAT_EQ_VEC, a, b),
     GVAR_FUNC_2ARGS(PACKMAT_LT_MAT, a, b),
