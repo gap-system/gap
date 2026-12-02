@@ -4,12 +4,13 @@ gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
 
 #
-# Products over the residue kind, which reduces sums of products once per
-# block and copies panels of the right factor into scratch from m, n >= 4
+# Products over the residue kinds, which reduce sums of products once per
+# block and copy panels of the right factor into scratch from m, n >= 4
 # and m*k*n >= 2^15 on, against plain lists. The rings: those of
 # matobjpackedops.tst but GF(2), a field per kind of sum (one word, sums
-# and high halves, Winograd's inner product, three words), and Z/nZ at the
-# edges between the kinds.
+# and high halves, Winograd's inner product, three words), Z/nZ at the
+# edges between the kinds of sums, and a ring per cell width (8, 16, 32
+# and 64 bits) at its top.
 #
 gap> rs := RandomSource( IsMersenneTwister, 1 );;
 gap> rings := [ GF(3), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^31)),
@@ -17,7 +18,7 @@ gap> rings := [ GF(3), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^31)),
 >    Integers mod 6, Integers mod (2^64 - 1), Integers mod 2^28,
 >    Integers mod (2^28 + 1), Integers mod 2^32, Integers mod (2^32 + 1),
 >    Integers mod 4611686018427387902, Integers mod (2^63 - 1),
->    Integers mod 2^63 ];;
+>    Integers mod 2^63, GF(251), Integers mod 256, Integers mod 65536 ];;
 gap> Check := function( R, m, k, n )
 >   local L, K, want, mut, a, b, X, P, Q;
 >   L := List( [ 1 .. m ], i -> PackedTestList( rs, R, k ) );
@@ -39,9 +40,11 @@ gap> Check := function( R, m, k, n )
 > end;;
 
 # both sides of 2^15, KC = 256 rows and NC = 124 columns of a panel, two
-# panels down, MR = 2 .. 4 rows of a micro-kernel, one row
+# panels down, MR = 2 .. 4 rows of a micro-kernel, one row; narrow factors
+# and products whose rows share words, blocked or not
 gap> shapes := [ [ 4, 64, 127 ], [ 4, 64, 128 ], [ 5, 256, 30 ],
->    [ 5, 257, 30 ], [ 7, 40, 125 ], [ 9, 513, 9 ], [ 1, 200, 160 ] ];;
+>    [ 5, 257, 30 ], [ 7, 40, 125 ], [ 9, 513, 9 ], [ 1, 200, 160 ],
+>    [ 300, 3, 130 ], [ 130, 40, 3 ], [ 200, 41, 4 ] ];;
 gap> ForAll( rings, R -> ForAll( shapes, s -> Check( R, s[1], s[2], s[3] ) ) );
 true
 
@@ -135,8 +138,8 @@ gap> GcInside := function( gap, scratch, want )
 >      l[100000] := 1;
 >      return [ gcs > 0, Number( l ), res = want ];
 >    end;;
-gap> ForAll( [ GF(7), GF(NextPrimeInt(2^31)), GF(NextPrimeInt(2^61)),
->              GF(2^64 - 59) ], function( R )
+gap> ForAll( [ GF(7), GF(65521), GF(NextPrimeInt(2^31)),
+>              GF(NextPrimeInt(2^61)), GF(2^64 - 59) ], function( R )
 >      P := RandomMatrix( IsPackedMatrixRep, R, 3000, 20 );
 >      Q := RandomMatrix( IsPackedMatrixRep, R, 20, 124 );
 >      want := P * Q;

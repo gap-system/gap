@@ -419,7 +419,7 @@ static int m4rm(packmat_mat      d,
 }
 
 // Word arithmetic for ops.h: + is XOR, a scalar 0 or 1 is a mask
-struct Gf2 {
+struct Gf2 : WordPasses<Gf2> {
     static const unsigned B = 1;
     typedef Cells<1>      C;
 

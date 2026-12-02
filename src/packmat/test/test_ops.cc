@@ -842,6 +842,24 @@ static void test_interrupts()
         test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
         test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
     }
+    // narrow kinds: the M64 kernels and ticks, so the same counts; rows
+    // of b, d and the vectors share words
+    const KindModulus narrow[] = { { PACKMAT_M8, 7 },
+                                   { PACKMAT_M16, 65521 },
+                                   { PACKMAT_M32, 7 },
+                                   { PACKMAT_M32, 2147483659ull } };
+    const unsigned    npins[] = { 31, 31, 31, 30 };
+    for (size_t k = 0; k < 4; k++) {
+        Field F(narrow[k].kind, narrow[k].n, 0);
+        test_interrupt(F.f, MUL, 7, 2000, 2000, 130, npins[k]);
+        test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
+        test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
+        test_interrupt(F.f, MUL, 2000, 3, 3, 300);
+        test_interrupt(F.f, MUL, 3000, 40, 40, 3);
+        test_interrupt(F.f, MAT_MUL_VEC, 1000, 200, 1, 200);
+        test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
+    }
+
     // ticks that the shapes above do not show: the pair sums of row blocks
     // (9 polls without them), and zeroing d (2 without it)
     Field P61(PACKMAT_M64, 2305843009213693967ull, 0), F7(PACKMAT_M64, 7, 0);
@@ -1291,6 +1309,23 @@ static void test_mul_scratch()
     CHECK(packmat_mul_scratch(M.f, 1u << 22, 1u << 21, 1u << 21) ==
           256 * 124 * 4);
 
+    // narrow kinds take the M64 panels of their n
+    for (size_t q = 0; q < NUM_NARROW; q++) {
+        Field N(NARROW[q].kind, NARROW[q].n, 0),
+            W64(PACKMAT_M64, NARROW[q].n, 0);
+        for (int t = 0; t < 200; t++) {
+            const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
+                           k = (uint32_t)(rnd() >> (rnd() % 64)),
+                           n = (uint32_t)(rnd() >> (rnd() % 64));
+            CHECK(packmat_mul_scratch(N.f, m, k, n) ==
+                  packmat_mul_scratch(W64.f, m, k, n));
+        }
+        CHECK(packmat_mul_scratch(N.f, 1000, 1000, 1000) == 256 * 124 * 4);
+        CHECK(packmat_mul_scratch(N.f, 1000, 3, 1000) == 3 * 124 * 4);
+        CHECK(packmat_mul_scratch(N.f, 1000, 40, 4) == 40 * 4 * 4);
+        CHECK(packmat_mul_scratch(N.f, 1000, 40, 3) == 0);
+    }
+
     size_t most = 0;
     for (int t = 0; t < 20000; t++) {
         const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
@@ -1515,15 +1550,22 @@ static void test_m64_huge_k()
 // 2 and 0 mod 4.
 static void test_m64_scratch_used()
 {
-    const uint64_t moduli[] = { 7, 2147483659ull, (1ull << 32) + 1,
-                                2305843009213693967ull, ~0ull - 58 };
-    const uint32_t widths[] = { 5, 6, 130 };
-    for (size_t q = 0; q < 5; q++)
+    const KindModulus moduli[] = { { PACKMAT_M64, 7 },
+                                   { PACKMAT_M64, 2147483659ull },
+                                   { PACKMAT_M64, (1ull << 32) + 1 },
+                                   { PACKMAT_M64, 2305843009213693967ull },
+                                   { PACKMAT_M64, ~0ull - 58 },
+                                   { PACKMAT_M8, 7 },
+                                   { PACKMAT_M16, 65521 },
+                                   { PACKMAT_M32, 2147483659ull } };
+    const uint32_t    widths[] = { 5, 6, 130 };
+    for (size_t q = 0; q < sizeof(moduli) / sizeof(moduli[0]); q++)
         for (size_t w = 0; w < 3; w++) {
-            const uint64_t n = moduli[q];
-            Field          F(PACKMAT_M64, n, 0);
+            const uint64_t n = moduli[q].n;
+            Field          F(moduli[q].kind, n, 0);
             const uint32_t m = 30, k = 300, nc = widths[w];
-            snprintf(where, sizeof(where), "M64 scratch use: n = %llu, %u",
+            snprintf(where, sizeof(where),
+                     "scratch use: kind %d, n = %llu, %u", moduli[q].kind,
                      (unsigned long long)n, nc);
             const packmat_field * f = F.f;
             const ref::Mat A = random_mat(n, m, k), B = random_mat(n, k, nc);
@@ -1550,6 +1592,109 @@ static void test_m64_scratch_used()
             CHECK(s.ok() && memcmp(p0, p1, 4) != 0 && memcmp(s0, s1, 4) != 0);
             CHECK(holds(f, d, dot_product(f, va, vb)));
         }
+}
+
+/****************************************************************************
+**
+**  Products of the narrow kinds (modn.cc): the M64 kernels reading and
+**  writing narrow cells. Against ref.h for small products, else against
+**  the M64 product of the same entries.
+*/
+
+static void test_narrow_product(
+    const packmat_field * f, uint32_t m, uint32_t k, uint32_t nc, bool worst)
+{
+    snprintf(where, sizeof(where),
+             "narrow product: kind %u, n = %llu, %u x %u x %u%s", f->kind,
+             (unsigned long long)f->n, m, k, nc, worst ? ", n - 1" : "");
+    const uint64_t n = f->n;
+    ref::Mat       A = random_mat(n, m, k), B = random_mat(n, k, nc);
+    if (worst) {
+        A.e.assign(A.e.size(), n - 1);
+        B.e.assign(B.e.size(), n - 1);
+    }
+    Buf               a(words(f, m, k)), b(words(f, k, nc));
+    const packmat_mat va = load(f, a, A), vb = load(f, b, B);
+    Buf               d(words(f, m, nc));
+    scramble(d);
+    CHECK(mul_checked(d.view(f, m, nc), va, vb, 0, 0) == PACKMAT_OK);
+    CHECK(holds(f, a, A) && holds(f, b, B));
+    if ((uint64_t)m * k * nc <= 4096) {
+        CHECK(holds(f, d, ref::product(n, A, B)));
+        return;
+    }
+    Field             W(PACKMAT_M64, n, 0);
+    Buf               a64(words(W.f, m, k)), b64(words(W.f, k, nc));
+    Buf               d64(words(W.f, m, nc));
+    const packmat_mat wa = load(W.f, a64, A), wb = load(W.f, b64, B);
+    CHECK(mul_checked(d64.view(W.f, m, nc), wa, wb, 0, 0) == PACKMAT_OK);
+    ref::Mat D(m, nc);
+    for (uint32_t i = 0; i < m; i++)
+        for (uint32_t j = 0; j < nc; j++)
+            D.at(i, j) = d64.data()[(size_t)i * nc + j];
+    CHECK(holds(f, d, D));
+    if (worst) {
+        // (n - 1)^2 = 1 mod n
+        bool ok = true;
+        for (size_t x = 0; x < D.e.size(); x++)
+            ok = ok && D.e[x] == k % n;
+        CHECK(ok);
+    }
+}
+
+// Transposition by strips of 32 columns, into garbage
+static void test_narrow_transposes()
+{
+    const uint32_t    dims[] = { 0, 1, 2, 3, 4, 5, 9, 31, 32, 33, 65, 100 };
+    const size_t      nd = sizeof(dims) / sizeof(dims[0]);
+    const KindModulus kinds[] = { { PACKMAT_M8, 251 },
+                                  { PACKMAT_M16, 65521 },
+                                  { PACKMAT_M32, 4294967291ull } };
+    for (size_t q = 0; q < 3; q++) {
+        Field                 F(kinds[q].kind, kinds[q].n, 0);
+        const packmat_field * f = F.f;
+        for (size_t x = 0; x < nd; x++)
+            for (size_t y = 0; y < nd; y++) {
+                const uint32_t m = dims[x], k = dims[y];
+                snprintf(where, sizeof(where),
+                         "narrow transpose: kind %u, %u x %u", f->kind, m, k);
+                const ref::Mat    A = random_mat(f->n, m, k);
+                Buf               a(words(f, m, k)), t(words(f, k, m));
+                const packmat_mat va = load(f, a, A);
+                scramble(t);
+                packmat_transpose(t.view(f, k, m), va);
+                CHECK(holds(f, t, ref::transpose(A)) && holds(f, a, A));
+            }
+    }
+}
+
+static void test_narrow_products()
+{
+    // as for M64, and shapes whose rows share words: k or n up to 5, M8
+    // with 3 columns (cells 6 and 7 of each word unused), blocked with n =
+    // 4 (two rows of b and d a word in M8) or k = 3
+    // clang-format off
+    static const uint32_t shapes[][3] = {
+        { 0, 5, 5 }, { 5, 0, 5 }, { 5, 5, 0 }, { 1, 1, 1 }, { 7, 1, 7 },
+        { 9, 2, 5 }, { 5, 3, 9 }, { 9, 4, 3 }, { 33, 5, 4 }, { 2, 3, 5 },
+        { 8, 8, 8 }, { 1, 300, 9 }, { 9, 300, 1 }, { 3, 40, 300 },
+        { 300, 40, 3 }, { 20, 20, 20 }, { 4, 64, 128 }, { 4, 1, 8192 },
+        { 5, 255, 125 }, { 9, 257, 131 }, { 13, 513, 4 }, { 300, 3, 300 },
+        { 1000, 40, 4 }, { 64, 2, 600 }, { 129, 300, 130 }, { 300, 7, 600 },
+    };
+    static const uint32_t worst[][3] = {
+        { 1, 600, 9 }, { 9, 600, 131 }, { 4, 256, 33 }, { 300, 3, 300 },
+    };
+    // clang-format on
+    for (size_t q = 0; q < NUM_NARROW; q++) {
+        Field F(NARROW[q].kind, NARROW[q].n, 0);
+        for (size_t t = 0; t < sizeof(shapes) / sizeof(shapes[0]); t++)
+            test_narrow_product(F.f, shapes[t][0], shapes[t][1], shapes[t][2],
+                                false);
+        for (size_t t = 0; t < sizeof(worst) / sizeof(worst[0]); t++)
+            test_narrow_product(F.f, worst[t][0], worst[t][1], worst[t][2],
+                                true);
+    }
 }
 
 /****************************************************************************
@@ -1624,8 +1769,47 @@ void test_ops()
         test_long_sums(F.f);
     }
 
+    // narrow kinds: rows per word change at ncols cpw/2 and cpw/2 + 1
+    const uint32_t narrow_rows[] = { 0, 1, 2, 3, 5 };
+    const uint32_t narrow_cols[] = { 0, 1, 2, 3, 4, 5, 8, 9, 17 };
+    const uint32_t narrow_lens[] = { 0, 1, 2, 3, 5, 7, 8, 9, 17, 70 };
+    const uint32_t narrow_dims[] = { 0, 1, 2, 3, 5, 9 };
+    for (size_t k = 0; k < NUM_NARROW; k++) {
+        Field F(NARROW[k].kind, NARROW[k].n, 0);
+        for (size_t r = 0; r < sizeof(narrow_rows) / sizeof(narrow_rows[0]);
+             r++)
+            for (size_t c = 0;
+                 c < sizeof(narrow_cols) / sizeof(narrow_cols[0]); c++) {
+                snprintf(where, sizeof(where),
+                         "whole: kind %d, n = %llu, %u x %u", NARROW[k].kind,
+                         (unsigned long long)NARROW[k].n, narrow_rows[r],
+                         narrow_cols[c]);
+                test_whole(F.f, narrow_rows[r], narrow_cols[c]);
+                test_rows(F.f, narrow_rows[r], narrow_cols[c]);
+                test_cols(F.f, narrow_rows[r], narrow_cols[c]);
+                test_copies(F.f, narrow_rows[r], narrow_cols[c]);
+            }
+        for (size_t l = 0; l < sizeof(narrow_lens) / sizeof(narrow_lens[0]);
+             l++)
+            test_vectors(F.f, narrow_lens[l]);
+        const size_t nnd = sizeof(narrow_dims) / sizeof(narrow_dims[0]);
+        for (size_t x = 0; x < nnd; x++)
+            for (size_t y = 0; y < nnd; y++)
+                for (size_t z = 0; z < nnd; z++)
+                    test_product(F.f, narrow_dims[x], narrow_dims[y],
+                                 narrow_dims[z]);
+        for (size_t w = 0; w < 4; w++)
+            for (size_t x = 0; x < 4; x++)
+                for (size_t y = 0; y < 4; y++)
+                    for (size_t z = 0; z < 4; z++)
+                        test_kronecker(F.f, ka[w], ka[x], ka[y], ka[z]);
+        test_long_sums(F.f);
+    }
+
     test_gf2_transposes();
     test_gf2_products();
+    test_narrow_transposes();
+    test_narrow_products();
     test_m4rm_products();
     test_mul_scratch();
     test_m64_products();

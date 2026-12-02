@@ -29,6 +29,18 @@ gap> PackedTestRing( Integers mod 6, 1 );
 true
 gap> PackedTestRing( Integers mod (2^64 - 1), 1 );
 true
+gap> PackedTestRing( GF(251), 1 );
+true
+gap> PackedTestRing( GF(65537), 1 );
+true
+gap> PackedTestRing( GF(4294967291), 1 );
+true
+gap> PackedTestRing( Integers mod 256, 1 );
+true
+gap> PackedTestRing( Integers mod 65536, 1 );
+true
+gap> PackedTestRing( Integers mod 2^32, 1 );
+true
 
 # Uniform entries, so that GAP's order of FFEs by log, not by residue,
 # decides many comparisons

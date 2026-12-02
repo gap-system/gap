@@ -80,6 +80,30 @@ static const uint64_t MODULI[] = {
 // clang-format on
 static const size_t NUM_MODULI = sizeof(MODULI) / sizeof(MODULI[0]);
 
+// Moduli of the narrow kinds: each power of two that a kind holds, the
+// next power below and the largest prime below it, primes and composites
+// in between, and small n in the wider kinds
+struct KindModulus {
+    int      kind;
+    uint64_t n;
+};
+// clang-format off
+static const KindModulus NARROW[] = {
+    { PACKMAT_M8, 2 },              { PACKMAT_M8, 3 },
+    { PACKMAT_M8, 6 },              { PACKMAT_M8, 7 },
+    { PACKMAT_M8, 128 },            { PACKMAT_M8, 251 },
+    { PACKMAT_M8, 255 },            { PACKMAT_M8, 256 },
+    { PACKMAT_M16, 7 },             { PACKMAT_M16, 257 },
+    { PACKMAT_M16, 32768 },         { PACKMAT_M16, 65521 },
+    { PACKMAT_M16, 65535 },         { PACKMAT_M16, 65536 },
+    { PACKMAT_M32, 5 },             { PACKMAT_M32, 65537 },
+    { PACKMAT_M32, 1ull << 28 },    { PACKMAT_M32, (1ull << 28) + 1 },
+    { PACKMAT_M32, 2147483659ull }, { PACKMAT_M32, 4294967291ull },
+    { PACKMAT_M32, 4294967295ull }, { PACKMAT_M32, 1ull << 32 },
+};
+// clang-format on
+static const size_t NUM_NARROW = sizeof(NARROW) / sizeof(NARROW[0]);
+
 /****************************************************************************
 **
 **  Buffers with guard words on both sides

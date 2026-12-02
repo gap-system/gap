@@ -459,6 +459,10 @@ PackedOpsDims := function( R )
   else
     Add( dims, [ 6, 11 ] );
   fi;
+  if 2 < Size( R ) and Size( R ) <= 2^32 then
+    # rows share words up to 4, 2 or 1 columns
+    Append( dims, [ [ 9, 1 ], [ 9, 2 ], [ 9, 3 ], [ 5, 4 ], [ 3, 9 ] ] );
+  fi;
   return dims;
 end;
 
@@ -468,7 +472,7 @@ PackedOpsProductCols := function( R )
     # one row of the product per word, or rows of 2 or 3 words
     return [ 0, 1, 3, 33, 64, 65, 130 ];
   fi;
-  return [ 0, 1, 3, 9 ];
+  return [ 0, 1, 2, 3, 4, 9 ];
 end;
 
 PackedOpsRing := function( R, seed )

@@ -32,6 +32,11 @@ PackedTestDims := function( R )
     # rows per word: 64/ncols up to 32 columns, one row from 33 on
     Append( dims, [ [ 70, 1 ], [ 9, 21 ], [ 3, 32 ], [ 3, 33 ], [ 2, 63 ],
                     [ 2, 64 ], [ 2, 65 ], [ 2, 130 ] ] );
+  elif Size( R ) <= 2^32 then
+    # cells of 8, 16 or 32 bits: rows share words up to 4, 2 and 1
+    # columns; 3 columns of 8 bits leave two cells of a word unused
+    Append( dims, [ [ 9, 1 ], [ 9, 2 ], [ 9, 3 ], [ 5, 4 ], [ 3, 8 ],
+                    [ 3, 9 ], [ 2, 17 ] ] );
   fi;
   return dims;
 end;

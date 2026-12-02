@@ -80,16 +80,19 @@ static void gf2_matrix(void)
     free(f);
 }
 
-// Z/7Z: one residue per word, row-major
+// Z/7Z: one residue per byte, 8 per word, row-major. Rows of 2 entries
+// share a word, so a 2 x 2 matrix is one word with row i in bytes 2i and
+// 2i + 1.
 static void zmod7_matrices(void)
 {
     packmat_field * f = new_field(7, 0);
-    CHECK(f->kind == PACKMAT_M64 && f->cpw == 1);
+    CHECK(f->kind == PACKMAT_M8 && f->bits == 8 && f->cpw == 8);
 
     const packmat_mat a = new_matrix(f, 2, 2);
     const packmat_mat b = new_matrix(f, 2, 2);
     packmat_identity(a);
-    CHECK(a.w[0] == 1 && a.w[1] == 0 && a.w[2] == 0 && a.w[3] == 1);
+    CHECK(packmat_matrix_words(f, 2, 2) == 1);
+    CHECK(a.w[0] == 0x01000001);    // bytes 0 and 3
     CHECK(packmat_is_identity(a));
 
     packmat_copy(b, a);
@@ -206,11 +209,12 @@ static void zmod7_rows(void)
     CHECK(packmat_mat_get(p, 0, 0) == 5 && packmat_mat_get(p, 0, 1) == 3);
     CHECK(packmat_mat_get(p, 1, 0) == 3 && packmat_mat_get(p, 1, 1) == 1);
 
-    // scale a vector so that its first nonzero entry is 1: times 1/3 = 5
-    uint64_t          w[3] = { 0, 3, 6 };
-    const packmat_mat v = packmat_vec_view(f, w, 3);
+    // scale a vector so that its first nonzero entry is 1: times 1/3 = 5.
+    // [0, 3, 6] is one word, entry i in byte i.
+    uint64_t          w = 0x060300;
+    const packmat_mat v = packmat_vec_view(f, &w, 3);
     CHECK(packmat_vec_normalize(v) == PACKMAT_OK);
-    CHECK(w[1] == 1 && w[2] == 2);
+    CHECK(w == 0x020100);
 
     free(m.w);
     free(c.w);
@@ -220,8 +224,8 @@ static void zmod7_rows(void)
 
     // over Z/6Z, 2 has no inverse
     packmat_field * g = new_field(6, 0);
-    uint64_t        u[2] = { 2, 1 };
-    CHECK(packmat_vec_normalize(packmat_vec_view(g, u, 2)) ==
+    uint64_t        u = 0x0102;    // [2, 1]
+    CHECK(packmat_vec_normalize(packmat_vec_view(g, &u, 2)) ==
           PACKMAT_NOT_UNIT);
     free(g);
 }

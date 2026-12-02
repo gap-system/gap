@@ -27,6 +27,18 @@ gap> PackedOpsRing( Integers mod 6, 1 );
 true
 gap> PackedOpsRing( Integers mod (2^64 - 1), 1 );
 true
+gap> PackedOpsRing( GF(251), 1 );
+true
+gap> PackedOpsRing( GF(65537), 1 );
+true
+gap> PackedOpsRing( GF(4294967291), 1 );
+true
+gap> PackedOpsRing( Integers mod 256, 1 );
+true
+gap> PackedOpsRing( Integers mod 65536, 1 );
+true
+gap> PackedOpsRing( Integers mod 2^32, 1 );
+true
 
 #
 # Results are immutable iff all operands are

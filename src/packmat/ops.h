@@ -13,9 +13,11 @@
 **  A kind K supplies its cell width K::B and word arithmetic: add, sub,
 **  neg, and mul and addmul by a scalar that K::scalar prepares. Each acts
 **  on every cell of a word and maps zero cells to zero, so applied to a
-**  masked word it changes only the cells the mask keeps. K also supplies
-**  inverse, dot, mul_scratch, product and mat_mul_vec; elimination is
-**  echelon.cc's unless make_ops gets the kind's own.
+**  masked word it changes only the cells the mask keeps. Passes over whole
+**  words go through K::add_words and its siblings, which WordPasses<K>
+**  defines word by word and a kind may replace. K also supplies inverse,
+**  dot, mul_scratch, product and mat_mul_vec; elimination is echelon.cc's
+**  unless make_ops gets the kind's own.
 **
 **  Rows are bit strings (Cells<B> in kernels.h). A vector is row 0 of a
 **  1 x len view.
@@ -174,6 +176,9 @@ struct Ops {
 
 extern const Ops gf2_ops;
 extern const Ops m64_ops;
+extern const Ops m8_ops;
+extern const Ops m16_ops;
+extern const Ops m32_ops;
 
 extern const Ops * const OPS_TABLE[PACKMAT_NUM_KINDS];
 
@@ -423,6 +428,69 @@ struct Poll {
 
 /****************************************************************************
 **
+**  Passes over whole words, d[k] = op(a[k], ...) for k < words, from the
+**  word arithmetic of K; a kind derives from WordPasses<K> and may hide
+**  them with faster ones. d may be a or b.
+*/
+
+template <class K>
+struct WordPasses {
+    static void add_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          const uint64_t *      b,
+                          size_t                words)
+    {
+        for (size_t k = 0; k < words; k++)
+            d[k] = K::add(f, a[k], b[k]);
+    }
+
+    static void sub_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          const uint64_t *      b,
+                          size_t                words)
+    {
+        for (size_t k = 0; k < words; k++)
+            d[k] = K::sub(f, a[k], b[k]);
+    }
+
+    static void neg_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          size_t                words)
+    {
+        for (size_t k = 0; k < words; k++)
+            d[k] = K::neg(f, a[k]);
+    }
+
+    // S is K::Scalar, which is incomplete where WordPasses<K> is a base
+    template <class S>
+    static void mul_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          size_t                words,
+                          const S &             c)
+    {
+        for (size_t k = 0; k < words; k++)
+            d[k] = K::mul(f, a[k], c);
+    }
+
+    // d += s * a
+    template <class S>
+    static void addmul_words(const packmat_field & f,
+                             uint64_t *            d,
+                             const uint64_t *      a,
+                             size_t                words,
+                             const S &             c)
+    {
+        for (size_t k = 0; k < words; k++)
+            d[k] = K::addmul(f, d[k], a[k], c);
+    }
+};
+
+/****************************************************************************
+**
 **  Kernels for a kind K
 */
 
@@ -441,7 +509,8 @@ struct Generic {
             memset(m.w, 0, words * sizeof(uint64_t));
     }
 
-    // Bits [lo, hi) of w *= s
+    // Bits [lo, hi) of w *= s: masked edge words, the words between them
+    // by a pass
     static void scale_bits(const packmat_field & f,
                            uint64_t *            w,
                            uint64_t              lo,
@@ -450,12 +519,19 @@ struct Generic {
     {
         if (lo >= hi)
             return;
-        for_words(lo, hi, [&](size_t k, uint64_t m) {
-            w[k] = (w[k] & ~m) | K::mul(f, w[k] & m, c);
-        });
+        const size_t   ka = (size_t)(lo / 64), kb = (size_t)((hi - 1) / 64);
+        const uint64_t ma = ~(uint64_t)0 << (lo % 64);
+        const uint64_t mb = ~(uint64_t)0 >> (63 - (hi - 1) % 64);
+        if (ka == kb) {
+            w[ka] = (w[ka] & ~(ma & mb)) | K::mul(f, w[ka] & ma & mb, c);
+            return;
+        }
+        w[ka] = (w[ka] & ~ma) | K::mul(f, w[ka] & ma, c);
+        K::mul_words(f, w + ka + 1, w + ka + 1, kb - ka - 1, c);
+        w[kb] = (w[kb] & ~mb) | K::mul(f, w[kb] & mb, c);
     }
 
-    // Bits [lo, hi) of d += s * the same bits of a
+    // Bits [lo, hi) of d += s * the same bits of a, as scale_bits
     static void addmul_bits(const packmat_field & f,
                             uint64_t *            d,
                             const uint64_t *      a,
@@ -465,9 +541,16 @@ struct Generic {
     {
         if (lo >= hi)
             return;
-        for_words(lo, hi, [&](size_t k, uint64_t m) {
-            d[k] = K::addmul(f, d[k], a[k] & m, c);
-        });
+        const size_t   ka = (size_t)(lo / 64), kb = (size_t)((hi - 1) / 64);
+        const uint64_t ma = ~(uint64_t)0 << (lo % 64);
+        const uint64_t mb = ~(uint64_t)0 >> (63 - (hi - 1) % 64);
+        if (ka == kb) {
+            d[ka] = K::addmul(f, d[ka], a[ka] & ma & mb, c);
+            return;
+        }
+        d[ka] = K::addmul(f, d[ka], a[ka] & ma, c);
+        K::addmul_words(f, d + ka + 1, a + ka + 1, kb - ka - 1, c);
+        d[kb] = K::addmul(f, d[kb], a[kb] & mb, c);
     }
 
     /************************************************************************
@@ -475,28 +558,24 @@ struct Generic {
     **  Whole objects: word passes
     */
 
+    // The context is copied: the words may alias *d.f, so the compiler
+    // would reload it after every store
     static void add(packmat_mat d, packmat_mat a, packmat_mat b)
     {
         const packmat_field f = *d.f;
-        const size_t        words = num_words(d);
-        for (size_t k = 0; k < words; k++)
-            d.w[k] = K::add(f, a.w[k], b.w[k]);
+        K::add_words(f, d.w, a.w, b.w, num_words(d));
     }
 
     static void sub(packmat_mat d, packmat_mat a, packmat_mat b)
     {
         const packmat_field f = *d.f;
-        const size_t        words = num_words(d);
-        for (size_t k = 0; k < words; k++)
-            d.w[k] = K::sub(f, a.w[k], b.w[k]);
+        K::sub_words(f, d.w, a.w, b.w, num_words(d));
     }
 
     static void neg(packmat_mat d, packmat_mat a)
     {
         const packmat_field f = *d.f;
-        const size_t        words = num_words(d);
-        for (size_t k = 0; k < words; k++)
-            d.w[k] = K::neg(f, a.w[k]);
+        K::neg_words(f, d.w, a.w, num_words(d));
     }
 
     static void scale(packmat_mat d, packmat_mat a, uint64_t s)
@@ -506,10 +585,7 @@ struct Generic {
             return;
         }
         const packmat_field f = *d.f;
-        const Scalar        c = K::scalar(f, s);
-        const size_t        words = num_words(d);
-        for (size_t k = 0; k < words; k++)
-            d.w[k] = K::mul(f, a.w[k], c);
+        K::mul_words(f, d.w, a.w, num_words(d), K::scalar(f, s));
     }
 
     static void addmul(packmat_mat d, packmat_mat a, uint64_t s)
@@ -517,10 +593,7 @@ struct Generic {
         if (s == 0)
             return;
         const packmat_field f = *d.f;
-        const Scalar        c = K::scalar(f, s);
-        const size_t        words = num_words(d);
-        for (size_t k = 0; k < words; k++)
-            d.w[k] = K::addmul(f, d.w[k], a.w[k], c);
+        K::addmul_words(f, d.w, a.w, num_words(d), K::scalar(f, s));
     }
 
     // Unused cells are zero

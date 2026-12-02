@@ -16,8 +16,7 @@
 using namespace packmat;
 
 const Ops * const packmat::OPS_TABLE[PACKMAT_NUM_KINDS] = {
-    &gf2_ops,
-    &m64_ops,
+    &gf2_ops, &m64_ops, &m8_ops, &m16_ops, &m32_ops,
 };
 
 static inline void assert_range(packmat_mat v, uint32_t from, uint32_t to)

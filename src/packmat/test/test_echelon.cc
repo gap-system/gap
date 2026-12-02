@@ -427,6 +427,15 @@ void test_prime_flag()
                  (unsigned long long)n);
         Field F(PACKMAT_M64, n, 0);
         CHECK(F.f->prime == ref_is_prime(n));
+        if (n > 2) {
+            Field N(packmat_choose_kind(n, 1), n, 0);
+            CHECK(N.f->prime == ref_is_prime(n));
+        }
+    }
+    for (size_t k = 0; k < NUM_NARROW; k++) {
+        Field N(NARROW[k].kind, NARROW[k].n, 0);
+        CHECK(N.f->prime == ref_is_prime(NARROW[k].n) &&
+              packmat_field_check(N.f));
     }
     Field G(PACKMAT_GF2, 2, 0);
     CHECK(G.f->prime == 1);
@@ -496,7 +505,11 @@ ref::Mat nonsingular_mat(const packmat_field * f, uint32_t k)
     return unpack(p.view(f, k, k));
 }
 
-void test_interrupt(const packmat_field * f, int op, uint32_t k)
+// Stops at polls 1, 2, half way and the last, or at every poll
+void test_interrupt(const packmat_field * f,
+                    int                   op,
+                    uint32_t              k,
+                    bool                  every = false)
 {
     snprintf(where, sizeof(where),
              "echelon interrupt: kind %u, n = %llu, "
@@ -516,9 +529,12 @@ void test_interrupt(const packmat_field * f, int op, uint32_t k)
     unsigned polls = 0;
     uint32_t rank0 = 0;
     uint64_t det0 = 0;
-    for (int round = 0; round < 5; round++) {
+    const unsigned rounds = 5;
+    for (unsigned round = 0; round < (every && round ? polls + 1 : rounds);
+         round++) {
         const unsigned stops[] = { 0, 1, 2, polls / 2, polls };
-        Poller         p = { 0, stops[round] };
+        const unsigned stop = every ? round : stops[round];
+        Poller         p = { 0, stop };
         packmat_mat    vm = load(f, m, A);
         packmat_mat    vt = load(f, t, ref::identity(k, k));
         uint32_t       rank = 0;
@@ -555,7 +571,7 @@ void test_interrupt(const packmat_field * f, int op, uint32_t k)
             }
             continue;
         }
-        CHECK(st == PACKMAT_INTERRUPTED && p.calls == stops[round]);
+        CHECK(st == PACKMAT_INTERRUPTED && p.calls == stop);
     }
 
     // the results without polls
@@ -1406,6 +1422,38 @@ void test_echelon()
         test_shapes(F.f, m64_dims, ndims, m64_dims, ndims);
         const uint32_t big[] = { 40 };
         test_shapes(F.f, big, 1, big, 1);
+    }
+
+    // narrow kinds: generic elimination on narrow rows; rows share words
+    // up to cpw/2 columns
+    const KindModulus narrow_primes[] = {
+        { PACKMAT_M8, 3 },
+        { PACKMAT_M8, 7 },
+        { PACKMAT_M8, 251 },
+        { PACKMAT_M16, 7 },
+        { PACKMAT_M16, 257 },
+        { PACKMAT_M16, 65521 },
+        { PACKMAT_M32, 5 },
+        { PACKMAT_M32, 65537 },
+        { PACKMAT_M32, 2147483659ull },
+        { PACKMAT_M32, 4294967291ull },
+    };
+    const uint32_t narrow_rows[] = { 0, 1, 2, 3, 5, 9, 17 };
+    const uint32_t narrow_cols[] = { 0, 1, 2, 3, 4, 5, 8, 9, 17 };
+    for (const KindModulus & q : narrow_primes) {
+        Field F(q.kind, q.n, q.n <= 65536);
+        test_shapes(F.f, narrow_rows,
+                    sizeof(narrow_rows) / sizeof(narrow_rows[0]), narrow_cols,
+                    sizeof(narrow_cols) / sizeof(narrow_cols[0]));
+        const uint32_t big[] = { 40 };
+        test_shapes(F.f, big, 1, big, 1);
+    }
+    for (const KindModulus & q :
+         { narrow_primes[1], narrow_primes[5], narrow_primes[8] }) {
+        Field F(q.kind, q.n, 0);
+        for (int op = ECHELON; op <= INVERSE; op++)
+            test_interrupt(F.f, op, 200, true);
+        test_poll_counts(F.f, 600, false);
     }
 
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),

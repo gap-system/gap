@@ -99,7 +99,8 @@ gap> CheckRing := function( R, seed )
 > end;;
 gap> ForAll( [ GF(2), GF(3), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^61)),
 >              GF(NextPrimeInt(2^63)), GF(2^64 - 59), Integers mod 7,
->              Integers mod 65537, Integers mod NextPrimeInt(2^32) ],
+>              Integers mod 65537, Integers mod NextPrimeInt(2^32),
+>              GF(251), GF(4294967291) ],
 >        R -> CheckRing( R, 1 ) );
 true
 gap> CheckRing( GF(7), 2 : uniform ) and CheckRing( GF(2), 2 );
@@ -201,9 +202,11 @@ true
 #
 #@if GAPInfo.KernelInfo.GC = "GASMAN"
 gap> GcInside := function( f, n )
->      local junk, M, gcs, res, l;
+>      local junk, M, gcs, res, l, s;
+>      s := MemoryUsage( IdentityMatrix( IsPackedMatrixRep, GF(7), n ) );
 >      GASMAN( "collect" );
->      junk := EmptyString( GasmanStatistics().full.freekb * 1024 - 12 * n^2 );
+>      junk := EmptyString( GasmanStatistics().full.freekb * 1024
+>                           - QuoInt( 3 * s, 2 ) );
 >      M := IdentityMatrix( IsPackedMatrixRep, GF(7), n );
 >      junk := 0;
 >      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial;

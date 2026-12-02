@@ -15,16 +15,20 @@
 using namespace packmat;
 
 // Bits per cell, by kind
-static const uint32_t KIND_BITS[PACKMAT_NUM_KINDS] = { 1, 64 };
+static const uint32_t KIND_BITS[PACKMAT_NUM_KINDS] = { 1, 64, 8, 16, 32 };
 
 // Rank entries are uint16_t
 static const uint64_t MAX_RANKED_N = (uint64_t)1 << 16;
 
+// A narrow kind holds residues up to 2^bits - 1, so n <= 2^bits
 static int valid(int kind, uint64_t n, int ranked)
 {
-    if (kind != PACKMAT_GF2 && kind != PACKMAT_M64)
+    if (kind < 0 || kind >= PACKMAT_NUM_KINDS)
         return 0;
     if (n < 2 || (kind == PACKMAT_GF2 && n != 2))
+        return 0;
+    const uint32_t bits = KIND_BITS[kind];
+    if (kind != PACKMAT_GF2 && bits < 64 && n > (uint64_t)1 << bits)
         return 0;
     return !ranked || n <= MAX_RANKED_N;
 }
@@ -82,7 +86,15 @@ int packmat_choose_kind(uint64_t n, uint32_t degree)
 {
     if (degree != 1 || n < 2)
         return PACKMAT_NO_KIND;
-    return n == 2 ? PACKMAT_GF2 : PACKMAT_M64;
+    if (n == 2)
+        return PACKMAT_GF2;
+    if (n <= (uint64_t)1 << 8)
+        return PACKMAT_M8;
+    if (n <= (uint64_t)1 << 16)
+        return PACKMAT_M16;
+    if (n <= (uint64_t)1 << 32)
+        return PACKMAT_M32;
+    return PACKMAT_M64;
 }
 
 size_t packmat_field_size(int kind, uint64_t n, int ranked)

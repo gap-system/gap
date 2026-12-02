@@ -7,7 +7,8 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Kernels of the residue kind M64, and the C API of residue arithmetic.
+**  Kernels of the residue kinds M8, M16, M32 and M64, and the C API of
+**  residue arithmetic.
 */
 
 #include "ops.h"
@@ -15,6 +16,9 @@
 namespace packmat {
 
 const Kernels m64_kernels = cell_kernels<64>();
+const Kernels m8_kernels = cell_kernels<8>();
+const Kernels m16_kernels = cell_kernels<16>();
+const Kernels m32_kernels = cell_kernels<32>();
 
 namespace {
 
@@ -48,7 +52,8 @@ namespace {
 **            d[i.., jc+jr..] += a[i.., pc..] * panel[.., jr..]
 **
 **  For s < 2^32 the panel holds 32-bit residues, so that compilers turn
-**  the micro-kernel into SIMD multiply-accumulates.
+**  the micro-kernel into SIMD multiply-accumulates. The narrow kinds (s <
+**  2^32) take the same kernels, reading and writing their cells in place.
 */
 
 enum AccKind { ACC1, ACC1H, ACC2, ACC3 };
@@ -98,6 +103,226 @@ inline uint32_t round_up(uint32_t x, uint32_t r)
 {
     return (x + r - 1) / r * r;
 }
+
+/****************************************************************************
+**
+**  Cells of the narrow kinds as an array of T: cell j of word k is element
+**  k*CPW + j, which in memory is element (k*CPW + j) ^ flip, with flip =
+**  CPW - 1 on big-endian targets. Loads and stores go through memcpy,
+**  which compilers turn into plain accesses within the aliasing rules.
+*/
+
+inline bool little_endian()
+{
+    const uint16_t one = 1;
+    unsigned char  c;
+    memcpy(&c, &one, 1);
+    return c == 1;
+}
+
+template <class T>
+inline size_t lane_flip()
+{
+    return little_endian() ? 0 : 64 / (8 * sizeof(T)) - 1;
+}
+
+template <class T>
+inline T lane_load(const uint64_t * w, size_t e)
+{
+    T x;
+    memcpy(&x, reinterpret_cast<const unsigned char *>(w) + e * sizeof(T),
+           sizeof(T));
+    return x;
+}
+
+template <class T>
+inline void lane_store(uint64_t * w, size_t e, T x)
+{
+    memcpy(reinterpret_cast<unsigned char *>(w) + e * sizeof(T), &x,
+           sizeof(T));
+}
+
+/****************************************************************************
+**
+**  Operands of the products. A view gives the cells of a matrix by row and
+**  column: block<R>(i, c) is rows i to i + R - 1 from column c on, and
+**  rows(i, c) all rows from i on; both have get(r, t) and set(r, j, x)
+**  relative to their first cell. Any number of rows may follow in a block
+**  of a WordView; R bounds the rows of a block of a LaneView.
+*/
+
+// Rows of cells of type T at a stride of NR cells, or of ld if NR is 0:
+// panels, and copies of rows of a
+template <class T, int NR>
+struct PanelRows {
+    const T * p;
+    size_t    ld;
+
+    uint64_t get(uint32_t t, uint32_t j) const
+    {
+        return p[(size_t)t * (NR ? NR : ld) + j];
+    }
+};
+
+// M64: a word per cell, rows at a stride
+struct WordView {
+    uint64_t * w;
+    size_t     ld;
+
+    explicit WordView(packmat_mat m) : w(m.w), ld(m.ncols)
+    {
+    }
+
+    struct Block {
+        uint64_t * p;
+        size_t     ld;
+
+        uint64_t get(uint32_t i, uint32_t t) const
+        {
+            return p[i * ld + t];
+        }
+        void set(uint32_t i, uint32_t j, uint64_t x) const
+        {
+            p[i * ld + j] = x;
+        }
+    };
+
+    template <int R>
+    Block block(uint32_t i, uint32_t c) const
+    {
+        Block b = { w + (size_t)i * ld + c, ld };
+        return b;
+    }
+
+    Block rows(uint32_t i, uint32_t c) const
+    {
+        return block<1>(i, c);
+    }
+
+    // The rows of a that a micro-kernel reads: in place
+    template <int R>
+    Block a_block(uint32_t i, uint32_t c, uint32_t, uint32_t *) const
+    {
+        return block<R>(i, c);
+    }
+};
+
+// Rows of m share words, and its number of columns does not divide CPW
+// (M8 with 3 columns): then rows do not start at multiples of a stride
+template <class T>
+inline bool lane_irregular(packmat_mat m)
+{
+    const uint32_t CPW = 64 / (8 * sizeof(T));
+    return layout_rpw(CPW, m.ncols) > 1 && CPW % m.ncols != 0;
+}
+
+// Cells of type T in the layout of packmat.h: rows start at multiples of
+// ld cells, or, with IRR, anywhere
+template <class T, bool IRR>
+struct LaneView {
+    static const uint32_t CPW = 64 / (8 * sizeof(T));
+
+    uint64_t * w;
+    size_t     ld;
+    uint32_t   r, nc;
+
+    explicit LaneView(packmat_mat m)
+        : w(m.w), r(layout_rpw(CPW, m.ncols)), nc(m.ncols)
+    {
+        PACKMAT_ASSERT(IRR || !lane_irregular<T>(m));
+        ld = r > 1 ? nc : (size_t)layout_stride(CPW, nc) * CPW;
+    }
+
+    // first cell of row i
+    size_t row(uint32_t i) const
+    {
+        return IRR && r > 1 ? (size_t)(i / r) * CPW + (i % r) * nc
+                            : (size_t)i * ld;
+    }
+
+    uint64_t get(uint32_t i, uint32_t j) const
+    {
+        return lane_load<T>(w, (row(i) + j) ^ lane_flip<T>());
+    }
+
+    template <int R>
+    struct Block {
+        uint64_t * w;
+        size_t     off[R];
+
+        uint64_t get(uint32_t i, uint32_t t) const
+        {
+            return lane_load<T>(w, (off[i] + t) ^ lane_flip<T>());
+        }
+        void set(uint32_t i, uint32_t j, uint64_t x) const
+        {
+            lane_store<T>(w, (off[i] + j) ^ lane_flip<T>(), (T)x);
+        }
+    };
+
+    template <int R>
+    Block<R> block(uint32_t i, uint32_t c) const
+    {
+        Block<R> b;
+        b.w = w;
+        for (int k = 0; k < R; k++)
+            b.off[k] = row(i + k) + c;
+        return b;
+    }
+
+    struct Rows;
+    Rows rows(uint32_t i, uint32_t c) const;
+
+    // The rows of a that a micro-kernel reads, copied to buf as R x kc
+    // 32-bit cells: clang does not vectorise the micro-kernel over rows of
+    // narrow cells read in place
+    template <int R>
+    PanelRows<uint32_t, 0>
+    a_block(uint32_t i, uint32_t c, uint32_t kc, uint32_t * buf) const
+    {
+        for (int k = 0; k < R; k++) {
+            const size_t off = row(i + k) + c;
+            for (uint32_t t = 0; t < kc; t++)
+                buf[(size_t)k * kc + t] =
+                    lane_load<T>(w, (off + t) ^ lane_flip<T>());
+        }
+        PanelRows<uint32_t, 0> p = { buf, kc };
+        return p;
+    }
+};
+
+template <class T, bool IRR>
+const uint32_t LaneView<T, IRR>::CPW;
+
+// Rows from i on, columns from c on. Without IRR, row t starts at cell
+// first + t * ld, which compilers advance by additions.
+template <class T, bool IRR>
+struct LaneView<T, IRR>::Rows {
+    LaneView v;
+    uint32_t i, c;
+    size_t   first;
+
+    uint64_t get(uint32_t t, uint32_t j) const
+    {
+        if (IRR)
+            return v.get(i + t, c + j);
+        return lane_load<T>(v.w,
+                            (first + (size_t)t * v.ld + j) ^ lane_flip<T>());
+    }
+};
+
+template <class T, bool IRR>
+typename LaneView<T, IRR>::Rows LaneView<T, IRR>::rows(uint32_t i,
+                                                       uint32_t c) const
+{
+    Rows x = { *this, i, c, row(i) + c };
+    return x;
+}
+
+/****************************************************************************
+**
+**  Sums of products
+*/
 
 // Products of residues below 2^32 summed in one word
 struct Acc1 {
@@ -211,35 +436,36 @@ struct Acc3 {
     }
 };
 
-// d[0..MR, 0..nr) = (d if load) + a[0..MR, 0..kc) * b[0..kc, 0..NR), with
-// row strides lda, ldb, ldd; nr <= NR. The sums are reduced every K
-// products.
-template <class A, int MR, int NR>
+/****************************************************************************
+**
+**  Micro-kernels: a, b and d are blocks or panels as above
+*/
+
+// d[0..MR, 0..nr) = (d if load) + a[0..MR, 0..kc) * b[0..kc, 0..NR); nr <=
+// NR. The sums are reduced every K products.
+template <class A, int MR, int NR, class AB, class BB, class DB>
 void kernel(const packmat_field & f,
             uint32_t              K,
-            const uint64_t *      a,
-            size_t                lda,
-            const uint64_t *      b,
-            size_t                ldb,
+            const AB &            a,
+            const BB &            b,
             uint32_t              kc,
-            uint64_t *            d,
-            size_t                ldd,
+            const DB &            d,
             uint32_t              nr,
             bool                  load)
 {
     A acc[MR][NR];
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++)
-            acc[i][j].init(load && (uint32_t)j < nr ? d[i * ldd + j] : 0);
+            acc[i][j].init(load && (uint32_t)j < nr ? d.get(i, j) : 0);
     uint32_t t = 0;
     for (;;) {
         const uint32_t end = kc - t > K ? t + K : kc;
         for (; t < end; t++) {
             uint64_t x[MR], y[NR];
             for (int i = 0; i < MR; i++)
-                x[i] = a[i * lda + t];
+                x[i] = a.get(i, t);
             for (int j = 0; j < NR; j++)
-                y[j] = b[t * ldb + j];
+                y[j] = b.get(t, j);
             for (int i = 0; i < MR; i++)
                 for (int j = 0; j < NR; j++)
                     acc[i][j].add(x[i], y[j]);
@@ -253,30 +479,28 @@ void kernel(const packmat_field & f,
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++)
             if ((uint32_t)j < nr)
-                d[i * ldd + j] = acc[i][j].reduce(f);
+                d.set(i, j, acc[i][j].reduce(f));
 }
 
 // As kernel<Acc1>, over a panel of 32-bit residues with NR columns; kc <=
 // K1, so the sums need no reduction inside
-template <int MR, int NR>
+template <int MR, int NR, class AB, class DB>
 void kernel1(const packmat_field & f,
-             const uint64_t *      a,
-             size_t                lda,
+             const AB &            a,
              const uint32_t *      b,
              uint32_t              kc,
-             uint64_t *            d,
-             size_t                ldd,
+             const DB &            d,
              uint32_t              nr,
              bool                  load)
 {
     uint64_t c[MR][NR];
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++)
-            c[i][j] = load && (uint32_t)j < nr ? d[i * ldd + j] : 0;
+            c[i][j] = load && (uint32_t)j < nr ? d.get(i, j) : 0;
     for (uint32_t t = 0; t < kc; t++) {
         const uint32_t * y = b + (size_t)t * NR;
         for (int i = 0; i < MR; i++) {
-            const uint64_t x = (uint32_t)a[i * lda + t];
+            const uint64_t x = (uint32_t)a.get(i, t);
             for (int j = 0; j < NR; j++)
                 c[i][j] += x * y[j];
         }
@@ -284,31 +508,29 @@ void kernel1(const packmat_field & f,
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++)
             if ((uint32_t)j < nr)
-                d[i * ldd + j] = mod_reduce(f, c[i][j]);
+                d.set(i, j, mod_reduce(f, c[i][j]));
 }
 
 // As kernel<Acc1h>, over a panel of 32-bit residues with NR columns
-template <int MR, int NR>
+template <int MR, int NR, class AB, class DB>
 void kernel1h(const packmat_field & f,
-              const uint64_t *      a,
-              size_t                lda,
+              const AB &            a,
               const uint32_t *      b,
               uint32_t              kc,
-              uint64_t *            d,
-              size_t                ldd,
+              const DB &            d,
               uint32_t              nr,
               bool                  load)
 {
     uint64_t c[MR][NR], h[MR][NR];
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++) {
-            c[i][j] = load && (uint32_t)j < nr ? d[i * ldd + j] : 0;
+            c[i][j] = load && (uint32_t)j < nr ? d.get(i, j) : 0;
             h[i][j] = 0;
         }
     for (uint32_t t = 0; t < kc; t++) {
         const uint32_t * y = b + (size_t)t * NR;
         for (int i = 0; i < MR; i++) {
-            const uint64_t x = (uint32_t)a[i * lda + t];
+            const uint64_t x = (uint32_t)a.get(i, t);
             for (int j = 0; j < NR; j++) {
                 const uint64_t p = x * y[j];
                 c[i][j] += p;
@@ -319,7 +541,7 @@ void kernel1h(const packmat_field & f,
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++)
             if ((uint32_t)j < nr)
-                d[i * ldd + j] = reduce_split(f, c[i][j], h[i][j]);
+                d.set(i, j, reduce_split(f, c[i][j], h[i][j]));
 }
 
 // Winograd's inner product: x0 y0 + x1 y1 = (x0 + y1)(x1 + y0) - x0 x1 -
@@ -328,14 +550,12 @@ void kernel1h(const packmat_field & f,
 // the panel. Needs n < 2^63, so that x + y < 2^64; the products of sums
 // take three words. (For n >= 2^63, reducing x + y costs more than the
 // multiplication saved.)
-template <int MR, int NR>
+template <int MR, int NR, class AB, class DB>
 void kernelw(const packmat_field & f,
-             const uint64_t *      a,
-             size_t                lda,
+             const AB &            a,
              const uint64_t *      b,
              uint32_t              kc,
-             uint64_t *            d,
-             size_t                ldd,
+             const DB &            d,
              uint32_t              nr,
              bool                  load,
              const uint64_t *      xi,
@@ -344,15 +564,15 @@ void kernelw(const packmat_field & f,
     Acc3 acc[MR][NR];
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++) {
-            const uint64_t r = load && (uint32_t)j < nr ? d[i * ldd + j] : 0;
+            const uint64_t r = load && (uint32_t)j < nr ? d.get(i, j) : 0;
             acc[i][j].init(mod_sub(f, mod_sub(f, r, xi[i]), eta[j]));
         }
     for (uint32_t t = 0; t + 1 < kc; t += 2) {
         const uint64_t * y = b + (size_t)t * NR;
         uint64_t         x0[MR], x1[MR];
         for (int i = 0; i < MR; i++) {
-            x0[i] = a[i * lda + t];
-            x1[i] = a[i * lda + t + 1];
+            x0[i] = a.get(i, t);
+            x1[i] = a.get(i, t + 1);
         }
         for (int i = 0; i < MR; i++)
             for (int j = 0; j < NR; j++)
@@ -362,12 +582,12 @@ void kernelw(const packmat_field & f,
         const uint64_t * y = b + (size_t)(kc - 1) * NR;
         for (int i = 0; i < MR; i++)
             for (int j = 0; j < NR; j++)
-                acc[i][j].add(a[i * lda + kc - 1], y[j]);
+                acc[i][j].add(a.get(i, kc - 1), y[j]);
     }
     for (int i = 0; i < MR; i++)
         for (int j = 0; j < NR; j++)
             if ((uint32_t)j < nr)
-                d[i * ldd + j] = acc[i][j].reduce(f);
+                d.set(i, j, acc[i][j].reduce(f));
 }
 
 // Sum of x[t * step] x[(t + 1) * step] over even t < len - 1
@@ -393,12 +613,9 @@ struct NoSums {
     col_sums(const packmat_field &, const T *, uint32_t, uint32_t, uint64_t *)
     {
     }
-    static void row_sums(const packmat_field &,
-                         const uint64_t *,
-                         size_t,
-                         uint32_t,
-                         uint32_t,
-                         uint64_t *)
+    template <class AB>
+    static void row_sums(
+        const packmat_field &, const AB &, uint32_t, uint32_t, uint64_t *)
     {
     }
 };
@@ -406,42 +623,38 @@ struct NoSums {
 struct Panel1 : NoSums {
     typedef uint32_t T;
     enum { MR = 4, NR = 4 };
-    template <int R>
+    template <int R, class AB, class DB>
     static void run(const packmat_field & f,
                     uint32_t,
-                    const uint64_t * a,
-                    size_t           lda,
-                    const T *        b,
-                    uint32_t         kc,
-                    uint64_t *       d,
-                    size_t           ldd,
-                    uint32_t         nr,
-                    bool             load,
+                    const AB & a,
+                    const T *  b,
+                    uint32_t   kc,
+                    const DB & d,
+                    uint32_t   nr,
+                    bool       load,
                     const uint64_t *,
                     const uint64_t *)
     {
-        kernel1<R, NR>(f, a, lda, b, kc, d, ldd, nr, load);
+        kernel1<R, NR>(f, a, b, kc, d, nr, load);
     }
 };
 
 struct Panel1h : NoSums {
     typedef uint32_t T;
     enum { MR = 3, NR = 4 };
-    template <int R>
+    template <int R, class AB, class DB>
     static void run(const packmat_field & f,
                     uint32_t,
-                    const uint64_t * a,
-                    size_t           lda,
-                    const T *        b,
-                    uint32_t         kc,
-                    uint64_t *       d,
-                    size_t           ldd,
-                    uint32_t         nr,
-                    bool             load,
+                    const AB & a,
+                    const T *  b,
+                    uint32_t   kc,
+                    const DB & d,
+                    uint32_t   nr,
+                    bool       load,
                     const uint64_t *,
                     const uint64_t *)
     {
-        kernel1h<R, NR>(f, a, lda, b, kc, d, ldd, nr, load);
+        kernel1h<R, NR>(f, a, b, kc, d, nr, load);
     }
 };
 
@@ -459,73 +672,73 @@ struct PanelW {
             eta[j] = pair_sum(f, panel + (size_t)(j / NR) * NR * kc + j % NR,
                               NR, kc);
     }
-    // xi[r] for rows r < R of a, from ar on
+    // xi[r] for rows r < R of the block a
+    template <class AB>
     static void row_sums(const packmat_field & f,
-                         const uint64_t *      ar,
-                         size_t                lda,
+                         const AB &            a,
                          uint32_t              kc,
                          uint32_t              R,
                          uint64_t *            xi)
     {
-        for (uint32_t r = 0; r < R; r++)
-            xi[r] = pair_sum(f, ar + r * lda, 1, kc);
+        for (uint32_t r = 0; r < R; r++) {
+            Acc3 acc;
+            acc.init(0);
+            for (uint32_t t = 0; t + 1 < kc; t += 2)
+                acc.add(a.get(r, t), a.get(r, t + 1));
+            xi[r] = acc.reduce(f);
+        }
     }
-    template <int R>
+    template <int R, class AB, class DB>
     static void run(const packmat_field & f,
                     uint32_t,
-                    const uint64_t * a,
-                    size_t           lda,
+                    const AB &       a,
                     const T *        b,
                     uint32_t         kc,
-                    uint64_t *       d,
-                    size_t           ldd,
+                    const DB &       d,
                     uint32_t         nr,
                     bool             load,
                     const uint64_t * xi,
                     const uint64_t * eta)
     {
-        kernelw<R, NR>(f, a, lda, b, kc, d, ldd, nr, load, xi, eta);
+        kernelw<R, NR>(f, a, b, kc, d, nr, load, xi, eta);
     }
 };
 
 struct Panel3 : NoSums {
     typedef uint64_t T;
     enum { MR = 3, NR = 2 };
-    template <int R>
+    template <int R, class AB, class DB>
     static void run(const packmat_field & f,
                     uint32_t              K,
-                    const uint64_t *      a,
-                    size_t                lda,
+                    const AB &            a,
                     const T *             b,
                     uint32_t              kc,
-                    uint64_t *            d,
-                    size_t                ldd,
+                    const DB &            d,
                     uint32_t              nr,
                     bool                  load,
                     const uint64_t *,
                     const uint64_t *)
     {
-        kernel<Acc3, R, NR>(f, K, a, lda, b, NR, kc, d, ldd, nr, load);
+        const PanelRows<T, NR> p = { b, NR };
+        kernel<Acc3, R, NR>(f, K, a, p, kc, d, nr, load);
     }
 };
 
-// Columns [jc, jc + nc) of rows [pc, pc + kc) of b into the panel p: NR
+// Columns [0, nc) of rows [0, kc) of the rows view b into the panel p: NR
 // columns at a time, each a kc x NR block, the last one zero padded
-template <class T, int NR>
-void pack(
-    T * p, packmat_mat b, uint32_t pc, uint32_t kc, uint32_t jc, uint32_t nc)
+template <class T, int NR, class BR>
+void pack(T * p, const BR & b, uint32_t kc, uint32_t nc)
 {
     const uint32_t full = nc / NR * NR;
     for (uint32_t t = 0; t < kc; t++) {
-        const uint64_t * br = b.w + (size_t)(pc + t) * b.ncols + jc;
-        T *              pt = p + (size_t)t * NR;
+        T * pt = p + (size_t)t * NR;
         for (uint32_t j = 0; j < full; j += NR)
             for (int x = 0; x < NR; x++)
-                pt[(size_t)j * kc + x] = (T)br[j + x];
+                pt[(size_t)j * kc + x] = (T)b.get(t, j + x);
         if (full < nc)
             for (int x = 0; x < NR; x++)
                 pt[(size_t)full * kc + x] =
-                    full + x < nc ? (T)br[full + x] : 0;
+                    full + x < nc ? (T)b.get(t, full + x) : 0;
     }
 }
 
@@ -561,47 +774,69 @@ PanelKind panel_kind(const packmat_field & f, const MulPlan & plan)
     }
 }
 
+// packmat_mul_scratch for the residue kinds
+size_t
+mul_scratch_bytes(const packmat_field & f, uint32_t m, uint32_t k, uint32_t n)
+{
+    if (!blocked(m, k, n))
+        return 0;
+    switch (panel_kind(f, mul_plan(f))) {
+    case PANEL1:
+        return panel_bytes<Panel1>(k, n);
+    case PANEL1H:
+        return panel_bytes<Panel1h>(k, n);
+    case PANELW:
+        return panel_bytes<PanelW>(k, n);
+    default:
+        return panel_bytes<Panel3>(k, n);
+    }
+}
+
+// d = a * b for an m x k and a k x n matrix, with views of type V.
 // Ticks: each entry of a micro-kernel counts 1 + kc, as in a dot product;
 // a pair sum counts 1 per pair. The column pair sums follow the panel in
 // the scratch.
-template <class P>
+template <class P, class V>
 int product_blocked(const packmat_field & f,
                     uint32_t              K,
-                    packmat_mat           d,
-                    packmat_mat           a,
-                    packmat_mat           b,
+                    uint32_t              m,
+                    uint32_t              k,
+                    uint32_t              n,
+                    const V &             d,
+                    const V &             a,
+                    const V &             b,
                     void *                scratch,
                     Poll &                poll)
 {
     typedef typename P::T T;
     const uint32_t        MR = P::MR, NR = P::NR;
-    const uint32_t        m = a.nrows, k = a.ncols, n = b.ncols;
     T *                   panel = static_cast<T *>(scratch);
     uint64_t * const      eta =
         P::SUMS ? reinterpret_cast<uint64_t *>(panel + panel_cells<P>(k, n))
                      : 0;
     uint64_t xi[MR];
+    uint32_t abuf[MR * KC];
     // steps by the panel just done: jc + NC may pass 2^32
     for (uint32_t jc = 0, nc = 0; jc < n; jc += nc) {
         nc = n - jc < NC ? n - jc : NC;
         const uint32_t ncp = round_up(nc, NR);
         for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
             kc = k - pc < KC ? k - pc : KC;
-            pack<T, P::NR>(panel, b, pc, kc, jc, nc);
+            pack<T, P::NR>(panel, b.rows(pc, jc), kc, nc);
             P::col_sums(f, panel, kc, ncp, eta);
             if (poll.tick((uint64_t)kc * ncp + (P::SUMS ? kc / 2 * ncp : 0)))
                 return PACKMAT_INTERRUPTED;
             const uint64_t tick = (uint64_t)MR * NR * (kc + 1);
             uint32_t       i = 0;
             for (; m - i >= MR; i += MR) {
-                const uint64_t * ar = a.w + (size_t)i * k + pc;
-                P::row_sums(f, ar, k, kc, MR, xi);
+                const auto ar = a.template a_block<P::MR>(i, pc, kc, abuf);
+                P::row_sums(f, ar, kc, MR, xi);
                 if (P::SUMS && poll.tick((uint64_t)MR * (kc / 2)))
                     return PACKMAT_INTERRUPTED;
                 for (uint32_t jr = 0; jr < nc; jr += NR) {
                     P::template run<P::MR>(
-                        f, K, ar, k, panel + (size_t)jr * kc, kc,
-                        d.w + (size_t)i * n + jc + jr, n,
+                        f, K, ar, panel + (size_t)jr * kc, kc,
+                        d.template block<P::MR>(i, jc + jr),
                         nc - jr < NR ? nc - jr : NR, pc > 0, xi,
                         P::SUMS ? eta + jr : 0);
                     if (poll.tick(tick))
@@ -609,11 +844,11 @@ int product_blocked(const packmat_field & f,
                 }
             }
             for (; i < m; i++) {
-                const uint64_t * ar = a.w + (size_t)i * k + pc;
-                P::row_sums(f, ar, k, kc, 1, xi);
+                const auto ar = a.template a_block<1>(i, pc, kc, abuf);
+                P::row_sums(f, ar, kc, 1, xi);
                 for (uint32_t jr = 0; jr < nc; jr += NR) {
-                    P::template run<1>(f, K, ar, k, panel + (size_t)jr * kc,
-                                       kc, d.w + (size_t)i * n + jc + jr, n,
+                    P::template run<1>(f, K, ar, panel + (size_t)jr * kc, kc,
+                                       d.template block<1>(i, jc + jr),
                                        nc - jr < NR ? nc - jr : NR, pc > 0,
                                        xi, P::SUMS ? eta + jr : 0);
                     if (poll.tick(tick / MR))
@@ -627,62 +862,105 @@ int product_blocked(const packmat_field & f,
 
 // Rows [i, i + R) of d, for rows [pc, pc + kc) of b read in place: NR
 // columns at a time, then one at a time
-template <class A, int R, int NR>
+template <class A, int R, int NR, class V>
 bool direct_rows(const packmat_field & f,
                  uint32_t              K,
-                 packmat_mat           d,
-                 packmat_mat           a,
-                 packmat_mat           b,
+                 uint32_t              n,
+                 const V &             d,
+                 const V &             a,
+                 const V &             b,
                  uint32_t              i,
                  uint32_t              pc,
                  uint32_t              kc,
                  Poll &                poll)
 {
-    const uint32_t   k = a.ncols, n = b.ncols;
-    const uint64_t * ar = a.w + (size_t)i * k + pc;
-    const uint64_t * bt = b.w + (size_t)pc * n;
-    uint64_t *       dr = d.w + (size_t)i * n;
-    uint32_t         j = 0;
+    const auto ar = a.template block<R>(i, pc);
+    uint32_t   j = 0;
     for (; n - j >= (uint32_t)NR; j += NR) {
-        kernel<A, R, NR>(f, K, ar, k, bt + j, n, kc, dr + j, n, NR, pc > 0);
+        kernel<A, R, NR>(f, K, ar, b.rows(pc, j), kc,
+                         d.template block<R>(i, j), NR, pc > 0);
         if (poll.tick((uint64_t)R * NR * (kc + 1)))
             return true;
     }
     for (; j < n; j++) {
-        kernel<A, R, 1>(f, K, ar, k, bt + j, n, kc, dr + j, n, 1, pc > 0);
+        kernel<A, R, 1>(f, K, ar, b.rows(pc, j), kc,
+                        d.template block<R>(i, j), 1, pc > 0);
         if (poll.tick((uint64_t)R * (kc + 1)))
             return true;
     }
     return false;
 }
 
-template <class A, int MR, int NR>
+template <class A, int MR, int NR, class V>
 int product_direct(const packmat_field & f,
                    uint32_t              K,
-                   packmat_mat           d,
-                   packmat_mat           a,
-                   packmat_mat           b,
+                   uint32_t              m,
+                   uint32_t              k,
+                   uint32_t              n,
+                   const V &             d,
+                   const V &             a,
+                   const V &             b,
                    Poll &                poll)
 {
-    const uint32_t m = a.nrows, k = a.ncols;
     for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
         kc = k - pc < KC ? k - pc : KC;
-        uint32_t       i = 0;
+        uint32_t i = 0;
         for (; m - i >= (uint32_t)MR; i += MR)
-            if (direct_rows<A, MR, NR>(f, K, d, a, b, i, pc, kc, poll))
+            if (direct_rows<A, MR, NR>(f, K, n, d, a, b, i, pc, kc, poll))
                 return PACKMAT_INTERRUPTED;
         for (; i < m; i++)
-            if (direct_rows<A, 1, NR>(f, K, d, a, b, i, pc, kc, poll))
+            if (direct_rows<A, 1, NR>(f, K, n, d, a, b, i, pc, kc, poll))
                 return PACKMAT_INTERRUPTED;
     }
     return PACKMAT_OK;
+}
+
+// d = a * b for the residue kinds, d zeroed and its tick taken; views of
+// type V
+template <class V>
+int product_views(const packmat_field & f,
+                  packmat_mat           d,
+                  packmat_mat           a,
+                  packmat_mat           b,
+                  void *                scratch,
+                  Poll &                p)
+{
+    const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
+    const V        vd(d), va(a), vb(b);
+    const MulPlan  plan = mul_plan(f);
+    if (blocked(m, k, n)) {
+        switch (panel_kind(f, plan)) {
+        case PANEL1:
+            return product_blocked<Panel1>(f, plan.K, m, k, n, vd, va, vb,
+                                           scratch, p);
+        case PANEL1H:
+            return product_blocked<Panel1h>(f, plan.K, m, k, n, vd, va, vb,
+                                            scratch, p);
+        case PANELW:
+            return product_blocked<PanelW>(f, plan.K, m, k, n, vd, va, vb,
+                                           scratch, p);
+        default:
+            return product_blocked<Panel3>(f, plan.K, m, k, n, vd, va, vb,
+                                           scratch, p);
+        }
+    }
+    switch (plan.kind) {
+    case ACC1:
+        return product_direct<Acc1, 4, 4>(f, plan.K, m, k, n, vd, va, vb, p);
+    case ACC1H:
+        return product_direct<Acc1h, 2, 4>(f, plan.K, m, k, n, vd, va, vb, p);
+    case ACC2:
+        return product_direct<Acc2, 2, 4>(f, plan.K, m, k, n, vd, va, vb, p);
+    default:
+        return product_direct<Acc3, 3, 2>(f, plan.K, m, k, n, vd, va, vb, p);
+    }
 }
 
 }    // namespace
 
 // Word arithmetic for ops.h: a word is one residue. A scalar multiplies by
 // Shoup's method if n < 2^63, else through the preinverse.
-struct M64 {
+struct M64 : WordPasses<M64> {
     static const unsigned B = 64;
 
     struct Scalar {
@@ -741,18 +1019,7 @@ struct M64 {
     static size_t
     mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
     {
-        if (!blocked(m, k, n))
-            return 0;
-        switch (panel_kind(*f, mul_plan(*f))) {
-        case PANEL1:
-            return panel_bytes<Panel1>(k, n);
-        case PANEL1H:
-            return panel_bytes<Panel1h>(k, n);
-        case PANELW:
-            return panel_bytes<PanelW>(k, n);
-        default:
-            return panel_bytes<Panel3>(k, n);
-        }
+        return mul_scratch_bytes(*f, m, k, n);
     }
 
     static int product(packmat_mat  d,
@@ -767,33 +1034,7 @@ struct M64 {
         if (p.tick(num_words(d)))
             return PACKMAT_INTERRUPTED;
         const packmat_field f = *d.f;
-        const MulPlan       plan = mul_plan(f);
-        if (blocked(a.nrows, a.ncols, b.ncols)) {
-            switch (panel_kind(f, plan)) {
-            case PANEL1:
-                return product_blocked<Panel1>(f, plan.K, d, a, b, scratch,
-                                               p);
-            case PANEL1H:
-                return product_blocked<Panel1h>(f, plan.K, d, a, b, scratch,
-                                                p);
-            case PANELW:
-                return product_blocked<PanelW>(f, plan.K, d, a, b, scratch,
-                                               p);
-            default:
-                return product_blocked<Panel3>(f, plan.K, d, a, b, scratch,
-                                               p);
-            }
-        }
-        switch (plan.kind) {
-        case ACC1:
-            return product_direct<Acc1, 4, 4>(f, plan.K, d, a, b, p);
-        case ACC1H:
-            return product_direct<Acc1h, 2, 4>(f, plan.K, d, a, b, p);
-        case ACC2:
-            return product_direct<Acc2, 2, 4>(f, plan.K, d, a, b, p);
-        default:
-            return product_direct<Acc3, 3, 2>(f, plan.K, d, a, b, p);
-        }
+        return product_views<WordView>(f, d, a, b, scratch, p);
     }
 
     static int mat_mul_vec(packmat_mat  d,
@@ -808,7 +1049,404 @@ struct M64 {
 
 const Ops m64_ops = make_ops<M64>();
 
+/****************************************************************************
+**
+**  The narrow kinds M8, M16 and M32: residues mod n <= 2^B in cells of T,
+**  B bits, with W twice as wide. Multiplications of cells take n, s and s'
+**  as P: W for M8, so that clang computes in lanes of 16 bits; T for M16
+**  and M32, so that every product is one of two cells (SIMD has no 64 x
+**  64-bit product).
+**
+**  The word arithmetic of ops.h is SWAR: the even and the odd cells of a
+**  word, each in a field of 2B bits, so that sums below 2n and products
+**  below 2^(2B) stay in their field. Passes over whole words treat them
+**  as arrays of T instead (with PACKMAT_PORTABLE, by the word arithmetic),
+**  which compilers vectorise; the order of cells inside a word does not
+**  matter there. A fixed scalar s multiplies by Shoup's method with s' =
+**  floor(s 2^B / n) < 2^B: q = floor(x s' / 2^B) is the quotient of x s /
+**  n or one less, for any n <= 2^B.
+*/
+
+template <class T, class W, class P>
+struct Narrow : WordPasses<Narrow<T, W, P>> {
+    static const unsigned B = 8 * sizeof(T);
+    static const uint32_t CPW = 64 / B;
+    typedef Cells<B>      C;
+
+    struct Scalar {
+        uint64_t s, sp;
+    };
+
+    static Scalar scalar(const packmat_field & f, uint64_t s)
+    {
+        PACKMAT_ASSERT(s < f.n);
+        Scalar c;
+        c.s = s;
+        c.sp = (s << B) / f.n;
+        return c;
+    }
+
+    /************************************************************************
+    **
+    **  SWAR on a word
+    */
+
+    // The even cells; bit 0 and bit 2B - 1 of each field
+    static uint64_t even()
+    {
+        return ~(uint64_t)0 / (((uint64_t)1 << B) + 1);
+    }
+    static uint64_t low()
+    {
+        return even() / C::MASK;
+    }
+    static uint64_t top()
+    {
+        return low() << (2 * B - 1);
+    }
+
+    // Fields below 2n reduced: t has the top bit of a field set iff the
+    // field is at least n, with no borrow, since 2n <= 2^(2B - 1)
+    static uint64_t reduce_fields(const packmat_field & f, uint64_t s)
+    {
+        const uint64_t t = (s | top()) - low() * f.n;
+        return s - ((t >> (2 * B - 1)) & low()) * f.n;
+    }
+
+    static uint64_t add(const packmat_field & f, uint64_t x, uint64_t y)
+    {
+        const uint64_t e = even();
+        const uint64_t lo = (x & e) + (y & e);
+        const uint64_t hi = ((x >> B) & e) + ((y >> B) & e);
+        return reduce_fields(f, lo) | reduce_fields(f, hi) << B;
+    }
+
+    // x + n - y in each field
+    static uint64_t sub(const packmat_field & f, uint64_t x, uint64_t y)
+    {
+        const uint64_t e = even(), n = low() * f.n;
+        const uint64_t lo = (x & e) + n - (y & e);
+        const uint64_t hi = ((x >> B) & e) + n - ((y >> B) & e);
+        return reduce_fields(f, lo) | reduce_fields(f, hi) << B;
+    }
+
+    static uint64_t neg(const packmat_field & f, uint64_t x)
+    {
+        const uint64_t e = even(), n = low() * f.n;
+        return reduce_fields(f, n - (x & e)) |
+               reduce_fields(f, n - ((x >> B) & e)) << B;
+    }
+
+    // Shoup in the fields of v, which hold cells
+    static uint64_t
+    mul_fields(const packmat_field & f, uint64_t v, const Scalar & c)
+    {
+        const uint64_t q = ((v * c.sp) >> B) & even();
+        return reduce_fields(f, v * c.s - q * f.n);
+    }
+
+    static uint64_t mul(const packmat_field & f, uint64_t x, const Scalar & c)
+    {
+        const uint64_t e = even();
+        return mul_fields(f, x & e, c) | mul_fields(f, (x >> B) & e, c) << B;
+    }
+
+    static uint64_t
+    addmul(const packmat_field & f, uint64_t y, uint64_t x, const Scalar & c)
+    {
+        return add(f, y, mul(f, x, c));
+    }
+
+    static int inverse(const packmat_field & f, uint64_t x, uint64_t * inv)
+    {
+        return mod_inv(f, x, inv);
+    }
+
+    /************************************************************************
+    **
+    **  Cells as T: n is W, which holds 2^B; in T, n - y wraps to the right
+    **  value even for n = 2^B, so add, sub and neg stay in T
+    */
+
+    static T add_cell(T x, T y, T nt)
+    {
+        const T t = (T)(nt - y);
+        return (T)(x >= t ? x - t : x + y);
+    }
+
+    static T sub_cell(T x, T y, T nt)
+    {
+        const T d = (T)(x - y);
+        return x >= y ? d : (T)(d + nt);
+    }
+
+    static T neg_cell(T x, T nt)
+    {
+        return x ? (T)(nt - x) : 0;
+    }
+
+    // n < 2^B
+    static T mul_cell(T x, P s, P sp, P n)
+    {
+        const P q = (P)((W)((W)x * sp) >> B);
+        const W r = (W)((W)((W)x * s) - (W)((W)q * n));
+        return (T)(r >= n ? r - n : r);
+    }
+
+#ifndef PACKMAT_PORTABLE
+    // d[e] = op(a[e]) over `cells` cells; d may be a, which needs its own
+    // loop for clang to vectorise it without overlap checks
+    template <class Op>
+    static void lanes(uint64_t * d, const uint64_t * a, size_t cells, Op op)
+    {
+        if (d == a) {
+            for (size_t e = 0; e < cells; e++)
+                lane_store<T>(d, e, op(lane_load<T>(d, e)));
+            return;
+        }
+        PACKMAT_IVDEP
+        for (size_t e = 0; e < cells; e++)
+            lane_store<T>(d, e, op(lane_load<T>(a, e)));
+    }
+
+    // d[e] = op(a[e], b[e]); d may be a or b
+    template <class Op>
+    static void lanes(uint64_t *       d,
+                      const uint64_t * a,
+                      const uint64_t * b,
+                      size_t           cells,
+                      Op               op)
+    {
+        if (d == a) {
+            PACKMAT_IVDEP
+            for (size_t e = 0; e < cells; e++)
+                lane_store<T>(d, e,
+                              op(lane_load<T>(d, e), lane_load<T>(b, e)));
+            return;
+        }
+        if (d == b) {
+            PACKMAT_IVDEP
+            for (size_t e = 0; e < cells; e++)
+                lane_store<T>(d, e,
+                              op(lane_load<T>(a, e), lane_load<T>(d, e)));
+            return;
+        }
+        PACKMAT_IVDEP
+        for (size_t e = 0; e < cells; e++)
+            lane_store<T>(d, e, op(lane_load<T>(a, e), lane_load<T>(b, e)));
+    }
+
+    static void add_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          const uint64_t *      b,
+                          size_t                words)
+    {
+        const T nt = (T)f.n;
+        lanes(d, a, b, words * CPW,
+              [nt](T x, T y) { return add_cell(x, y, nt); });
+    }
+
+    static void sub_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          const uint64_t *      b,
+                          size_t                words)
+    {
+        const T nt = (T)f.n;
+        lanes(d, a, b, words * CPW,
+              [nt](T x, T y) { return sub_cell(x, y, nt); });
+    }
+
+    static void neg_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          size_t                words)
+    {
+        const T nt = (T)f.n;
+        lanes(d, a, words * CPW, [nt](T x) { return neg_cell(x, nt); });
+    }
+
+    // For n = 2^B the product wraps in T. The test is on n as P: after a
+    // test of f.n, clang does not vectorise q * n for M32.
+    static void mul_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          size_t                words,
+                          const Scalar &        c)
+    {
+        const P s = (P)c.s, sp = (P)c.sp, n = (P)f.n;
+        if (n == 0)
+            lanes(d, a, words * CPW, [s](T x) { return (T)((W)x * s); });
+        else
+            lanes(d, a, words * CPW,
+                  [s, sp, n](T x) { return mul_cell(x, s, sp, n); });
+    }
+
+    // d += s * a; d may be a
+    static void addmul_words(const packmat_field & f,
+                             uint64_t *            d,
+                             const uint64_t *      a,
+                             size_t                words,
+                             const Scalar &        c)
+    {
+        const P s = (P)c.s, sp = (P)c.sp, n = (P)f.n;
+        const T nt = (T)f.n;
+        if (n == 0)
+            lanes(d, d, a, words * CPW,
+                  [s](T y, T x) { return (T)(y + (W)x * s); });
+        else
+            lanes(d, d, a, words * CPW, [s, sp, n, nt](T y, T x) {
+                return add_cell(y, mul_cell(x, s, sp, n), nt);
+            });
+    }
+#endif
+
+    /************************************************************************
+    **
+    **  Dot products and products
+    */
+
+    // Over all cells of the words, so that the order of cells inside a
+    // word does not matter; unused cells are zero. Products below 2^(2B):
+    // up to 2^32 + 3 of them fit a word for B <= 16; for B = 32, sums and
+    // high halves as in Acc1h
+    static uint64_t dot(packmat_mat a, packmat_mat b)
+    {
+        const packmat_field f = *a.f;
+        const size_t        cells = num_words(a) * CPW;
+        uint64_t            c = 0, h = 0;
+        for (size_t e = 0; e < cells; e++) {
+            const uint64_t p =
+                (uint64_t)lane_load<T>(a.w, e) * lane_load<T>(b.w, e);
+            c += p;
+            if (B == 32)
+                h += p >> 32;
+        }
+        return B == 32 ? reduce_split(f, c, h) : mod_reduce(f, c);
+    }
+
+    static size_t
+    mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+    {
+        return mul_scratch_bytes(*f, m, k, n);
+    }
+
+    static int product(packmat_mat  d,
+                       packmat_mat  a,
+                       packmat_mat  b,
+                       void *       scratch,
+                       packmat_poll poll,
+                       void *       data)
+    {
+        Generic<Narrow>::zero(d);
+        Poll p(poll, data);
+        if (p.tick(num_words(d)))
+            return PACKMAT_INTERRUPTED;
+        const packmat_field f = *d.f;
+        if (lane_irregular<T>(a) || lane_irregular<T>(b) ||
+            lane_irregular<T>(d))
+            return product_views<LaneView<T, true>>(f, d, a, b, scratch, p);
+        return product_views<LaneView<T, false>>(f, d, a, b, scratch, p);
+    }
+
+    // d[i] = row i of m times v, summed as in dot; ticks as the product
+    // of m and v as a column
+    static int mat_mul_vec(packmat_mat  d,
+                           packmat_mat  m,
+                           packmat_mat  v,
+                           packmat_poll poll,
+                           void *       data)
+    {
+        Generic<Narrow>::zero(d);
+        Poll p(poll, data);
+        if (p.tick(num_words(d)))
+            return PACKMAT_INTERRUPTED;
+        const packmat_field     f = *d.f;
+        const LaneView<T, true> vm(m);
+        const size_t            flip = lane_flip<T>();
+        for (uint32_t i = 0; i < m.nrows; i++) {
+            const size_t r = vm.row(i);
+            uint64_t     c = 0, h = 0;
+            for (uint32_t j = 0; j < m.ncols; j++) {
+                const uint64_t x =
+                    (uint64_t)lane_load<T>(m.w, (r + j) ^ flip) *
+                    lane_load<T>(v.w, j ^ flip);
+                c += x;
+                if (B == 32)
+                    h += x >> 32;
+            }
+            lane_store<T>(
+                d.w, i ^ flip,
+                (T)(B == 32 ? reduce_split(f, c, h) : mod_reduce(f, c)));
+            if (p.tick(1 + (uint64_t)m.ncols))
+                return PACKMAT_INTERRUPTED;
+        }
+        return PACKMAT_OK;
+    }
+};
+
+template <class T, class W, class P>
+const unsigned Narrow<T, W, P>::B;
+template <class T, class W, class P>
+const uint32_t Narrow<T, W, P>::CPW;
+
+namespace {
+
+// d = the transpose of a, cell by cell as T, in strips of 32 columns of a:
+// the cells of a strip are consecutive in a row of a, and in d at the
+// same place of 32 rows
+template <class T>
+void lane_transpose(packmat_mat d, packmat_mat a)
+{
+    const uint32_t STRIP = 32;
+    if (num_words(d))
+        memset(d.w, 0, num_words(d) * sizeof(uint64_t));
+    const LaneView<T, true> va(a), vd(d);
+    const size_t            flip = lane_flip<T>();
+    size_t                  dr[STRIP];
+    for (uint32_t jb = 0; jb < a.ncols; jb += STRIP) {
+        const uint32_t je = a.ncols - jb < STRIP ? a.ncols : jb + STRIP;
+        for (uint32_t j = jb; j < je; j++)
+            dr[j - jb] = vd.row(j);
+        for (uint32_t i = 0; i < a.nrows; i++) {
+            const size_t ar = va.row(i);
+            for (uint32_t j = jb; j < je; j++)
+                lane_store<T>(d.w, (dr[j - jb] + i) ^ flip,
+                              lane_load<T>(a.w, (ar + j) ^ flip));
+        }
+    }
+}
+
+}    // namespace
+
+template <>
+void Generic<Narrow<uint8_t, uint16_t, uint16_t>>::transpose(packmat_mat d,
+                                                             packmat_mat a)
+{
+    lane_transpose<uint8_t>(d, a);
+}
+
+template <>
+void Generic<Narrow<uint16_t, uint32_t, uint16_t>>::transpose(packmat_mat d,
+                                                              packmat_mat a)
+{
+    lane_transpose<uint16_t>(d, a);
+}
+
+template <>
+void Generic<Narrow<uint32_t, uint64_t, uint32_t>>::transpose(packmat_mat d,
+                                                              packmat_mat a)
+{
+    lane_transpose<uint32_t>(d, a);
+}
+
+const Ops m8_ops = make_ops<Narrow<uint8_t, uint16_t, uint16_t>>();
+const Ops m16_ops = make_ops<Narrow<uint16_t, uint32_t, uint16_t>>();
+const Ops m32_ops = make_ops<Narrow<uint32_t, uint64_t, uint32_t>>();
+
 }    // namespace packmat
+
 
 using namespace packmat;
 

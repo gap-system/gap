@@ -114,6 +114,9 @@ struct Kernels {
 
 extern const Kernels gf2_kernels;
 extern const Kernels m64_kernels;
+extern const Kernels m8_kernels;
+extern const Kernels m16_kernels;
+extern const Kernels m32_kernels;
 
 /****************************************************************************
 **

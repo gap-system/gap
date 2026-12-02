@@ -77,11 +77,15 @@ extern "C" {
 #endif
 
 // Kinds: the storage and arithmetic variants. GF2: n = 2, 1 bit per cell.
-// M64: one residue mod n per word, any 2 <= n < 2^64.
+// Mb: one residue mod n per cell of b bits, any 2 <= n <= 2^b (M64: n <
+// 2^64).
 enum {
     PACKMAT_NO_KIND = -1,
     PACKMAT_GF2 = 0,
     PACKMAT_M64 = 1,
+    PACKMAT_M8 = 2,
+    PACKMAT_M16 = 3,
+    PACKMAT_M32 = 4,
     PACKMAT_NUM_KINDS
 };
 
@@ -99,7 +103,7 @@ enum {
 // workspaces. Per-kind code is found through `kind`. If `ranked` is 1, a
 // rank table of n uint16_t follows the struct (see packmat_field_rank).
 typedef struct packmat_field {
-    uint32_t kind;      // PACKMAT_GF2, PACKMAT_M64
+    uint32_t kind;      // PACKMAT_GF2, PACKMAT_M8, ...
     uint32_t degree;    // 1 (prime fields and Z/nZ)
     uint32_t bits;      // bits per cell
     uint32_t cpw;       // cells per word
@@ -116,7 +120,8 @@ typedef struct packmat_field {
 **  Field contexts
 */
 
-// Kind for Z/nZ (degree 1) or GF(n^degree), or PACKMAT_NO_KIND.
+// Kind for Z/nZ (degree 1) or GF(n^degree), or PACKMAT_NO_KIND: GF2 for
+// n = 2, else the narrowest of M8, M16, M32 and M64 that holds n.
 int packmat_choose_kind(uint64_t n, uint32_t degree);
 
 // Bytes needed for a context, including the rank table if `ranked`;

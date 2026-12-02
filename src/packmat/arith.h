@@ -35,6 +35,16 @@
 #define PACKMAT_HAVE_BUILTINS
 #endif
 
+// Before a loop whose iterations read and write only their own elements,
+// with operands that are the same or disjoint: gcc at -O2 vectorises it
+// only if told that no iteration depends on another (clang adds the
+// overlap test itself)
+#if defined(__GNUC__) && !defined(__clang__)
+#define PACKMAT_IVDEP _Pragma("GCC ivdep")
+#else
+#define PACKMAT_IVDEP
+#endif
+
 namespace packmat {
 
 /****************************************************************************
