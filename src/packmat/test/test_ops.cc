@@ -850,12 +850,15 @@ static void test_interrupts()
     // words of d, then kc / cpw + 1 per row and column. v * M polls about
     // every 2^16 words of d times nonzero entries of v (test_lanes.cc pins
     // that), and so does each row of a 2-row a, here as observed.
-    const KindModulus narrow[] = { { PACKMAT_M8, 7 },
-                                   { PACKMAT_M16, 65521 },
-                                   { PACKMAT_M32, 7 },
-                                   { PACKMAT_M32, 2147483659ull } };
-    const unsigned    npins[] = { 4, 8, 31, 30 };
-    for (size_t k = 0; k < 4; k++) {
+    // M8 and M16 in each lane plan: 16, 32, 32, 64 bits
+    const KindModulus narrow[] = {
+        { PACKMAT_M8, 7 },     { PACKMAT_M8, 251 },
+        { PACKMAT_M16, 4093 }, { PACKMAT_M16, 65521 },
+        { PACKMAT_M32, 7 },    { PACKMAT_M32, 2147483659ull }
+    };
+    const unsigned npins[] = { 4, 4, 8, 8, 31, 30 };
+    const unsigned rowpins[] = { 6, 6, 12, 12 };
+    for (size_t k = 0; k < 6; k++) {
         Field F(narrow[k].kind, narrow[k].n, 0);
         test_interrupt(F.f, MUL, 7, 2000, 2000, 130, npins[k]);
         if (narrow[k].kind == PACKMAT_M32) {
@@ -864,9 +867,10 @@ static void test_interrupts()
             test_interrupt(F.f, MUL, 3000, 40, 40, 3);
         }
         else {
-            test_interrupt(F.f, MUL, 2, 50000, 50000, 37, k ? 12 : 6);
+            const bool m8 = narrow[k].kind == PACKMAT_M8;
+            test_interrupt(F.f, MUL, 2, 50000, 50000, 37, rowpins[k]);
             test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 2001);
-            test_interrupt(F.f, MUL, 30000, 40, 40, 3, k ? 15 : 8);
+            test_interrupt(F.f, MUL, 30000, 40, 40, 3, m8 ? 8 : 15);
         }
         test_interrupt(F.f, MUL, 2000, 3, 3, 300);
         test_interrupt(F.f, MAT_MUL_VEC, 1000, 200, 1, 200);
