@@ -66,7 +66,8 @@ PackedOpsIndexLists := function( rs, n )
   return res;
 end;
 
-# Expected position of the first nonzero entry of the list l after from
+# Expected position of the first nonzero entry of the list l after from,
+# as for lists: from + 1 if from >= Length( l ); a negative from counts as 0
 PackedOpsPosNonZero := function( l, from )
   local j;
   for j in [ Minimum( Maximum( from, 0 ), Length( l ) ) + 1 .. Length( l ) ] do
@@ -74,7 +75,7 @@ PackedOpsPosNonZero := function( l, from )
       return j;
     fi;
   od;
-  return Length( l ) + 1;
+  return Maximum( from, Length( l ) ) + 1;
 end;
 
 # Whole-object arithmetic of two packed objects P, Q of equal shape against
