@@ -39,9 +39,9 @@ end );
 ##
 #F  EQUAL_DEGREE_FACTORS_POLYFINF( <F>, <fc>, <d> ) . . equal degree factors
 ##
-##  <fc> is the coefficient list of a monic squarefree product of
-##  irreducible polynomials of degree <d> over the finite field <F>,
-##  compressed if |F| <= 256. Returns the coefficient lists of the factors.
+##  <fc> is the coefficient list of a squarefree product of irreducible
+##  polynomials of degree <d> over the finite field <F>, compressed if
+##  |F| <= 256. Returns the coefficient lists of the monic factors.
 ##
 ##  For random u of degree less than 2d and odd q, gcd(g, u^((q^d-1)/2) - 1)
 ##  is a proper divisor of g with probability about 1/2; for q = 2^k the
@@ -52,6 +52,7 @@ end );
 BindGlobal( "EQUAL_DEGREE_FACTORS_POLYFINF", function( F, fc, d )
 local q, one, elm, rs, todo, res, g, u, t, w, i, h;
 
+  fc := fc / Last(fc);
   if Length(fc) - 1 <= d then
     return [fc];
   fi;
@@ -68,11 +69,27 @@ local q, one, elm, rs, todo, res, g, u, t, w, i, h;
       continue;
     fi;
 
-    u := List([1..2*d], i -> elm(Random(rs, 0, q-1)));
-    if q <= 256 and IsFFECollection(u) then
-      ConvertToVectorRep(u, q);
+    # two factors, q odd: the quadratic characters of x - lambda modulo
+    # them multiply to that of g(lambda), so x - lambda separates them if
+    # g(lambda) is a non-square
+    u := fail;
+    if IsOddInt(q) and Length(g) - 1 = 2*d then
+      for i in [0..Minimum(q, 20) - 1] do
+        t := ValuePol(g, elm(i));
+        if not IsZero(t) and not IsOne(t^((q-1)/2)) then
+          u := ShiftedCoeffs(g{[Length(g)]}, 1);
+          u[1] := -elm(i);
+          break;
+        fi;
+      od;
     fi;
-    ShrinkRowVector(u);
+    if u = fail then
+      u := List([1..2*d], i -> elm(Random(rs, 0, q-1)));
+      if q <= 256 and IsFFECollection(u) then
+        ConvertToVectorRep(u, q);
+      fi;
+      ShrinkRowVector(u);
+    fi;
     if IsOddInt(q) then
       t := ShallowCopy(PowerModCoeffs(u, (q^d-1)/2, g));
       if Length(t) > 0 then
@@ -137,8 +154,10 @@ local   c,  br,  fc,  fam,  ind,  dou;
     ConvertToVectorRep(fc, Size(br));
   fi;
   fam := FamilyObj(One(br));
-  return List(EQUAL_DEGREE_FACTORS_POLYFINF(br, fc, d),
-              h -> LaurentPolynomialByCoefficients(fam, h, 0, ind));
+  fc := List(EQUAL_DEGREE_FACTORS_POLYFINF(br, fc, d),
+             h -> LaurentPolynomialByCoefficients(fam, h, 0, ind));
+  fc[1] := LeadingCoefficient(f) * fc[1];
+  return fc;
 end);
 
 
