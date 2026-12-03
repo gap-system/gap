@@ -57,6 +57,12 @@ gap> Factors(R, f : factoroptions := rec(onlydegs := [1]));
 gap> Set(FactorsCommonDegreePol(R, (x^2+1) * (x^2+x+2), 2));
 [ x_1^2+Z(3)^0, x_1^2+x_1-Z(3)^0 ]
 
+# a leading coefficient that is a non-square
+gap> F := GF(5);; x := Indeterminate(F, 1);; R := PolynomialRing(F, [x]);;
+gap> f := Z(5) * x^4 - x^2 + Z(5)^3;;
+gap> Product(FactorsCommonDegreePol(R, f, 2)) = f;
+true
+
 # factors over a field larger than that of the coefficients
 gap> F := GF(4);; x := Indeterminate(F, 1);; R := PolynomialRing(F, [x]);;
 gap> Factors(R, x^4 + x + 1);
