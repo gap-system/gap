@@ -1350,13 +1350,29 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         return product_views<LaneView<T, false>>(f, d, a, b, scratch, p);
     }
 
-    // d[i] = row i of m times v, summed as in dot; ticks as the product
-    // of m and v as a column
+    // d[i] = row i of m times v, summed as in dot; ticks 1 + ncols per
+    // row, as the product of m and v as a column, at most POLL_WORK cells
+    // apart
     static int mat_mul_vec(packmat_mat  d,
                            packmat_mat  m,
                            packmat_mat  v,
                            packmat_poll poll,
                            void *       data)
+    {
+        // long rows in a loop of their own: with one loop for both, the
+        // short rows spilled registers, 9-16% at 20 columns
+        return m.ncols > POLL_WORK ? mul_rows<true>(d, m, v, poll, data)
+                                   : mul_rows<false>(d, m, v, poll, data);
+    }
+
+    // the body of mat_mul_vec; with SPLIT it ticks every POLL_WORK cells
+    // of a row
+    template <bool SPLIT>
+    static int mul_rows(packmat_mat  d,
+                        packmat_mat  m,
+                        packmat_mat  v,
+                        packmat_poll poll,
+                        void *       data)
     {
         Generic<Narrow>::zero(d);
         Poll p(poll, data);
@@ -1368,18 +1384,29 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         for (uint32_t i = 0; i < m.nrows; i++) {
             const size_t r = vm.row(i);
             uint64_t     c = 0, h = 0;
-            for (uint32_t j = 0; j < m.ncols; j++) {
-                const uint64_t x =
-                    (uint64_t)lane_load<T>(m.w, (r + j) ^ flip) *
-                    lane_load<T>(v.w, j ^ flip);
-                c += x;
-                if (B == 32)
-                    h += x >> 32;
+            auto         sum = [&](uint32_t j0, uint32_t j1) {
+                for (uint32_t j = j0; j < j1; j++) {
+                    const uint64_t x =
+                        (uint64_t)lane_load<T>(m.w, (r + j) ^ flip) *
+                        lane_load<T>(v.w, j ^ flip);
+                    c += x;
+                    if (B == 32)
+                        h += x >> 32;
+                }
+            };
+
+            uint32_t j0 = 0;
+            for (; SPLIT && m.ncols - j0 > POLL_WORK;
+                 j0 += (uint32_t)POLL_WORK) {
+                sum(j0, j0 + (uint32_t)POLL_WORK);
+                if (p.tick(POLL_WORK))
+                    return PACKMAT_INTERRUPTED;
             }
+            sum(j0, m.ncols);
             lane_store<T>(
                 d.w, i ^ flip,
                 (T)(B == 32 ? reduce_split(f, c, h) : mod_reduce(f, c)));
-            if (p.tick(1 + (uint64_t)m.ncols))
+            if (p.tick(1 + (uint64_t)(m.ncols - j0)))
                 return PACKMAT_INTERRUPTED;
         }
         return PACKMAT_OK;

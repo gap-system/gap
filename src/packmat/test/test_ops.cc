@@ -857,6 +857,8 @@ static void test_interrupts()
         test_interrupt(F.f, MUL, 2000, 3, 3, 300);
         test_interrupt(F.f, MUL, 3000, 40, 40, 3);
         test_interrupt(F.f, MAT_MUL_VEC, 1000, 200, 1, 200);
+        // a poll every 2^16 cells of a row
+        test_interrupt(F.f, MAT_MUL_VEC, 1, 1 << 18, 1, 1 << 18, 4);
         test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
     }
 
