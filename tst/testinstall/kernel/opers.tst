@@ -22,10 +22,11 @@ gap> TRUES_FLAGS(flags);
 [ 1 ]
 
 # flags spanning all blocks; a filter with a single flag has its number
-gap> singles := Filtered([1 .. Length(FILTERS)], i -> IsBound(FILTERS[i])
->                and SIZE_FLAGS(FLAGS_FILTER(FILTERS[i])) = 1);;
+gap> atomic readonly FILTER_REGION do filters := Immutable(FILTERS); od;
+gap> singles := Filtered([1 .. Length(filters)], i -> IsBound(filters[i])
+>                and SIZE_FLAGS(FLAGS_FILTER(filters[i])) = 1);;
 gap> all := FLAGS_FILTER(IsObject);;
-gap> for i in singles do all := AND_FLAGS(all, FLAGS_FILTER(FILTERS[i])); od;
+gap> for i in singles do all := AND_FLAGS(all, FLAGS_FILTER(filters[i])); od;
 gap> TRUES_FLAGS(all) = singles;
 true
 
