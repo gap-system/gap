@@ -2159,12 +2159,12 @@ static Obj FuncPACKMAT_KRONECKER(Obj self, Obj a, Obj b)
 **
 *F * * * * * * * * * * * * * * * * elimination  * * * * * * * * * * * * * * *
 **
-**  Over fields only. Over Integers mod n for composite n, the methods try
-**  the next method, so that the generic code behaves as before (R4 (e) is
-**  open); the field test is the prime flag of the context. Scratch is a
-**  kernel buffer (D5). An allocation may move M, so dimensions are copied
-**  and views built after the last allocation. Interrupts are handled as
-**  for the products; every run starts afresh from M.
+**  Over fields only. Over Integers mod n for composite n, rank raises an
+**  error, the determinant and inverse try the next method; the field test
+**  is the prime flag of the context. Scratch is a kernel buffer (D5). An
+**  allocation may move M, so dimensions are copied and views built after
+**  the last allocation. Interrupts are handled as for the products; every
+**  run starts afresh from M.
 */
 
 enum { ELIM_RANK, ELIM_DET, ELIM_INV };
@@ -2224,7 +2224,7 @@ static Obj FuncPACKMAT_RANK(Obj self, Obj M)
 {
     RequirePackedMat("RankMatrix", M);
     if (!OverField(M))
-        return TRY_NEXT_METHOD;
+        ErrorMayQuit("RankMatrix: the base domain must be a field", 0, 0);
     Obj      buf = NewScratch(ELIM_RANK, M);
     uint32_t rank;
     Eliminate(ELIM_RANK, M, buf, 0, &rank, 0);

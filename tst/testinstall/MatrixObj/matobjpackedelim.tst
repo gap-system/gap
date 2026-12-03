@@ -148,14 +148,17 @@ gap> PACKMAT_INVERSE_MUT( NewVector( IsPackedVectorRep, GF(7), [ Z(7) ] ) );
 Error, InverseMutable: <M> must be a packed matrix (not a data object)
 
 #
-# Composite n: the generic methods, as before
+# Composite n: rank raises an error, determinant and inverse take the
+# generic methods
 #
 gap> R := Integers mod 6;;
 gap> P := NewMatrix( IsPackedMatrixRep, R, 2, [ [ 1, 2 ], [ 3, 5 ] ] * One( R ) );;
-gap> List( [ PACKMAT_RANK, PACKMAT_DETERMINANT, PACKMAT_INVERSE_MUT,
+gap> List( [ PACKMAT_DETERMINANT, PACKMAT_INVERSE_MUT,
 >            PACKMAT_INVERSE_IMM, PACKMAT_INVERSE_SAMEMUT ], f -> f( P ) ) =
->    ListWithIdenticalEntries( 5, TRY_NEXT_METHOD );
+>    ListWithIdenticalEntries( 4, TRY_NEXT_METHOD );
 true
+gap> PACKMAT_RANK( P );
+Error, RankMatrix: the base domain must be a field
 gap> DeterminantMat( P ) = DeterminantMat( Unpack( P ) );
 true
 gap> Unpack( Inverse( P ) ) = Inverse( Unpack( P ) ) and
@@ -165,7 +168,7 @@ gap> IsMutable( InverseSameMutability( P ) ) and
 >    not IsMutable( InverseSameMutability( Immutable( P ) ) );
 true
 gap> RankMat( ZeroMatrix( IsPackedMatrixRep, R, 0, 3 ) );
-0
+Error, RankMatrix: the base domain must be a field
 gap> R := Integers mod ( 2^64 - 1 );;
 gap> P := NewMatrix( IsPackedMatrixRep, R, 2, [ [ 1, 2 ], [ 3, 5 ] ] * One( R ) );;
 gap> PACKMAT_DETERMINANT( P ) = TRY_NEXT_METHOD and
