@@ -476,31 +476,34 @@ inline LanePlan lane_plan(const packmat_field & f)
 */
 
 // Shapes of products, m x k times k x n
-const uint32_t LANE_BLOCKED_DIM = 4;
-const uint64_t LANE_BLOCKED_MIN = (uint64_t)1 << 15;
+const uint32_t BLOCKED_DIM = 4;    // the largest MR and NR of modn.cc
+const uint64_t BLOCKED_MIN = (uint64_t)1 << 15;
 const uint32_t LANE_THIN_MIN = 16;
 const uint64_t LANE_VM_MIN_CELLS = 256;
 
-// Blocked products: m*k*n may pass 2^64; m*k does not
-inline bool lane_blocked(uint32_t m, uint32_t k, uint32_t n)
+// Blocked products, by panels of b in the scratch. One rule for modn.cc
+// and lanes.cc: modn.cc's code runs the narrow products lane_product does
+// not take, with the scratch of lane_mul_scratch, which has no panel
+// unless blocked. m*k*n may pass 2^64; m*k does not.
+inline bool blocked(uint32_t m, uint32_t k, uint32_t n)
 {
     const uint64_t mk = (uint64_t)m * k;
-    return m >= LANE_BLOCKED_DIM && n >= LANE_BLOCKED_DIM &&
-           (mk >= LANE_BLOCKED_MIN || mk * n >= LANE_BLOCKED_MIN);
+    return m >= BLOCKED_DIM && n >= BLOCKED_DIM &&
+           (mk >= BLOCKED_MIN || mk * n >= BLOCKED_MIN);
 }
 
 // The products lane_product takes; below these sizes modn.cc's are faster
-// (Mac). Not blocked: fewer than LANE_BLOCKED_DIM columns of b from
+// (Mac). Not blocked: fewer than BLOCKED_DIM columns of b from
 // LANE_THIN_MIN columns of a on; else each row of a as v * M from
 // LANE_VM_MIN_CELLS cells of b on, if the rows of b, and of a for m > 1,
 // start at words.
 inline bool lane_takes(uint32_t cpw, uint32_t m, uint32_t k, uint32_t n)
 {
-    if (lane_blocked(m, k, n))
+    if (blocked(m, k, n))
         return true;
     if (m == 0 || k == 0)
         return false;
-    if (n < LANE_BLOCKED_DIM)
+    if (n < BLOCKED_DIM)
         return k >= LANE_THIN_MIN;
     return (uint64_t)k * n >= LANE_VM_MIN_CELLS && layout_rpw(cpw, n) == 1 &&
            (m == 1 || layout_rpw(cpw, k) == 1);

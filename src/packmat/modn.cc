@@ -60,8 +60,6 @@ enum AccKind { ACC1, ACC1H, ACC2, ACC3 };
 
 const uint32_t KC = 256;
 const uint32_t NC = 124;
-const uint32_t BLOCKED_DIM = 4;    // the largest MR and NR
-const uint64_t BLOCKED_MIN = (uint64_t)1 << 15;
 const uint64_t ACC2_MIN = 16;
 
 struct MulPlan {
@@ -89,14 +87,6 @@ MulPlan mul_plan(const packmat_field & f)
     p.kind = k2 >= ACC2_MIN ? ACC2 : ACC3;
     p.K = p.kind == ACC2 ? cap32(k2) : 0xffffffffu;
     return p;
-}
-
-// m*k*n may pass 2^64; m*k does not
-inline bool blocked(uint32_t m, uint32_t k, uint32_t n)
-{
-    const uint64_t mk = (uint64_t)m * k;
-    return m >= BLOCKED_DIM && n >= BLOCKED_DIM &&
-           (mk >= BLOCKED_MIN || mk * n >= BLOCKED_MIN);
 }
 
 inline uint32_t round_up(uint32_t x, uint32_t r)

@@ -485,7 +485,7 @@ int vec_mul(const packmat_field & f,
 
 /****************************************************************************
 **
-**  Thin products, not blocked. With fewer than LANE_BLOCKED_DIM columns of
+**  Thin products, not blocked. With fewer than BLOCKED_DIM columns of
 **  b, each column is copied into a buffer, THIN_CELLS cells at a time, and
 **  multiplied with each row of a as in M * v (32-bit sums for M8, which
 **  compilers form by dot-product instructions); d holds the residues
@@ -1069,7 +1069,7 @@ template <class T>
 size_t
 lane_mul_scratch(const packmat_field & f, uint32_t m, uint32_t k, uint32_t n)
 {
-    if (!lane_blocked(m, k, n))
+    if (!blocked(m, k, n))
         return 0;
     switch (lane_plan<T>(f).bits) {
     case LANES16:
@@ -1112,7 +1112,7 @@ int lane_product(const packmat_field & f,
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
     const LanePlan plan = lane_plan<T>(f);
     PACKMAT_ASSERT(lane_takes(CPW, m, k, n));
-    if (lane_blocked(m, k, n)) {
+    if (blocked(m, k, n)) {
         switch (plan.bits) {
         case LANES16:
             return Panels<uint8_t, LANES16>::run(f, plan.K, d, a, b, scratch,
@@ -1124,7 +1124,7 @@ int lane_product(const packmat_field & f,
                                                   p);
         }
     }
-    if (n < LANE_BLOCKED_DIM)
+    if (n < BLOCKED_DIM)
         return thin_columns<T>(f, d, a, b, p);
     if (m == 1)
         return vec_mul_plan<T>(f, plan, d, a, b, p);
