@@ -1344,6 +1344,17 @@ static UInt GetFrom(const char * funcname, Obj from, UInt max)
     return TNUM_OBJ(from) == T_INTNEG ? 0 : max;
 }
 
+// from + 1 if <from>, an integer, exceeds max; else 0. A search after such
+// a position finds nothing and returns from + 1, as for lists.
+static Obj PositionBeyond(Obj from, UInt max)
+{
+    if (IS_INTOBJ(from)
+            ? INT_INTOBJ(from) >= 0 && (UInt)INT_INTOBJ(from) > max
+            : TNUM_OBJ(from) == T_INTPOS)
+        return SumInt(from, INTOBJ_INT(1));
+    return 0;
+}
+
 // [<from>..<to>] as the half-open 0-based range [*lo, *hi); empty if
 // from > to, else inside [1..len]
 static void GetRange(const char * funcname,
@@ -1703,6 +1714,9 @@ static Obj FuncPACKMAT_POSITION_NONZERO_FROM(Obj self, Obj v, Obj from)
     RequirePackedVec(SELF_NAME, v);
     const UInt len = CONST_DIMS(v)[0];
     const UInt f = GetFrom("PositionNonZero", from, len);
+    Obj        beyond = PositionBeyond(from, len);
+    if (beyond)
+        return beyond;
     return PositionObj(
         packmat_vec_position_nonzero(VEC_VIEW(v), (uint32_t)f));
 }
@@ -1863,6 +1877,9 @@ static Obj PositionNonZeroInRow(Obj M, Obj i, Obj from)
     const uint32_t * d = CONST_DIMS(M);
     const UInt       a = GetIndex(name, i, "<i>", d[0], ROW_RANGE);
     const UInt       f = from ? GetFrom(name, from, d[1]) : 0;
+    Obj              beyond = from ? PositionBeyond(from, d[1]) : 0;
+    if (beyond)
+        return beyond;
     return PositionObj(packmat_position_nonzero_in_row(
         MAT_VIEW(M), (uint32_t)a, (uint32_t)f));
 }
