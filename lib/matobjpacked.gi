@@ -44,7 +44,7 @@ BindGlobal( "PACKMAT_EntryResidue", function( R, x )
 InstallMethod( PackedRepContext,
   [ IsSemiring ],
   function( R )
-    local n, data, tdata, efam, mfilter, vfilter, mfam, vfam, types;
+    local n, data, etype, tdata, efam, mfilter, vfilter, mfam, vfam, types;
 
     # otherwise every call would make a new context
     if not IsAttributeStoringRep( R ) then
@@ -60,8 +60,14 @@ InstallMethod( PackedRepContext,
              "as base domain, not ", R );
     fi;
 
-    # shared by the four types, see src/packmat.c
-    tdata := MakeImmutable( [ R, data, One( R ), Zero( R ) ] );
+    # shared by the four types, see src/packmat.c; last the type of new
+    # entries that are not FFEs
+    if IsFFE( One( R ) ) and IsInternalRep( One( R ) ) then
+      etype := fail;
+    else
+      etype := FamilyObj( One( R ) )!.typeOfZmodnZObj;
+    fi;
+    tdata := MakeImmutable( [ R, data, One( R ), Zero( R ), etype ] );
 
     mfilter := IsPackedMatrixRep;
     vfilter := IsPackedVectorRep;

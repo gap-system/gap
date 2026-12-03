@@ -80,13 +80,16 @@ enum {
     FIELD_OFFSET = 16,
 };
 
-// Positions in the type data
+// Positions in the type data. TDATA_ENTRYTYPE is the type of new entries
+// that are positional objects, fail for FFEs; the type of One( R ) may
+// carry properties of that element, such as IsOne.
 enum {
     TDATA_BASEDOMAIN = 1,
     TDATA_FIELD = 2,
     TDATA_ONE = 3,
     TDATA_ZERO = 4,
-    TDATA_LEN = 4,
+    TDATA_ENTRYTYPE = 5,
+    TDATA_LEN = 5,
 };
 
 // Positions in the data of the field bag's type
@@ -295,6 +298,20 @@ static BOOL RequireCompatible(const char * funcname, Obj a, Obj b)
     return mat;
 }
 
+// 1 if etype may be the entry type for one: fail for an FFE, else a type
+// of one's family with no filter that one lacks
+static BOOL IsEntryType(Obj one, Obj etype)
+{
+    if (IS_FFE(one))
+        return etype == Fail;
+    Obj otype = TYPE_POSOBJ(one);
+    return TNUM_OBJ(etype) == T_POSOBJ &&
+           TYPE_POSOBJ(etype) == TYPE_POSOBJ(otype) &&
+           FAMILY_TYPE(etype) == FAMILY_TYPE(otype) &&
+           TNUM_OBJ(FLAGS_TYPE(etype)) == T_FLAGS &&
+           IS_SUBSET_FLAGS(FLAGS_TYPE(otype), FLAGS_TYPE(etype));
+}
+
 // 1 if tdata has the shape of packed type data; CheckField does the rest
 static BOOL IsTypeData(Obj tdata)
 {
@@ -302,11 +319,13 @@ static BOOL IsTypeData(Obj tdata)
         return FALSE;
     Obj bag = ELM_PLIST(tdata, TDATA_FIELD);
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
+    Obj etype = ELM_PLIST(tdata, TDATA_ENTRYTYPE);
     return bag && TNUM_OBJ(bag) == T_DATOBJ &&
            DoFilter(IsKernelDataObjectRepFilt, bag) == True &&
            SIZE_OBJ(bag) >= FIELD_OFFSET + sizeof(packmat_field) && one &&
-           (IS_FFE(one) || TNUM_OBJ(one) == T_POSOBJ) &&
-           ELM_PLIST(tdata, TDATA_BASEDOMAIN) && ELM_PLIST(tdata, TDATA_ZERO);
+           (IS_FFE(one) || TNUM_OBJ(one) == T_POSOBJ) && etype &&
+           IsEntryType(one, etype) && ELM_PLIST(tdata, TDATA_BASEDOMAIN) &&
+           ELM_PLIST(tdata, TDATA_ZERO);
 }
 
 // Type data of a packed type whose objects lie in <filt>
@@ -427,7 +446,7 @@ static Obj EntryObj(Obj tdata, uint64_t r)
     }
     Obj res = ObjInt_UInt8(r);
     Obj x = NewBag(T_POSOBJ, 2 * sizeof(Obj));
-    SET_TYPE_POSOBJ(x, TYPE_POSOBJ(one));
+    SET_TYPE_POSOBJ(x, ELM_PLIST(tdata, TDATA_ENTRYTYPE));
     ADDR_OBJ(x)[1] = res;
     CHANGED_BAG(x);
 #ifdef HPCGAP
@@ -452,8 +471,19 @@ static uint64_t ResidueOfInt(Obj tdata, Obj r)
     ErrorMayQuit("packed matrix: invalid residue", 0, 0);
 }
 
+// 1 if x is a ZmodnZObj of the base domain whose residue may be read
+// directly: of the entry type or of the type of One( R )
+static BOOL IsEntryPosObj(Obj tdata, Obj x)
+{
+    if (TNUM_OBJ(x) != T_POSOBJ)
+        return FALSE;
+    Obj type = TYPE_POSOBJ(x);
+    return type == ELM_PLIST(tdata, TDATA_ENTRYTYPE) ||
+           type == TYPE_POSOBJ(ELM_PLIST(tdata, TDATA_ONE));
+}
+
 // Residue of x, which must lie in the base domain. Fast paths for FFEs of
-// the base field and ZmodnZObj of its type; anything else goes through
+// the base field and ZmodnZObj of its types; anything else goes through
 // PACKMAT_EntryResidue, which may run any GAP code.
 static uint64_t EntryResidue(Obj tdata, Obj x)
 {
@@ -465,7 +495,7 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
             return f->ranked ? INVERSE(f)[v] : v;
         }
     }
-    else if (TNUM_OBJ(x) == T_POSOBJ && TYPE_POSOBJ(x) == TYPE_POSOBJ(one)) {
+    else if (IsEntryPosObj(tdata, x)) {
         return ResidueOfInt(tdata, CONST_ADDR_OBJ(x)[1]);
     }
     Obj r = CALL_2ARGS(PackmatEntryResidueFunc,
@@ -491,9 +521,8 @@ static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
     }
 
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
-    if (IS_FFE(one)
-            ? IS_FFE(s) && FLD_FFE(s) == FLD_FFE(one)
-            : TNUM_OBJ(s) == T_POSOBJ && TYPE_POSOBJ(s) == TYPE_POSOBJ(one)) {
+    if (IS_FFE(one) ? IS_FFE(s) && FLD_FFE(s) == FLD_FFE(one)
+                    : IsEntryPosObj(tdata, s)) {
         *r = EntryResidue(tdata, s);
         return TRUE;
     }
