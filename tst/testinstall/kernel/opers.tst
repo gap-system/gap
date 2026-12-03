@@ -151,6 +151,10 @@ gap> SUM_LIST_FLAGS([], emptyFlags);
 gap> fl := WITH_IMPS_FLAGS(flags);;
 gap> SUM_LIST_FLAGS([3, 4, 5], fl);
 7
+
+# small integers whose sum is large, and large integers
+gap> SUM_LIST_FLAGS([2^59, 2^59], fl);
+1152921504606846976
 gap> SUM_LIST_FLAGS([2^62, 2^62], fl);
 9223372036854775808
 gap> SUM_LIST_FLAGS([1/2, 1/3], fl);
