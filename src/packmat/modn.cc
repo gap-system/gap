@@ -11,7 +11,7 @@
 **  residue arithmetic.
 */
 
-#include "ops.h"
+#include "lanes.h"
 
 namespace packmat {
 
@@ -102,44 +102,6 @@ inline bool blocked(uint32_t m, uint32_t k, uint32_t n)
 inline uint32_t round_up(uint32_t x, uint32_t r)
 {
     return (x + r - 1) / r * r;
-}
-
-/****************************************************************************
-**
-**  Cells of the narrow kinds as an array of T: cell j of word k is element
-**  k*CPW + j, which in memory is element (k*CPW + j) ^ flip, with flip =
-**  CPW - 1 on big-endian targets. Loads and stores go through memcpy,
-**  which compilers turn into plain accesses within the aliasing rules.
-*/
-
-inline bool little_endian()
-{
-    const uint16_t one = 1;
-    unsigned char  c;
-    memcpy(&c, &one, 1);
-    return c == 1;
-}
-
-template <class T>
-inline size_t lane_flip()
-{
-    return little_endian() ? 0 : 64 / (8 * sizeof(T)) - 1;
-}
-
-template <class T>
-inline T lane_load(const uint64_t * w, size_t e)
-{
-    T x;
-    memcpy(&x, reinterpret_cast<const unsigned char *>(w) + e * sizeof(T),
-           sizeof(T));
-    return x;
-}
-
-template <class T>
-inline void lane_store(uint64_t * w, size_t e, T x)
-{
-    memcpy(reinterpret_cast<unsigned char *>(w) + e * sizeof(T), &x,
-           sizeof(T));
 }
 
 /****************************************************************************
@@ -1067,6 +1029,28 @@ const Ops m64_ops = make_ops<M64>();
 **  n or one less, for any n <= 2^B.
 */
 
+// M32 takes the products above
+template <>
+size_t lane_mul_scratch<uint32_t>(const packmat_field & f,
+                                  uint32_t              m,
+                                  uint32_t              k,
+                                  uint32_t              n)
+{
+    return mul_scratch_bytes(f, m, k, n);
+}
+
+template <>
+int lane_product<uint32_t>(const packmat_field &,
+                           packmat_mat,
+                           packmat_mat,
+                           packmat_mat,
+                           void *,
+                           Poll &)
+{
+    PACKMAT_ASSERT(0);
+    return PACKMAT_OK;
+}
+
 template <class T, class W, class P>
 struct Narrow : WordPasses<Narrow<T, W, P>> {
     static const unsigned B = 8 * sizeof(T);
@@ -1326,10 +1310,11 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         return B == 32 ? reduce_split(f, c, h) : mod_reduce(f, c);
     }
 
+    // M8 and M16 in lanes.cc, M32 here
     static size_t
     mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
     {
-        return mul_scratch_bytes(*f, m, k, n);
+        return lane_mul_scratch<T>(*f, m, k, n);
     }
 
     static int product(packmat_mat  d,
@@ -1344,6 +1329,8 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         if (p.tick(num_words(d)))
             return PACKMAT_INTERRUPTED;
         const packmat_field f = *d.f;
+        if (B < 32 && lane_takes(CPW, a.nrows, a.ncols, b.ncols))
+            return lane_product<T>(f, d, a, b, scratch, p);
         if (lane_irregular<T>(a) || lane_irregular<T>(b) ||
             lane_irregular<T>(d))
             return product_views<LaneView<T, true>>(f, d, a, b, scratch, p);
@@ -1385,6 +1372,16 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
             const size_t r = vm.row(i);
             uint64_t     c = 0, h = 0;
             auto         sum = [&](uint32_t j0, uint32_t j1) {
+                if (B == 8) {
+                    // at most 2^16 products below 2^16: 32-bit sums,
+                    // which compilers form by dot-product instructions
+                    uint32_t s = 0;
+                    for (uint32_t j = j0; j < j1; j++)
+                        s += (uint32_t)lane_load<T>(m.w, (r + j) ^ flip) *
+                             lane_load<T>(v.w, j ^ flip);
+                    c += s;
+                    return;
+                }
                 for (uint32_t j = j0; j < j1; j++) {
                     const uint64_t x =
                         (uint64_t)lane_load<T>(m.w, (r + j) ^ flip) *

@@ -80,7 +80,8 @@ true
 #
 # Scratch: none for small products, few rows or columns, or vectors; a
 # panel of at most 256 x 124 entries otherwise, of 32-bit cells for
-# n <= 2^32, with a row of pair sums for 2^32 < n < 2^63
+# n <= 2^32, with a row of pair sums for 2^32 < n < 2^63. GF(7) (M8) takes
+# a panel of bytes, up to 1024 rows and 128 columns.
 #
 #@if GAPInfo.KernelInfo.GC = "GASMAN"
 gap> MulAlloc := function( A, B )
@@ -109,7 +110,7 @@ gap> Q := RandomMatrix( IsPackedMatrixRep, GF(7), 64, 127 );;
 gap> MulAlloc( P, Q );
 0
 gap> Q := RandomMatrix( IsPackedMatrixRep, GF(7), 64, 128 );;
-gap> MulAlloc( P, Q ) - 64 * 124 * 4;
+gap> MulAlloc( P, Q ) - 64 * 128;
 8
 
 #
@@ -138,7 +139,7 @@ gap> GcInside := function( gap, scratch, want )
 >      l[100000] := 1;
 >      return [ gcs > 0, Number( l ), res = want ];
 >    end;;
-gap> ForAll( [ GF(7), GF(65521), GF(NextPrimeInt(2^31)),
+gap> ForAll( [ GF(7), GF(251), GF(4093), GF(65521), GF(NextPrimeInt(2^31)),
 >              GF(NextPrimeInt(2^61)), GF(2^64 - 59) ], function( R )
 >      P := RandomMatrix( IsPackedMatrixRep, R, 3000, 20 );
 >      Q := RandomMatrix( IsPackedMatrixRep, R, 20, 124 );

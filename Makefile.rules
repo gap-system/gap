@@ -86,6 +86,7 @@ SOURCES += src/packmat.c
 SOURCES += src/packmat/echelon.cc
 SOURCES += src/packmat/field.cc
 SOURCES += src/packmat/gf2.cc
+SOURCES += src/packmat/lanes.cc
 SOURCES += src/packmat/matrix.cc
 SOURCES += src/packmat/modn.cc
 SOURCES += src/packmat/ops.cc
@@ -1133,7 +1134,8 @@ testkernel: ${KERNELTESTS}
 # runs them, check-packmat-sanitize runs the tests under ASan and UBSan.
 PACKMAT_CORE_SOURCES = $(addprefix $(srcdir)/,$(filter src/packmat/%,$(SOURCES)))
 PACKMAT_TEST_SOURCES = $(PACKMAT_CORE_SOURCES) $(srcdir)/src/packmat/test/test.cc \
-    $(srcdir)/src/packmat/test/test_ops.cc $(srcdir)/src/packmat/test/test_echelon.cc
+    $(srcdir)/src/packmat/test/test_ops.cc $(srcdir)/src/packmat/test/test_echelon.cc \
+    $(srcdir)/src/packmat/test/test_lanes.cc
 PACKMAT_TEST_DEPS = $(PACKMAT_TEST_SOURCES) \
     $(wildcard $(srcdir)/src/packmat/*.h $(srcdir)/src/packmat/test/*.h)
 PACKMAT_TEST_CXXFLAGS = -std=c++11 -O2 -g -Wall -Wextra -pedantic-errors -Werror

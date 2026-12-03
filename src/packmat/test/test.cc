@@ -732,6 +732,7 @@ int main()
     test_hash_values();
     test_ops();
     test_echelon();
+    test_lanes();
 
     printf("packmat: %lu checks, %lu failures\n", checks, failures);
     return failures ? 1 : 0;

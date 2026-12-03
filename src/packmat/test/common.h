@@ -91,9 +91,11 @@ struct KindModulus {
 static const KindModulus NARROW[] = {
     { PACKMAT_M8, 2 },              { PACKMAT_M8, 3 },
     { PACKMAT_M8, 6 },              { PACKMAT_M8, 7 },
+    { PACKMAT_M8, 64 },             { PACKMAT_M8, 65 },
     { PACKMAT_M8, 128 },            { PACKMAT_M8, 251 },
     { PACKMAT_M8, 255 },            { PACKMAT_M8, 256 },
     { PACKMAT_M16, 7 },             { PACKMAT_M16, 257 },
+    { PACKMAT_M16, 16384 },         { PACKMAT_M16, 16385 },
     { PACKMAT_M16, 32768 },         { PACKMAT_M16, 65521 },
     { PACKMAT_M16, 65535 },         { PACKMAT_M16, 65536 },
     { PACKMAT_M32, 5 },             { PACKMAT_M32, 65537 },
@@ -262,5 +264,8 @@ void test_ops();
 
 // Defined in test_echelon.cc
 void test_echelon();
+
+// Defined in test_lanes.cc
+void test_lanes();
 
 #endif    // PACKMAT_TEST_COMMON_H

@@ -842,20 +842,33 @@ static void test_interrupts()
         test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
         test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
     }
-    // narrow kinds: the M64 kernels and ticks, so the same counts; rows
-    // of b, d and the vectors share words
+    // narrow kinds; rows of b, d and the vectors share words. M32 takes
+    // the M64 kernels and ticks, so the same counts. M8 and M16 take the
+    // lanes of lanes.cc, simulated: blocked, kc * ncp / cpw + 1 per panel,
+    // R * NR / cpw * (kc + 1) per R x NR entries of d, over columns by
+    // memory order (136 and 132 for 130 columns); three columns of b, the
+    // words of d, then kc / cpw + 1 per row and column. v * M polls about
+    // every 2^16 words of d times nonzero entries of v (test_lanes.cc pins
+    // that), and so does each row of a 2-row a, here as observed.
     const KindModulus narrow[] = { { PACKMAT_M8, 7 },
                                    { PACKMAT_M16, 65521 },
                                    { PACKMAT_M32, 7 },
                                    { PACKMAT_M32, 2147483659ull } };
-    const unsigned    npins[] = { 31, 31, 31, 30 };
+    const unsigned    npins[] = { 4, 8, 31, 30 };
     for (size_t k = 0; k < 4; k++) {
         Field F(narrow[k].kind, narrow[k].n, 0);
         test_interrupt(F.f, MUL, 7, 2000, 2000, 130, npins[k]);
-        test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
-        test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
+        if (narrow[k].kind == PACKMAT_M32) {
+            test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
+            test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
+            test_interrupt(F.f, MUL, 3000, 40, 40, 3);
+        }
+        else {
+            test_interrupt(F.f, MUL, 2, 50000, 50000, 37, k ? 12 : 6);
+            test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 2001);
+            test_interrupt(F.f, MUL, 30000, 40, 40, 3, k ? 15 : 8);
+        }
         test_interrupt(F.f, MUL, 2000, 3, 3, 300);
-        test_interrupt(F.f, MUL, 3000, 40, 40, 3);
         test_interrupt(F.f, MAT_MUL_VEC, 1000, 200, 1, 200);
         // a poll every 2^16 cells of a row
         test_interrupt(F.f, MAT_MUL_VEC, 1, 1 << 18, 1, 1 << 18, 4);
@@ -1311,21 +1324,44 @@ static void test_mul_scratch()
     CHECK(packmat_mul_scratch(M.f, 1u << 22, 1u << 21, 1u << 21) ==
           256 * 124 * 4);
 
-    // narrow kinds take the M64 panels of their n
+    // narrow kinds: M8 and M16 in lanes (lanes.cc), of 16 bits for M8 with
+    // (n - 1)^2 < 2^12, of 32 bits for the other M8 and for M16 with (n -
+    // 1)^2 < 2^28, else of 64 bits: a panel of min(k, KC) rows and min(n,
+    // 128) columns rounded up to NR, of cells of 1, 2, 2, 4 bytes, KC =
+    // 1024, 512, 512, 256, NR = 32, 16, 16, 8; M32 takes the M64 panels of
+    // its n. Blocked shapes as for M64.
     for (size_t q = 0; q < NUM_NARROW; q++) {
         Field N(NARROW[q].kind, NARROW[q].n, 0),
             W64(PACKMAT_M64, NARROW[q].n, 0);
+        const uint64_t s = NARROW[q].n - 1;
+        uint32_t       kc = 0, nr = 0, cell = 0;
+        if (NARROW[q].kind == PACKMAT_M8 && s * s < (1u << 12))
+            kc = 1024, nr = 32, cell = 1;
+        else if (NARROW[q].kind == PACKMAT_M8 ||
+                 (NARROW[q].kind == PACKMAT_M16 && s * s < (1u << 28)))
+            kc = 512, nr = 16, cell = 2;
+        else if (NARROW[q].kind == PACKMAT_M16)
+            kc = 256, nr = 8, cell = 4;
         for (int t = 0; t < 200; t++) {
             const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
                            k = (uint32_t)(rnd() >> (rnd() % 64)),
                            n = (uint32_t)(rnd() >> (rnd() % 64));
+            const size_t   m64 = packmat_mul_scratch(W64.f, m, k, n);
+            const uint32_t nc = n < 128 ? n : 128;
             CHECK(packmat_mul_scratch(N.f, m, k, n) ==
-                  packmat_mul_scratch(W64.f, m, k, n));
+                  (kc == 0 || m64 == 0
+                       ? m64
+                       : (size_t)(k < kc ? k : kc) *
+                             ((nc + nr - 1) / nr * nr) * cell));
         }
-        CHECK(packmat_mul_scratch(N.f, 1000, 1000, 1000) == 256 * 124 * 4);
-        CHECK(packmat_mul_scratch(N.f, 1000, 3, 1000) == 3 * 124 * 4);
-        CHECK(packmat_mul_scratch(N.f, 1000, 40, 4) == 40 * 4 * 4);
+        if (kc == 0)
+            continue;
+        CHECK(packmat_mul_scratch(N.f, 1000, 1000, 1000) ==
+              (size_t)(1000 < kc ? 1000 : kc) * 128 * cell);
+        CHECK(packmat_mul_scratch(N.f, 1000, 3, 1000) == 3 * 128 * cell);
+        CHECK(packmat_mul_scratch(N.f, 1000, 40, 4) == 40 * nr * cell);
         CHECK(packmat_mul_scratch(N.f, 1000, 40, 3) == 0);
+        CHECK(packmat_mul_scratch(N.f, 1, 4000, 4000) == 0);
     }
 
     size_t most = 0;
@@ -1549,7 +1585,7 @@ static void test_m64_huge_k()
 
 // The scratch is exactly the panel, and the pair sums with Winograd's
 // form: the last cell of each is written. Panel widths 5, 6 and 124 are 1,
-// 2 and 0 mod 4.
+// 2 and 0 mod 4; those of M8 and M16 are padded to multiples of NR.
 static void test_m64_scratch_used()
 {
     const KindModulus moduli[] = { { PACKMAT_M64, 7 },
@@ -1574,10 +1610,17 @@ static void test_m64_scratch_used()
             Buf a(words(f, m, k)), b(words(f, k, nc)), d(words(f, m, nc));
             const packmat_mat va = load(f, a, A), vb = load(f, b, B);
 
+            // M8 and M16: lanes of 16 bits (n = 7) and 64 bits (n = 65521),
+            // panels of 1024 rows, 128 columns, NR = 32 and of 256, 128, 8
             const bool     narrow = n - 1 < (1ull << 32);
-            const uint32_t nr = narrow ? 4 : 2, cell = narrow ? 4 : 8;
-            const uint32_t ncp = ((nc < 124 ? nc : 124) + nr - 1) / nr * nr;
-            const size_t   panel = (size_t)256 * ncp * cell;
+            const bool     m8 = moduli[q].kind == PACKMAT_M8;
+            const bool     m16 = moduli[q].kind == PACKMAT_M16;
+            const uint32_t nr = m8 ? 32 : m16 ? 8 : narrow ? 4 : 2;
+            const uint32_t cell = m8 ? 1 : narrow ? 4 : 8;
+            const uint32_t maxc = m8 || m16 ? 128 : 124;
+            const uint32_t kc = m8 ? k : 256;
+            const uint32_t ncp = ((nc < maxc ? nc : maxc) + nr - 1) / nr * nr;
+            const size_t   panel = (size_t)kc * ncp * cell;
             const size_t   sums = !narrow && n >> 63 == 0 ? ncp * 8 : 0;
             const size_t   bytes = packmat_mul_scratch(f, m, k, nc);
             CHECK(bytes == panel + sums);
