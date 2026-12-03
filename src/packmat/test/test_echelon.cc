@@ -225,7 +225,8 @@ ref::Mat input(uint64_t n, int kind, uint32_t nr, uint32_t nc)
         return random_mat(n, nr, nc);
     case LOW_RANK: {
         const uint32_t k = (nr < nc ? nr : nc) / 2;
-        return ref::product(n, random_mat(n, nr, k), random_mat(n, k, nc));
+        const ref::Mat X = random_mat(n, nr, k), Y = random_mat(n, k, nc);
+        return ref::product(n, X, Y);
     }
     case ZERO:
         return ref::Mat(nr, nc);

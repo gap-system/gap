@@ -60,8 +60,10 @@ static ref::Mat sparse_mat(uint64_t n, uint32_t nrows, uint32_t ncols)
     ref::Mat m(nrows, ncols);
     for (uint32_t i = 0; i < nrows && ncols > 0; i++) {
         const unsigned k = (unsigned)(rnd() % 3);
-        for (unsigned t = 0; t < k; t++)
-            m.at(i, (uint32_t)(rnd() % ncols)) = 1 + rnd() % (n - 1);
+        for (unsigned t = 0; t < k; t++) {
+            const uint32_t j = (uint32_t)(rnd() % ncols);
+            m.at(i, j) = 1 + rnd() % (n - 1);
+        }
     }
     return m;
 }
@@ -1077,9 +1079,12 @@ static void test_gf2_products()
     for (size_t x = 0; x < sizeof(shapes) / sizeof(shapes[0]); x++)
         for (size_t m = 0; m < dims.size(); m++)
             test_product(G.f, dims[m], shapes[x][0], shapes[x][1]);
-    for (int t = 0; t < 8; t++)
-        test_product(G.f, (uint32_t)(rnd() % 2000),
-                     1 + (uint32_t)(rnd() % 32), 1 + (uint32_t)(rnd() % 32));
+    for (int t = 0; t < 8; t++) {
+        const uint32_t m = (uint32_t)(rnd() % 2000),
+                       k = 1 + (uint32_t)(rnd() % 32),
+                       n = 1 + (uint32_t)(rnd() % 32);
+        test_product(G.f, m, k, n);
+    }
 }
 
 /****************************************************************************
@@ -1285,6 +1290,13 @@ static void test_m4rm_interrupts()
     test_m4rm_interrupt(8, 100000, 20, 9);
 }
 
+// Dimensions of every size: rnd() shifted right by 0 to 63 bits
+static uint32_t random_dim()
+{
+    const uint64_t x = rnd();
+    return (uint32_t)(x >> (rnd() % 64));
+}
+
 // Scratch sizes: none for the tiny kernel, one row of a, few rows or
 // columns, or small M64 products; at most 256 KiB
 static void test_mul_scratch()
@@ -1347,9 +1359,8 @@ static void test_mul_scratch()
         else if (NARROW[q].kind == PACKMAT_M16)
             kc = 256, nr = 8, cell = 4;
         for (int t = 0; t < 200; t++) {
-            const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
-                           k = (uint32_t)(rnd() >> (rnd() % 64)),
-                           n = (uint32_t)(rnd() >> (rnd() % 64));
+            const uint32_t m = random_dim(), k = random_dim(),
+                           n = random_dim();
             const size_t   m64 = packmat_mul_scratch(W64.f, m, k, n);
             const uint32_t nc = n < 128 ? n : 128;
             CHECK(packmat_mul_scratch(N.f, m, k, n) ==
@@ -1370,9 +1381,7 @@ static void test_mul_scratch()
 
     size_t most = 0;
     for (int t = 0; t < 20000; t++) {
-        const uint32_t m = (uint32_t)(rnd() >> (rnd() % 64)),
-                       k = (uint32_t)(rnd() >> (rnd() % 64)),
-                       n = (uint32_t)(rnd() >> (rnd() % 64));
+        const uint32_t m = random_dim(), k = random_dim(), n = random_dim();
         const size_t s = packmat_mul_scratch(G.f, m, k, n);
         const size_t r = packmat_mul_scratch(W.f, m, k, n);
         most = s > most ? s : most;

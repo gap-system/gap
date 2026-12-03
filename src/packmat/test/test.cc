@@ -422,13 +422,15 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
         Buf               e(words);
         const packmat_mat ve = e.view(f, nrows, ncols);
         packmat_copy(ve, va);
-        e.data()[rnd() % words] = n + (rnd() % (~0ull - n + 1));
+        const uint64_t at = rnd() % words;
+        e.data()[at] = n + (rnd() % (~0ull - n + 1));
         CHECK(!packmat_check_invariants(ve));
     }
     const uint64_t top = 1ull << (f->bits % 64);
     if (f->bits > 1 && f->bits < 64 && n < top && entries > 0) {
         ref::Mat D = A;
-        D.e[rnd() % entries] = n + rnd() % (top - n);
+        const uint64_t at = rnd() % entries;
+        D.e[at] = n + rnd() % (top - n);
         Buf                    e(words);
         const vector<uint64_t> w = ref::pack(D, f->bits);
         memcpy(e.data(), &w[0], words * sizeof(uint64_t));
