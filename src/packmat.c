@@ -766,15 +766,14 @@ typedef struct {
     uint8_t res[256][5];
 } Decode8Bit;
 
-// Fill dec for GF(q) and the field bag f; allocates nothing, since the
-// field info exists when a vector over GF(q) does
-static void FillDecode8Bit(Decode8Bit * dec, UInt q, packmat_field * f)
+// Fill dec for GF(q) and the context tdata
+static void FillDecode8Bit(Decode8Bit * dec, UInt q, Obj tdata)
 {
     Obj              info = GetFieldInfo8Bit(q);
     const UInt       e = ELS_BYTE_FIELDINFO_8BIT(info);
     const UInt1 *    getelt = GETELT_FIELDINFO_8BIT(info);
     const Obj *      felt = CONST_FFE_FELT_FIELDINFO_8BIT(info);
-    const uint16_t * inv = INVERSE(f);
+    const uint16_t * inv = INVERSE(FIELD(tdata));
     UInt             bytes = 1;
     for (UInt u = 0; u < e; u++)
         bytes *= q;
@@ -819,7 +818,7 @@ static void SetRowFrom(Obj dst,
         FIELD_VEC8BIT(row) == n) {
         RequireRowLength(LEN_VEC8BIT(row), nc);
         if (dec->q != n)
-            FillDecode8Bit(dec, n, FIELD(tdata));
+            FillDecode8Bit(dec, n, tdata);
         const UInt    e = dec->e;
         const UInt1 * bytes = CONST_BYTES_VEC8BIT(row);
         packmat_mat   m = view(dst);
@@ -1129,10 +1128,11 @@ CompressedRow(Obj obj, BOOL mat, uint32_t i, UInt q, const UInt1 * enc)
 **
 *F  FuncPACKMAT_COMPRESSED( <self>, <obj> )
 **
-**  A compressed copy of the packed matrix or vector <obj> over GF(q) with
-**  internal FFE entries, q <= 256: a mutable GF(2) or 8-bit vector, or for
-**  a matrix a new plain list of such rows, which ConvertToMatrixRepNC
-**  turns into a matrix; fail over other base domains.
+**  A compressed copy of the packed matrix or vector <obj> whose entries
+**  are internal FFEs of a field of q <= 256 elements (GF(p) or Integers
+**  mod p): a mutable GF(2) or 8-bit vector, or for a matrix a new plain
+**  list of such rows, which ConvertToMatrixRep turns into a matrix; fail
+**  over other base domains.
 */
 static Obj FuncPACKMAT_COMPRESSED(Obj self, Obj obj)
 {
