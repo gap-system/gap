@@ -505,18 +505,28 @@ ref::Mat nonsingular_mat(const packmat_field * f, uint32_t k)
     return unpack(p.view(f, k, k));
 }
 
-// Stops at polls 1, 2, half way and the last, or at every poll
+// Stops at polls 1, 2, half way and the last, or at every poll; with
+// `low`, on an input of that rank (RANK, ECHELON), most of whose columns
+// have no pivot
 void test_interrupt(const packmat_field * f,
                     int                   op,
                     uint32_t              k,
-                    bool                  every = false)
+                    bool                  every = false,
+                    uint32_t              low = 0)
 {
     snprintf(where, sizeof(where),
              "echelon interrupt: kind %u, n = %llu, "
-             "op %d, %u x %u",
-             f->kind, (unsigned long long)f->n, op, k, k);
-    const ref::Mat    A = op == RANK || op == ECHELON ? random_mat(f->n, k, k)
-                                                      : nonsingular_mat(f, k);
+             "op %d, %u x %u, rank %u",
+             f->kind, (unsigned long long)f->n, op, k, k, low);
+    ref::Mat A(0, 0);
+    if (low) {
+        const ref::Mat X = random_mat(f->n, k, low),
+                       Y = random_mat(f->n, low, k);
+        A = ref::product(f->n, X, Y);
+    }
+    else
+        A = op == RANK || op == ECHELON ? random_mat(f->n, k, k)
+                                        : nonsingular_mat(f, k);
     Buf               a(words(f, k, k)), m(words(f, k, k)), t(words(f, k, k));
     const packmat_mat va = load(f, a, A);
     size_t            bytes = packmat_rank_scratch(f, k, k);
@@ -1457,6 +1467,8 @@ void test_echelon()
         Field F(q.kind, q.n, 0);
         for (int op = ECHELON; op <= INVERSE; op++)
             test_interrupt(F.f, op, 200, true);
+        // stops in searches that find no pivot, with none after them
+        test_interrupt(F.f, ECHELON, 600, true, 20);
         test_poll_counts(F.f, 600, q.kind != PACKMAT_M32);
     }
 

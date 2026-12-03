@@ -226,6 +226,8 @@ void test_products()
         for (const uint32_t * t : thin)
             product_case(f, t[0], t[1], t[2], (int)((t[0] + t[1]) % 3));
         product_case(f, 4, 4097, 3, WORST);
+        // past 2^32 / 255^2 = 66052 cells, M8's sums in 32 bits
+        product_case(f, 4, 70000, 3, WORST);
         product_case(f, 3, 2100, 9, WORST);
 
         // v * M: passes of 1024 rows, chunks of the lanes, short rows, zero
