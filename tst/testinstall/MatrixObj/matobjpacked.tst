@@ -488,22 +488,30 @@ true
 
 #
 # Compressed copies: the kernel allocates the rows one by one while it
-# reads the packed matrix, which collections move
+# reads the packed matrix A. The workspace is filled but for room for A, a
+# dead string of d bytes below it, the list and half the rows, so a
+# collection inside the call moves A down by d bytes, less than its size.
 #
 #@if GAPInfo.KernelInfo.GC = "GASMAN"
-gap> t := function( q, n )
->      local P, C, junk, gcs;
+gap> t := function( q, n, d )
+>      local P, want, h, room, fill, dead, A, gcs, C;
 >      P := RandomMatrix( IsPackedMatrixRep, GF(q), n, n );
+>      want := Unpack( P );
+>      h := 2 * GAPInfo.BytesPerVariable;
+>      room := SIZE_OBJ( P ) + h + d + h + GAPInfo.BytesPerVariable * ( n + 2 )
+>              + QuoInt( n * ( SIZE_OBJ( PACKMAT_COMPRESSED( P )[1] ) + h ), 2 );
 >      GASMAN( "collect" );
->      junk := EmptyString( GasmanStatistics().full.freekb * 1024
->                           - QuoInt( MemoryUsage( P ), 4 ) );
+>      fill := EmptyString( GasmanStatistics().full.freekb * 1024 - room );
+>      dead := EmptyString( d );
+>      A := ShallowCopy( P );
+>      dead := 0;
 >      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial;
->      C := PACKMAT_COMPRESSED( P );
+>      C := PACKMAT_COMPRESSED( A );
 >      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial - gcs;
->      junk := 0;
->      return [ gcs > 0, C = Unpack( P ) ];
+>      fill := 0;
+>      return [ gcs > 0, C = want and A = P ];
 >    end;;
-gap> List( [ 2, 7, 251 ], q -> t( q, 300 ) );
+gap> List( [ 2, 7, 251 ], q -> t( q, 300, 200 ) );
 [ [ true, true ], [ true, true ], [ true, true ] ]
 #@fi
 
