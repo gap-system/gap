@@ -3479,13 +3479,11 @@ DeclareOperation( "Difference", [ IsListOrCollection, IsListOrCollection ] );
 ##  The ability to compare elements may depend on the successful computation
 ##  of certain information. (For example for finitely presented groups it
 ##  might depend on the knowledge of a faithful permutation representation.)
-##  This information might change over time and thus it might not be a good
-##  idea to store a value <K>false</K> too early in a family. Instead the
-##  function <Ref Func="CanEasilyCompareElementsFamily"/> should be called
-##  for the family of <A>obj</A> which returns <K>false</K> if the value of
-##  <Ref Prop="CanEasilyCompareElements"/> is not known for the family
-##  without computing it. (This is in fact what the above mentioned family
-##  dispatch does.)
+##  The answer can thus change from <K>false</K> to <K>true</K> over time,
+##  and therefore values computed by methods are not stored.
+##  When a family gains the ability, the value <K>true</K> is set for it.
+##  The function <Ref Func="CanEasilyCompareElementsFamily"/> returns the
+##  value set for the family <A>fam</A>, and <K>false</K> if none is set.
 ##  <P/>
 ##  If a family knows ab initio that it can compare elements this property
 ##  should be set as implied filter <E>and</E> filter for the family
@@ -3508,6 +3506,10 @@ DeclareProperty( "CanEasilyCompareElements", IsObject );
 DeclareGlobalFunction( "CanEasilyCompareElementsFamily" );
 DeclareProperty( "CanEasilySortElements", IsObject );
 DeclareGlobalFunction( "CanEasilySortElementsFamily" );
+
+# a computed `false' can later become `true', so store no computed value
+SET_ATTRIBUTE_STORING( CanEasilyCompareElements, false );
+SET_ATTRIBUTE_STORING( CanEasilySortElements, false );
 
 InstallTrueMethod(CanEasilyCompareElements,CanEasilySortElements);
 
