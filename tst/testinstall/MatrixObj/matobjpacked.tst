@@ -125,6 +125,22 @@ gap> EvalString( String( P ) ) = P;
 true
 
 #
+# Entries have the type of new elements of the base domain. One( R ) may
+# have gained properties, such as IsOne, which other entries lack.
+#
+gap> ForAll( [ Integers mod 10, GF( 65537 ) ], function( R )
+>      local M;
+>      M := NewMatrix( IsPackedMatrixRep, R, 2, [ [ 3, 5 ], [ 1, 0 ] ] * One( R ) );
+>      SetIsOne( One( R ), true );
+>      SetIsZero( One( R ), false );
+>      return ForAll( Concatenation( Unpack( M ) ),
+>                     x -> IsOne( x ) = ( x = One( R ) ) and
+>                          IsZero( x ) = ( x = Zero( R ) ) ) and
+>             DeterminantMat( M ) = -5 * One( R );
+>    end );
+true
+
+#
 # Dimensions: empty objects need no special case; the largest dimension
 # is 2^32 - 1
 #
