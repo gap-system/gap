@@ -486,7 +486,8 @@ void test_elimination()
 **  search ticks 1 + j / cpw per row it reads for pivot j of a block; a
 **  transform of the b pivot rows b^2 times the words of each chunk of 64
 **  elements; a row of the bulk, or two together, rows times nonzero
-**  coefficients times words, by slices of at least 2^16 (whole rows here).
+**  coefficients times words, by slices of at least 2^16 (whole rows here),
+**  or 1 + b / cpw per row if all its b coefficients are zero.
 */
 
 // The transform ticks of b pivot rows over elements [e0, e1)
@@ -500,6 +501,53 @@ void transform_ticks(vector<uint64_t> & ticks,
         const uint64_t e2 = e1 - e < 64 ? e1 : e + 64;
         ticks.push_back((uint64_t)b * b * ((e2 - e) / cpw));
     }
+}
+
+// The ticks of rows of the bulk without nonzero coefficient, two at a time
+void zero_bulk_ticks(vector<uint64_t> & ticks,
+                     uint32_t           rows,
+                     uint32_t           b,
+                     uint32_t           cpw)
+{
+    ticks.insert(ticks.end(), rows / 2, 2 * (1 + b / cpw));
+    if (rows % 2)
+        ticks.push_back(1 + b / cpw);
+}
+
+// Rank of nr x nc, zero but for the identity in rows [top, top + nc):
+// pivot j of a block reads top + 1 rows, from row r + j to its own; the
+// transform from the block's word on; the rows after the block's pivots
+// have zero coefficients. Rank keeps the pivot rows as Q.
+void identity_rank_polls(const packmat_field * f,
+                         uint32_t              nr,
+                         uint32_t              nc,
+                         uint32_t              top,
+                         uint32_t              kb)
+{
+    snprintf(where, sizeof(where),
+             "lane rank polls: kind %u, n = %llu, %u x %u, identity at row "
+             "%u",
+             f->kind, (unsigned long long)f->n, nr, nc, top);
+    const uint32_t   cpw = f->cpw;
+    const uint64_t   ld = (nc + cpw - 1) / cpw * cpw;
+    vector<uint64_t> ticks;
+    for (uint32_t c0 = 0; c0 < nc; c0 += kb) {
+        const uint32_t b = nc - c0 < kb ? nc - c0 : kb;
+        for (uint32_t j = 0; j < b; j++)
+            ticks.insert(ticks.end(), top + 1, 1 + j / cpw);
+        transform_ticks(ticks, b, cpw, c0 / cpw * cpw, ld);
+        zero_bulk_ticks(ticks, nr - c0 - b, b, cpw);
+    }
+    ref::Mat A(nr, nc);
+    for (uint32_t j = 0; j < nc; j++)
+        A.at(top + j, j) = 1;
+    Buf      a(words(f, nr, nc));
+    Scratch  s(packmat_rank_scratch(f, nr, nc));
+    Poller   p = { 0, 0 };
+    uint32_t rank = ~0u;
+    CHECK(packmat_rank(load(f, a, A), &rank, s.data(), count_poll, &p) ==
+          PACKMAT_OK);
+    CHECK(rank == nc && p.calls == polls_of(ticks) && p.calls > 0);
 }
 
 void test_elim_polls()
@@ -529,28 +577,24 @@ void test_elim_polls()
                            count_poll, &p) == PACKMAT_OK);
         CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls > 0);
 
-        // identity: pivot j of a block reads one row; the transform from
-        // the block's word on; no row of the bulk has a nonzero
-        // coefficient. Rank keeps the pivot rows as Q.
-        ticks.clear();
-        for (uint32_t c0 = 0; c0 < n; c0 += kb) {
-            const uint32_t b = n - c0 < kb ? n - c0 : kb;
-            for (uint32_t j = 0; j < b; j++)
-                ticks.push_back(1 + j / cpw);
-            transform_ticks(ticks, b, cpw, c0 / cpw * cpw, ld);
-        }
-        p.calls = 0;
-        CHECK(packmat_rank(load(f, a, ref::identity(n, n)), &rank, s.data(),
-                           count_poll, &p) == PACKMAT_OK);
-        CHECK(rank == n && p.calls == polls_of(ticks) && p.calls > 0);
+        // the identity; tall with the identity on top, where the bulk
+        // dominates; with the identity at the bottom, where the searches
+        // do
+        identity_rank_polls(f, n, n, 0, kb);
+        identity_rank_polls(f, 16384, 2 * kb, 0, kb);
+        identity_rank_polls(f, 4096, 2 * kb, 4096 - 2 * kb, kb);
+        snprintf(where, sizeof(where), "lane poll counts: kind %u, n = %llu",
+                 f->kind, (unsigned long long)f->n);
 
-        // the inverse of the identity: transforms of whole rows
+        // the inverse of the identity: transforms of whole rows, all other
+        // rows in the bulk
         ticks.clear();
         for (uint32_t c0 = 0; c0 < n; c0 += kb) {
             const uint32_t b = n - c0 < kb ? n - c0 : kb;
             for (uint32_t j = 0; j < b; j++)
                 ticks.push_back(1 + j / cpw);
             transform_ticks(ticks, b, cpw, 0, ld);
+            zero_bulk_ticks(ticks, n - b, b, cpw);
         }
         p.calls = 0;
         CHECK(packmat_inverse(d.view(f, n, n),

@@ -561,9 +561,10 @@ int thin_columns(const packmat_field & f,
 **  Polls: a search ticks 1 + j / CPW per row it reads; a transform b^2
 **  times the words of each chunk of 64 elements; a combination its rows
 **  times its nonzero coefficients times the words, by slices of about
-**  POLL_WORK. A stop lands between whole row operations: after a search
-**  step, or after a row of the bulk; transforms of the pivot rows complete
-**  first. With ECHELON_STOP_ANYWHERE the routine stops at once.
+**  POLL_WORK, or 1 + b / CPW per row without one. A stop lands between
+**  whole row operations: after a search step, or after a row of the bulk;
+**  transforms of the pivot rows complete first. With ECHELON_STOP_ANYWHERE
+**  the routine stops at once.
 */
 
 const uint32_t KB_MAX = 64;
@@ -831,8 +832,10 @@ struct Elim {
             src[cnt] = mrow(r + j);
             tsrc[cnt++] = t ? trow(r + j) : 0;
         }
-        if (cnt == 0)
-            return false;
+        if (cnt == 0) {
+            tick(1 + b / CPW);
+            return stop;
+        }
         const Y * const x[1] = { xs };
         T * const       dm[1] = { mrow(i) };
         if (sliced<1>(x, src, cnt, dm, mstart, ldm))
@@ -865,8 +868,10 @@ struct Elim {
             src[cnt] = mrow(r + j);
             tsrc[cnt++] = t ? trow(r + j) : 0;
         }
-        if (cnt == 0)
-            return false;
+        if (cnt == 0) {
+            tick(2 * (1 + b / CPW));
+            return stop;
+        }
         const Y * const x[2] = { xs[0], xs[1] };
         T * const       dm[2] = { mrow(i), mrow(i2) };
         if (sliced<2>(x, src, cnt, dm, mstart, ldm))
