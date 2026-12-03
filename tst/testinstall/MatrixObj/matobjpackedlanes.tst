@@ -1,13 +1,13 @@
-#@local rs, rings, Check, Worst
+#@local rs, rings, Check, Worst, fields, Elim, R, n
 gap> START_TEST( "matobjpackedlanes.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
 
 #
-# M8 and M16 multiply in SIMD lanes of 16 bits (M8, n <= 64), 32 bits
-# (other M8; M16, n <= 16384) or 64 bits (other M16), with panels of 1024,
-# 512 or 256 rows and 32, 16 or 8 columns at a time. Products and v * M at
-# those edges, against plain lists.
+# M8 and M16 multiply and eliminate in SIMD lanes of 16 bits (M8, n <= 64),
+# 32 bits (other M8; M16, n <= 16384) or 64 bits (other M16), with panels
+# of 1024, 512 or 256 rows and 32, 16 or 8 columns at a time. Products
+# and v * M at those edges, against plain lists.
 #
 gap> rs := RandomSource( IsMersenneTwister, 1 );;
 gap> rings := [ GF(7), Integers mod 64, Integers mod 65, GF(251),
@@ -50,6 +50,40 @@ gap> Worst := function( R, m, k, n )
 > end;;
 gap> ForAll( rings, R -> ForAll( [ [ 5, 1100, 40 ], [ 4, 2100, 9 ] ],
 >                                s -> Worst( R, s[1], s[2], s[3] ) ) );
+true
+
+#
+# Elimination by blocks of pivots from 12 rows and columns on: RankMat,
+# DeterminantMat, Inverse against plain lists
+#
+gap> fields := [ GF(7), GF(61), GF(67), GF(251), GF(4093), GF(16411),
+>    GF(65521) ];;
+gap> Elim := function( R, L )
+>   local P, n, want;
+>   P := Matrix( IsPackedMatrixRep, R, L, Length( L[1] ) );
+>   if RankMat( P ) <> RankMat( L ) then
+>     return PackedTestFail( R, " RankMat ", L );
+>   fi;
+>   if Length( L ) <> Length( L[1] ) then
+>     return true;
+>   fi;
+>   want := Inverse( L );
+>   if DeterminantMat( P ) <> DeterminantMat( L ) or
+>      ( want = fail and Inverse( P ) <> fail ) or
+>      ( want <> fail and Unpack( Inverse( P ) ) <> want ) then
+>     return PackedTestFail( R, " DeterminantMat or Inverse ", L );
+>   fi;
+>   return true;
+> end;;
+gap> ForAll( fields, R -> ForAll( [ [ 12, 12 ], [ 33, 33 ], [ 70, 70 ],
+>        [ 40, 75 ], [ 75, 40 ] ], function( d )
+>      local L, K, k;
+>      L := List( [ 1 .. d[1] ], i -> PackedTestList( rs, R, d[2] ) );
+>      k := QuoInt( Minimum( d ), 3 );
+>      K := List( [ 1 .. d[1] ], i -> PackedTestList( rs, R, k ) ) *
+>           List( [ 1 .. k ], i -> PackedTestList( rs, R, d[2] ) );
+>      return Elim( R, L ) and Elim( R, K );
+>    end ) );
 true
 
 #

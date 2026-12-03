@@ -1465,8 +1465,16 @@ void Generic<Narrow<uint32_t, uint64_t, uint32_t>>::transpose(packmat_mat d,
     lane_transpose<uint32_t>(d, a);
 }
 
-const Ops m8_ops = make_ops<Narrow<uint8_t, uint16_t, uint16_t>>();
-const Ops m16_ops = make_ops<Narrow<uint16_t, uint32_t, uint16_t>>();
+const Ops m8_ops =
+    make_ops<Narrow<uint8_t, uint16_t, uint16_t>>(generic_echelon_scratch,
+                                                  lane_echelon<uint8_t>,
+                                                  generic_invert_scratch,
+                                                  lane_invert<uint8_t>);
+const Ops m16_ops =
+    make_ops<Narrow<uint16_t, uint32_t, uint16_t>>(generic_echelon_scratch,
+                                                   lane_echelon<uint16_t>,
+                                                   generic_invert_scratch,
+                                                   lane_invert<uint16_t>);
 const Ops m32_ops = make_ops<Narrow<uint32_t, uint64_t, uint32_t>>();
 
 }    // namespace packmat

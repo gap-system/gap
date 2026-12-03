@@ -1448,12 +1448,16 @@ void test_echelon()
         const uint32_t big[] = { 40 };
         test_shapes(F.f, big, 1, big, 1);
     }
+    // M8 and M16 eliminate in lanes (lanes.cc) from 12 rows and columns
+    // on; their poll counts are pinned in test_lanes.cc, the generic
+    // code's here
     for (const KindModulus & q :
-         { narrow_primes[1], narrow_primes[5], narrow_primes[8] }) {
+         { narrow_primes[1], narrow_primes[2], narrow_primes[4],
+           narrow_primes[5], narrow_primes[8] }) {
         Field F(q.kind, q.n, 0);
         for (int op = ECHELON; op <= INVERSE; op++)
             test_interrupt(F.f, op, 200, true);
-        test_poll_counts(F.f, 600, false);
+        test_poll_counts(F.f, 600, q.kind != PACKMAT_M32);
     }
 
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),

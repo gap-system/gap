@@ -9,9 +9,10 @@
 **
 **  Unit tests of the lane kernels of M8 and M16 (lanes.cc): products and
 **  v * M against the M64 kernels of the same modulus, and for small ones
-**  against ref.h. Moduli at the boundaries of the lane plans, entries n - 1
+**  against ref.h; elimination against the generic code of echelon.cc, word
+**  for word. Moduli at the boundaries of the lane plans, entries n - 1
 **  with k at each lane capacity and one more or less, shapes around the
-**  panel and tile edges.
+**  panel, tile and block edges.
 */
 
 #include "common.h"
@@ -302,10 +303,293 @@ void test_vec_polls()
     }
 }
 
+/****************************************************************************
+**
+**  Elimination against the generic code
+*/
+
+enum {
+    E_RANDOM,
+    E_LOW_RANK,
+    E_ZERO,
+    E_IDENTITY,
+    E_GAPS,          // some columns copies of the one before
+    E_DUPLICATES,    // some rows copies of earlier ones
+    E_SPARSE,
+    E_LEADING,    // the first 20 columns zero
+    NUM_E_INPUTS
+};
+
+ref::Mat elim_input(uint64_t n, int kind, uint32_t nr, uint32_t nc)
+{
+    switch (kind) {
+    case E_LOW_RANK: {
+        const uint32_t k = (nr < nc ? nr : nc) / 3;
+        return ref::product(n, random_mat(n, nr, k), random_mat(n, k, nc));
+    }
+    case E_ZERO:
+        return ref::Mat(nr, nc);
+    case E_IDENTITY:
+        return ref::identity(nr, nc);
+    default:
+        break;
+    }
+    ref::Mat m = random_mat(n, nr, nc);
+    if (kind == E_GAPS)
+        for (uint32_t c = 1; c < nc; c++)
+            if (rnd() % 3 == 0)
+                for (uint32_t i = 0; i < nr; i++)
+                    m.at(i, c) = m.at(i, c - 1);
+    if (kind == E_DUPLICATES)
+        for (uint32_t i = 1; i < nr; i++)
+            if (rnd() % 3 == 0) {
+                const uint32_t src = (uint32_t)(rnd() % i);
+                for (uint32_t c = 0; c < nc; c++)
+                    m.at(i, c) = m.at(src, c);
+            }
+    if (kind == E_SPARSE)
+        for (size_t k = 0; k < m.e.size(); k++)
+            if (rnd() % 8)
+                m.e[k] = 0;
+    if (kind == E_LEADING)
+        for (uint32_t i = 0; i < nr; i++)
+            for (uint32_t c = 0; c < 20 && c < nc; c++)
+                m.at(i, c) = 0;
+    return m;
+}
+
+// packmat_echelon (± reduced, with transformations of width 0, nr, 5, 300)
+// and the generic code on the same input; then rank, determinant and
+// inverse, which leave the input unchanged
+void elim_case(
+    const packmat_field * f, uint32_t nr, uint32_t nc, int kind, uint32_t tv)
+{
+    snprintf(where, sizeof(where),
+             "lane elimination: kind %u, n = %llu, %u x %u, input %d, t %u, "
+             "block %u",
+             f->kind, (unsigned long long)f->n, nr, nc, kind, tv,
+             packmat::lane_block_override);
+    const ref::Mat    A = elim_input(f->n, kind, nr, nc);
+    const bool        square = nr == nc;
+    const uint32_t    dmin = nr < nc ? nr : nc;
+    const uint32_t    tws[] = { 0, nr, 5, 300 };
+    const uint32_t    tw = tws[tv % 4];
+    Buf               a(words(f, nr, nc)), x(words(f, nr, tw));
+    const packmat_mat va = load(f, a, A);
+    const packmat_mat vx = load(
+        f, x, tv % 4 == 1 ? ref::identity(nr, nr) : random_mat(f->n, nr, tw));
+
+    uint32_t rank = ~0u;
+    uint64_t det = ~0ull;
+    for (int reduced = 0; reduced < 2; reduced++) {
+        const unsigned flags = reduced ? PACKMAT_ECHELON_REDUCED : 0;
+        Buf            m1(words(f, nr, nc)), m2(words(f, nr, nc));
+        Buf            t1(words(f, nr, tw)), t2(words(f, nr, tw));
+        packmat_mat    v1 = m1.view(f, nr, nc), v2 = m2.view(f, nr, nc);
+        packmat_mat    u1 = t1.view(f, nr, tw), u2 = t2.view(f, nr, tw);
+        packmat_copy(v1, va);
+        packmat_copy(v2, va);
+        packmat_copy(u1, vx);
+        packmat_copy(u2, vx);
+        vector<uint32_t> p1(dmin + 1, ~0u), p2(dmin + 1, ~0u);
+        uint32_t         r1 = ~0u, r2 = ~0u;
+        uint64_t         d1 = ~0ull, d2 = ~0ull;
+        Scratch          s(packmat_echelon_scratch(f, nr, nc));
+        CHECK(packmat_echelon(v1, tv % 4 ? &u1 : 0, flags, &p1[0], &r1,
+                              square ? &d1 : 0, s.data(), 0,
+                              0) == PACKMAT_OK);
+        CHECK(packmat::generic_echelon(v2, tv % 4 ? &u2 : 0, flags, &p2[0],
+                                       &r2, square ? &d2 : 0, 0, 0,
+                                       0) == PACKMAT_OK);
+        CHECK(m1.same(vector<uint64_t>(m2.data(), m2.data() + m2.words)));
+        CHECK(t1.same(vector<uint64_t>(t2.data(), t2.data() + t2.words)));
+        CHECK(r1 == r2 && p1 == p2 && d1 == d2);
+        CHECK(s.ok() && m1.guards_ok() && t1.guards_ok());
+        CHECK(packmat_check_invariants(v1) && packmat_check_invariants(u1));
+        rank = r2;
+        det = d2;
+    }
+
+    Buf      a0(words(f, nr, nc));
+    uint32_t r = ~0u;
+    packmat_copy(a0.view(f, nr, nc), va);
+    Scratch rs(packmat_rank_scratch(f, nr, nc));
+    CHECK(packmat_rank(va, &r, rs.data(), 0, 0) == PACKMAT_OK);
+    CHECK(r == rank && rs.ok());
+    CHECK(a.same(vector<uint64_t>(a0.data(), a0.data() + a0.words)));
+    if (!square)
+        return;
+    uint64_t d = ~0ull;
+    Scratch  ds(packmat_determinant_scratch(f, nr));
+    CHECK(packmat_determinant(va, &d, ds.data(), 0, 0) == PACKMAT_OK);
+    CHECK(d == det && ds.ok());
+    Buf       i1(words(f, nr, nr)), i2(words(f, nr, nr));
+    Scratch   is(packmat_inverse_scratch(f, nr));
+    const int st1 = packmat_inverse(i1.view(f, nr, nr), va, is.data(), 0, 0);
+    vector<uint32_t>  perm(nr + 1);
+    const packmat_mat w2 = i2.view(f, nr, nr);
+    packmat_copy(w2, va);
+    const int st2 = packmat::generic_invert(w2, &perm[0], 0, 0, 0);
+    CHECK(st1 == st2 && st1 == (det ? PACKMAT_OK : PACKMAT_SINGULAR));
+    CHECK(is.ok() && i1.guards_ok());
+    CHECK(packmat_check_invariants(i1.view(f, nr, nr)));
+    CHECK(a.same(vector<uint64_t>(a0.data(), a0.data() + a0.words)));
+    if (st1 == PACKMAT_OK)
+        CHECK(i1.same(vector<uint64_t>(i2.data(), i2.data() + i2.words)));
+}
+
+void test_elimination()
+{
+    const KindModulus primes[] = {
+        { PACKMAT_M8, 2 },      { PACKMAT_M8, 7 },
+        { PACKMAT_M8, 61 },     { PACKMAT_M8, 67 },
+        { PACKMAT_M8, 251 },    { PACKMAT_M16, 7 },
+        { PACKMAT_M16, 16381 }, { PACKMAT_M16, 16411 },
+        { PACKMAT_M16, 65521 },
+    };
+    // around the threshold of 12, rows of whole words, block edges
+    const uint32_t dims[] = { 11, 12, 13, 31, 33, 64, 65, 100 };
+    // blocks of the rule, of 1 pivot, of a width that does not divide the
+    // dimensions, and the widest
+    const uint32_t blocks[] = { 0, 1, 7, 64 };
+    size_t         v = 0;
+    for (const KindModulus & q : primes) {
+        Field F(q.kind, q.n, 0);
+        for (uint32_t bw : blocks) {
+            packmat::lane_block_override = bw;
+            for (uint32_t nr : dims)
+                for (uint32_t nc : dims) {
+                    elim_case(F.f, nr, nc, (int)(v % NUM_E_INPUTS),
+                              (uint32_t)(v / NUM_E_INPUTS % 4));
+                    v++;
+                }
+        }
+        packmat::lane_block_override = 0;
+        for (int kind = 0; kind < NUM_E_INPUTS; kind++) {
+            elim_case(F.f, 200, 200, kind, (uint32_t)(kind % 4));
+            elim_case(F.f, 130, 300, kind, (uint32_t)((kind + 1) % 4));
+            elim_case(F.f, 300, 130, kind, (uint32_t)((kind + 2) % 4));
+        }
+    }
+}
+
+/****************************************************************************
+**
+**  Poll counts of the lane elimination, with the block width fixed: a
+**  search ticks 1 + j / cpw per row it reads for pivot j of a block; a
+**  transform of the b pivot rows b^2 times the words of each chunk of 64
+**  elements; a row of the bulk, or two together, rows times nonzero
+**  coefficients times words, by slices of at least 2^16 (whole rows here).
+*/
+
+// The transform ticks of b pivot rows over elements [e0, e1)
+void transform_ticks(vector<uint64_t> & ticks,
+                     uint32_t           b,
+                     uint32_t           cpw,
+                     uint64_t           e0,
+                     uint64_t           e1)
+{
+    for (uint64_t e = e0; e < e1; e += 64) {
+        const uint64_t e2 = e1 - e < 64 ? e1 : e + 64;
+        ticks.push_back((uint64_t)b * b * ((e2 - e) / cpw));
+    }
+}
+
+void test_elim_polls()
+{
+    const KindModulus kinds[] = { { PACKMAT_M8, 7 },
+                                  { PACKMAT_M8, 251 },
+                                  { PACKMAT_M16, 4093 },
+                                  { PACKMAT_M16, 65521 } };
+    const uint32_t    n = 600, kb = 32;
+    packmat::lane_block_override = kb;
+    for (const KindModulus & q : kinds) {
+        Field                 F(q.kind, q.n, 0);
+        const packmat_field * f = F.f;
+        snprintf(where, sizeof(where), "lane poll counts: kind %u, n = %llu",
+                 f->kind, (unsigned long long)f->n);
+        Buf            a(words(f, n, n)), d(words(f, n, n));
+        Scratch        s(packmat_rank_scratch(f, n, n) +
+                         packmat_inverse_scratch(f, n));
+        Poller         p = { 0, 0 };
+        const uint32_t cpw = f->cpw;
+        const uint64_t mwords = (n + cpw - 1) / cpw, ld = mwords * cpw;
+
+        // zero: every column searches all rows, one tick each
+        vector<uint64_t> ticks((size_t)n * n, 1);
+        uint32_t         rank = ~0u;
+        CHECK(packmat_rank(load(f, a, ref::Mat(n, n)), &rank, s.data(),
+                           count_poll, &p) == PACKMAT_OK);
+        CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls > 0);
+
+        // identity: pivot j of a block reads one row; the transform from
+        // the block's word on; no row of the bulk has a nonzero
+        // coefficient. Rank keeps the pivot rows as Q.
+        ticks.clear();
+        for (uint32_t c0 = 0; c0 < n; c0 += kb) {
+            const uint32_t b = n - c0 < kb ? n - c0 : kb;
+            for (uint32_t j = 0; j < b; j++)
+                ticks.push_back(1 + j / cpw);
+            transform_ticks(ticks, b, cpw, c0 / cpw * cpw, ld);
+        }
+        p.calls = 0;
+        CHECK(packmat_rank(load(f, a, ref::identity(n, n)), &rank, s.data(),
+                           count_poll, &p) == PACKMAT_OK);
+        CHECK(rank == n && p.calls == polls_of(ticks) && p.calls > 0);
+
+        // the inverse of the identity: transforms of whole rows
+        ticks.clear();
+        for (uint32_t c0 = 0; c0 < n; c0 += kb) {
+            const uint32_t b = n - c0 < kb ? n - c0 : kb;
+            for (uint32_t j = 0; j < b; j++)
+                ticks.push_back(1 + j / cpw);
+            transform_ticks(ticks, b, cpw, 0, ld);
+        }
+        p.calls = 0;
+        CHECK(packmat_inverse(d.view(f, n, n),
+                              load(f, a, ref::identity(n, n)), s.data(),
+                              count_poll, &p) == PACKMAT_OK);
+        CHECK(holds(f, d, ref::identity(n, n)) &&
+              p.calls == polls_of(ticks) && p.calls > 0);
+
+        // ones in column 0, reduced with a transformation: pivot 0 reads
+        // row 0, column 1 every other row, which ends the block; the
+        // transform of the pivot row in m and t; the bulk, pairs of rows
+        // with one coefficient, m then t; then every column reads every
+        // row but row 0
+        vector<uint64_t> want(1, 1);
+        want.insert(want.end(), n - 1, 1);
+        transform_ticks(want, 1, cpw, 0, ld);
+        transform_ticks(want, 1, cpw, 0, ld);
+        for (uint32_t i = 1; i + 1 < n; i += 2) {
+            want.push_back(2 * mwords);
+            want.push_back(2 * mwords);
+        }
+        if (n % 2 == 0) {
+            want.push_back(mwords);
+            want.push_back(mwords);
+        }
+        for (uint32_t c = 2; c < n; c++)
+            want.insert(want.end(), n - 1, 1);
+        ref::Mat C(n, n);
+        for (uint32_t i = 0; i < n; i++)
+            C.at(i, 0) = 1;
+        Buf         t(words(f, n, n));
+        packmat_mat vt = load(f, t, ref::identity(n, n));
+        p.calls = 0;
+        CHECK(packmat_echelon(load(f, a, C), &vt, PACKMAT_ECHELON_REDUCED, 0,
+                              &rank, 0, 0, count_poll, &p) == PACKMAT_OK);
+        CHECK(rank == 1 && p.calls == polls_of(want) && p.calls > 0);
+    }
+    packmat::lane_block_override = 0;
+}
+
 }    // namespace
 
 void test_lanes()
 {
     test_products();
     test_vec_polls();
+    test_elimination();
+    test_elim_polls();
 }

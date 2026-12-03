@@ -7,8 +7,8 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Products and v * M of the kinds M8 and M16 in SIMD lanes (lanes.h):
-**  cells of type T, lane sums of type A, wider sums of type S.
+**  Products, v * M and elimination of the kinds M8 and M16 in SIMD lanes
+**  (lanes.h): cells of type T, lane sums of type A, wider sums of type S.
 **
 **    lanes  M8 (T = uint8_t)        M16 (T = uint16_t)
 **    16     A = 16, S = 32 bits     -
@@ -536,6 +536,524 @@ int thin_columns(const packmat_field & f,
     return PACKMAT_OK;
 }
 
+/****************************************************************************
+**
+**  Elimination by blocks of pivots, with the outputs of echelon.cc's
+**  generic code: the same pivots, row swaps and rows, word for word.
+**
+**  A block starts at column c0 with rank r so far. Its window is columns
+**  [c0, c0 + W). The search finds the pivot of column c0 + j as the
+**  generic code does, without changing rows other than by swaps: a row's
+**  entry there, reduced by the block's pivots so far, is its raw entry
+**  minus its raw entries at the earlier pivot columns times the column of
+**  Q, the windows of the pivot rows reduced among themselves (identity at
+**  the pivot columns). G holds Q in terms of the raw pivot rows, so that
+**  G = A^-1 for the b x b block A of the raw pivot rows at the pivot
+**  columns, and U the windows of the generic code's pivot rows, R = U Q.
+**  The block ends at a column without pivot (skipped), after W pivots, or
+**  at the last row.
+**
+**  Then the pivot rows become G P = Q (in place, by chunks of columns),
+**  and every other row that the generic code would clear, row i with raw
+**  entries z at the pivot columns, becomes row i - z Q, a combination
+**  of b rows in lanes reduced once. Without PACKMAT_ECHELON_REDUCED the
+**  pivot rows then become U Q = R, as the generic code leaves them.
+**
+**  Polls: a search ticks 1 + j / CPW per row it reads; a transform b^2
+**  times the words of each chunk of 64 elements; a combination its rows
+**  times its nonzero coefficients times the words, by slices of about
+**  POLL_WORK. A stop lands between whole row operations: after a search
+**  step, or after a row of the bulk; transforms of the pivot rows complete
+**  first. With ECHELON_STOP_ANYWHERE the routine stops at once.
+*/
+
+const uint32_t KB_MAX = 64;
+
+}    // namespace
+
+uint32_t lane_block_override = 0;
+
+namespace {
+
+inline uint32_t isqrt(uint32_t x)
+{
+    uint32_t r = 0;
+    for (uint32_t bit = 1u << 15; bit; bit >>= 1)
+        if ((uint64_t)(r | bit) * (r | bit) <= x)
+            r |= bit;
+    return r;
+}
+
+// Pivots per block, about c sqrt(d), d the smaller dimension of the
+// matrix, c fitted on the Mac (M1 Max) per lane width, larger for the
+// inverse, whose blocks update all rows. A block costs about block^3 for
+// its window and block^2 d for its transform, and passes once over all
+// rows.
+inline uint32_t block_width(uint32_t d, LaneBits bits, bool inverse)
+{
+    if (lane_block_override)
+        return lane_block_override < KB_MAX ? lane_block_override : KB_MAX;
+    static const uint32_t QUARTERS[2][3] = { { 5, 6, 8 }, { 7, 9, 12 } };
+    const uint32_t kb = (QUARTERS[inverse][bits] * isqrt(d) + 8) / 16 * 4;
+    return kb < 8 ? 8 : kb > KB_MAX ? KB_MAX : kb;
+}
+
+template <class T, LaneBits BITS>
+struct Elim {
+    typedef Lanes<T, BITS> Ln;
+    typedef typename Ln::A A;
+    typedef typename Ln::Y Y;    // coefficients, which compilers broadcast
+    typedef typename Ln::S S;
+    static const uint32_t  CPW = 64 / (8 * sizeof(T));
+
+    const packmat_field f;
+    const Arith<A, S>   ar;
+    packmat_mat         m;
+    packmat_mat *       t;
+    const uint32_t      nr, nc, tc;
+    const size_t        ldm, ldt, flip;
+    const uint32_t      n32, mu, c32;    // n, floor(2^32 / n), 2^32 mod n
+    Poll                p;
+    bool                anywhere, stop;
+    size_t              mstart;    // first element of m's rows to change
+
+    // the window: Q and U as rows of W cells, G as rows of b cells
+    uint32_t c0, W, b, kb;
+    T        Q[KB_MAX][KB_MAX], U[KB_MAX][KB_MAX], G[KB_MAX][KB_MAX];
+
+    Elim(packmat_mat mm, packmat_mat * tt, packmat_poll poll, void * data)
+        : f(*mm.f), ar(f, lane_plan<T>(f).K), m(mm), t(tt), nr(mm.nrows),
+          nc(mm.ncols), tc(tt ? tt->ncols : 0),
+          ldm((size_t)layout_stride(CPW, nc) * CPW),
+          ldt((size_t)layout_stride(CPW, tc) * CPW), flip(lane_flip<T>()),
+          n32((uint32_t)f.n), mu(reduce32_mu(f.n)),
+          c32((uint32_t)((((uint64_t)1 << 32) - f.n) % f.n)), p(poll, data),
+          anywhere(false), stop(false), mstart(0), c0(0), W(0), b(0), kb(0)
+    {
+    }
+
+    T cell(uint32_t i, uint32_t j) const
+    {
+        return lane_load<T>(m.w, ((size_t)i * ldm + j) ^ flip);
+    }
+
+    void set_cell(uint32_t i, uint32_t j, T x)
+    {
+        lane_store<T>(m.w, ((size_t)i * ldm + j) ^ flip, x);
+    }
+
+    T * mrow(uint32_t i) const
+    {
+        return reinterpret_cast<T *>(m.w) + (size_t)i * ldm;
+    }
+
+    T * trow(uint32_t i) const
+    {
+        return reinterpret_cast<T *>(t->w) + (size_t)i * ldt;
+    }
+
+    // x mod n for x < 2^32, and for any x
+    uint32_t r32(uint64_t x) const
+    {
+        return reduce32((uint32_t)x, n32, mu);
+    }
+    uint32_t r64(uint64_t x) const
+    {
+        return r32(r32(x & 0xffffffffu) + (uint64_t)r32(x >> 32) * c32);
+    }
+
+    // Count w word operations; true if the caller must stop now. Without
+    // `anywhere` a stop waits for the caller's next whole row operation,
+    // without further polls.
+    bool tick(uint64_t w)
+    {
+        if (!stop && p.tick(w))
+            stop = true;
+        return stop && anywhere;
+    }
+
+    void swap(uint32_t i, uint32_t j)
+    {
+        const Ops & op = ops(m.f);
+        op.swap_rows(m, i, j);
+        if (t)
+            op.swap_rows(*t, i, j);
+    }
+
+    // The entry of row i at window column b, reduced by the b pivots
+    uint32_t reduced_entry(uint32_t i) const
+    {
+        uint64_t acc = cell(i, c0 + b);
+        for (uint32_t x = 0; x < b; x++) {
+            const uint64_t z = cell(i, c0 + x);
+            acc += z * (n32 - Q[x][b]);
+        }
+        return r64(acc);
+    }
+
+    // Row r + b, with entry v at column c0 + b reduced, becomes pivot b
+    void add_pivot(uint32_t r, uint32_t v)
+    {
+        const uint32_t j = b;
+        uint32_t       raw[KB_MAX], q[KB_MAX], g[KB_MAX];
+        uint64_t       acc[KB_MAX];
+        uint64_t       inv = 0;
+        const int      unit = mod_inv(f, v, &inv);
+        PACKMAT_ASSERT(unit == PACKMAT_OK);
+        (void)unit;
+        for (uint32_t x = 0; x < W; x++)
+            raw[x] = cell(r + j, c0 + x);
+
+        // q = (raw - raw[0..j) Q) / v from column j on, g = (e_j - raw[0..j)
+        // G) / v
+        for (uint32_t x = 0; x < W; x++)
+            acc[x] = x < j ? 0 : raw[x];
+        for (uint32_t y = 0; y < j; y++) {
+            const uint64_t s = raw[y];
+            if (s == 0)
+                continue;
+            for (uint32_t x = j; x < W; x++)
+                acc[x] += s * (n32 - Q[y][x]);
+            for (uint32_t x = 0; x < j; x++)
+                acc[x] += s * (n32 - G[y][x]);
+        }
+        for (uint32_t x = 0; x < W; x++) {
+            const uint32_t y = r32((uint64_t)r64(acc[x]) * inv);
+            q[x] = x < j ? 0 : y;
+            g[x] = y;
+        }
+        g[j] = (uint32_t)inv;
+
+        // the earlier rows of Q and G lose their entries at column j
+        for (uint32_t y = 0; y < j; y++) {
+            const uint64_t s = n32 - Q[y][j];
+            G[y][j] = 0;
+            if (s == n32)
+                continue;
+            for (uint32_t x = j; x < W; x++)
+                Q[y][x] = (T)r32(Q[y][x] + s * q[x]);
+            for (uint32_t x = 0; x <= j; x++)
+                G[y][x] = (T)r32(G[y][x] + s * g[x]);
+        }
+        for (uint32_t x = 0; x < W; x++)
+            Q[j][x] = U[j][x] = (T)q[x];
+        for (uint32_t x = 0; x <= j; x++)
+            G[j][x] = (T)g[x];
+        b++;
+    }
+
+    // Pivot rows r.. r + b - 1 = X times themselves, in m from mstart on
+    // and in all of t; X is G or U. False if the caller must stop at once.
+    bool transform(uint32_t r, const T (*X)[KB_MAX])
+    {
+        Y         coef[KB_MAX][KB_MAX];
+        const Y * x[KB_MAX];
+        T *       src[KB_MAX];
+        T *       tsrc[KB_MAX];
+        for (uint32_t j = 0; j < b; j++) {
+            for (uint32_t y = 0; y < b; y++)
+                coef[j][y] = X[j][y];
+            x[j] = coef[j];
+            src[j] = mrow(r + j);
+            tsrc[j] = t ? trow(r + j) : 0;
+        }
+        return transform_rows(x, src, mstart, ldm) ||
+               (t && transform_rows(x, tsrc, 0, ldt));
+    }
+
+    // rows[j] = sum over y of x[j][y] rows[y], for elements [e0, e1), by
+    // chunks through a buffer, each ticking b^2 times its words
+    bool transform_rows(const Y * const * x,
+                        T * const *       rows,
+                        size_t            e0,
+                        size_t            e1)
+    {
+        // rows of whole words, so that narrow_mem may treat them as such
+        const size_t CHUNK = 64;
+        alignas(8) T buf[KB_MAX][CHUNK];
+        T *          dst[KB_MAX];
+        for (uint32_t j = 0; j < b; j++)
+            dst[j] = buf[j];
+        for (size_t e = e0; e < e1; e += CHUNK) {
+            const size_t e2 = e1 - e < CHUNK ? e1 : e + CHUNK;
+            uint32_t     j = 0;
+            for (; j + 2 <= b; j += 2)
+                rows_combine<T, A, S, 2, Ln::NV>(ar, x + j, rows, b, dst + j,
+                                                 e, 0, e, e2);
+            for (; j < b; j++)
+                rows_combine<T, A, S, 1, Ln::NV>(ar, x + j, rows, b, dst + j,
+                                                 e, 0, e, e2);
+            for (uint32_t y = 0; y < b; y++)
+                memcpy(rows[y] + e, buf[y], (e2 - e) * sizeof(T));
+            if (tick((uint64_t)b * b * ((e2 - e) / CPW)))
+                return true;
+        }
+        return false;
+    }
+
+    // The rows dst += x times src for elements [e0, e1), by slices of
+    // at least POLL_WORK word operations; true if the caller must stop at
+    // once
+    template <int MR>
+    bool sliced(const Y * const * x,
+                const T * const * src,
+                uint32_t          cnt,
+                T * const *       dst,
+                size_t            e0,
+                size_t            e1)
+    {
+        const size_t sl = slice_cells(CPW, cnt, MR);
+        for (size_t e = e0; e < e1; e += sl) {
+            const size_t e2 = e1 - e < sl ? e1 : e + sl;
+            rows_combine<T, A, S, MR, Ln::NV>(ar, x, src, cnt, dst, 0, dst, e,
+                                              e2);
+            if (tick((uint64_t)MR * cnt * ((e2 - e) / CPW)))
+                return true;
+        }
+        return false;
+    }
+
+    // Row i -= z Q, z its raw entries at the pivot columns, in m from
+    // mstart on and in all of t; with `zero`, the entries at the pivot
+    // columns are zeroed first (inverse). Pivot rows from r on.
+    bool combine_row(uint32_t i, uint32_t r, bool zero)
+    {
+        Y         xs[KB_MAX];
+        const T * src[KB_MAX];
+        const T * tsrc[KB_MAX];
+        uint32_t  cnt = 0;
+        for (uint32_t j = 0; j < b; j++) {
+            const T z = cell(i, c0 + j);
+            if (z == 0)
+                continue;
+            if (zero)
+                set_cell(i, c0 + j, 0);
+            xs[cnt] = (Y)(f.n - z);
+            src[cnt] = mrow(r + j);
+            tsrc[cnt++] = t ? trow(r + j) : 0;
+        }
+        if (cnt == 0)
+            return false;
+        const Y * const x[1] = { xs };
+        T * const       dm[1] = { mrow(i) };
+        if (sliced<1>(x, src, cnt, dm, mstart, ldm))
+            return true;
+        if (t) {
+            T * const dt[1] = { trow(i) };
+            if (sliced<1>(x, tsrc, cnt, dt, 0, ldt))
+                return true;
+        }
+        return stop;
+    }
+
+    // Rows i and i2 as combine_row, in one pass over the pivot rows
+    bool combine_rows(uint32_t i, uint32_t i2, uint32_t r, bool zero)
+    {
+        Y         xs[2][KB_MAX];
+        const T * src[KB_MAX];
+        const T * tsrc[KB_MAX];
+        uint32_t  cnt = 0;
+        for (uint32_t j = 0; j < b; j++) {
+            const T z = cell(i, c0 + j), z2 = cell(i2, c0 + j);
+            if (z == 0 && z2 == 0)
+                continue;
+            if (zero) {
+                set_cell(i, c0 + j, 0);
+                set_cell(i2, c0 + j, 0);
+            }
+            xs[0][cnt] = (Y)(z ? f.n - z : 0);
+            xs[1][cnt] = (Y)(z2 ? f.n - z2 : 0);
+            src[cnt] = mrow(r + j);
+            tsrc[cnt++] = t ? trow(r + j) : 0;
+        }
+        if (cnt == 0)
+            return false;
+        const Y * const x[2] = { xs[0], xs[1] };
+        T * const       dm[2] = { mrow(i), mrow(i2) };
+        if (sliced<2>(x, src, cnt, dm, mstart, ldm))
+            return true;
+        if (t) {
+            T * const dt[2] = { trow(i), trow(i2) };
+            if (sliced<2>(x, tsrc, cnt, dt, 0, ldt))
+                return true;
+        }
+        return stop;
+    }
+
+    // The bulk: rows [lo, hi) but the pivot rows [r, r + b), two at a time
+    bool combine_all(uint32_t lo, uint32_t hi, uint32_t r, bool zero)
+    {
+        uint32_t held = ~0u;
+        for (uint32_t i = lo; i < hi; i++) {
+            if (i == r)
+                i += b;
+            if (i >= hi)
+                break;
+            if (held == ~0u) {
+                held = i;
+                continue;
+            }
+            if (combine_rows(held, i, r, zero))
+                return true;
+            held = ~0u;
+        }
+        return held != ~0u && combine_row(held, r, zero);
+    }
+
+    int echelon(unsigned   flags,
+                uint32_t * pivots,
+                uint32_t * rank,
+                uint64_t * det)
+    {
+        const bool reduced = flags & PACKMAT_ECHELON_REDUCED;
+        anywhere = flags & ECHELON_STOP_ANYWHERE;
+        kb = block_width(nr < nc ? nr : nc, BITS, reduced);
+        // rank and determinant need neither R nor Q of the pivot rows
+        const bool keep = !anywhere || t || pivots;
+        uint32_t   r = 0;
+        uint64_t   d = 1;
+        bool       odd = false;
+        for (uint32_t c = 0; c < nc && r < nr;) {
+            c0 = c;
+            mstart = (size_t)c0 / CPW * CPW;
+            W = nc - c0 < kb ? nc - c0 : kb;
+            b = 0;
+            bool gap = false;    // a column without pivot ends the block
+            while (b < W && r + b < nr) {
+                uint32_t i = r + b, v = 0;
+                for (; i < nr; i++) {
+                    v = reduced_entry(i);
+                    if (tick(1 + b / CPW))
+                        return PACKMAT_INTERRUPTED;
+                    if (v)
+                        break;
+                }
+                if (stop)
+                    return PACKMAT_INTERRUPTED;
+                if (i == nr) {
+                    if (flags & ECHELON_STOP_SINGULAR)
+                        return PACKMAT_SINGULAR;
+                    gap = true;
+                    break;
+                }
+                if (i != r + b) {
+                    swap(i, r + b);
+                    odd = !odd;
+                }
+                d = r32(d * v);
+                if (pivots)
+                    pivots[r + b] = c0 + b;
+                add_pivot(r, v);
+            }
+            if (b > 0) {
+                if (transform(r, G) || stop)
+                    return PACKMAT_INTERRUPTED;
+                if (combine_all(reduced ? 0 : r + b, nr, r, false))
+                    return PACKMAT_INTERRUPTED;
+                if ((!reduced && keep && transform(r, U)) || stop)
+                    return PACKMAT_INTERRUPTED;
+            }
+            r += b;
+            c = c0 + b + (gap ? 1 : 0);
+        }
+        if (rank)
+            *rank = r;
+        if (det)
+            *det = r < nr ? 0 : odd ? mod_neg(f, d) : d;
+        return PACKMAT_OK;
+    }
+
+    // In-place Gauss-Jordan as generic_invert: pivot rows become A^-1 at
+    // the pivot columns and A^-1 times themselves elsewhere, i.e. G P'
+    // with P' the pivot rows with the identity at the pivot columns;
+    // every other row i, z its raw entries there, becomes -z A^-1 there
+    // and row i - z G P' elsewhere.
+    int invert(uint32_t * perm)
+    {
+        anywhere = true;
+        const uint32_t n = nr;
+        kb = block_width(n, BITS, true);
+        for (uint32_t k = 0; k < n; k += b) {
+            c0 = k;
+            W = n - k < kb ? n - k : kb;
+            b = 0;
+            while (b < W) {
+                uint32_t i = k + b, v = 0;
+                for (; i < n; i++) {
+                    v = reduced_entry(i);
+                    if (tick(1 + b / CPW))
+                        return PACKMAT_INTERRUPTED;
+                    if (v)
+                        break;
+                }
+                if (i == n)
+                    return PACKMAT_SINGULAR;
+                perm[k + b] = i;
+                if (i != k + b)
+                    swap(i, k + b);
+                add_pivot(k, v);
+            }
+            for (uint32_t j = 0; j < b; j++)
+                for (uint32_t y = 0; y < b; y++)
+                    set_cell(k + j, k + y, j == y ? 1 : 0);
+            if (transform(k, G))
+                return PACKMAT_INTERRUPTED;
+            if (combine_all(0, n, k, true))
+                return PACKMAT_INTERRUPTED;
+        }
+        const Ops & op = ops(m.f);
+        for (uint32_t k = n; k-- > 0;)
+            op.swap_cols(m, k, perm[k]);
+        return PACKMAT_OK;
+    }
+};
+
+template <class T, LaneBits BITS>
+const uint32_t Elim<T, BITS>::CPW;
+
+// Below this many rows or columns the generic code is faster (Mac)
+const uint32_t LANE_ELIM_MIN = 12;
+
+// Rows of m (and t) start at words, and m is not small
+template <class T>
+bool lane_rows(packmat_mat m, const packmat_mat * t)
+{
+    const uint32_t CPW = 64 / (8 * sizeof(T));
+    return m.nrows >= LANE_ELIM_MIN && m.ncols >= LANE_ELIM_MIN &&
+           layout_rpw(CPW, m.ncols) == 1 &&
+           (!t || t->ncols == 0 || layout_rpw(CPW, t->ncols) == 1);
+}
+
+// Out of line: the window of Elim takes kilobytes of stack, which the
+// callers' small cases should not set up
+#if defined(__GNUC__)
+#define LANE_NOINLINE __attribute__((noinline))
+#else
+#define LANE_NOINLINE
+#endif
+
+template <class T, LaneBits BITS>
+LANE_NOINLINE int echelon_bits(packmat_mat   m,
+                               packmat_mat * t,
+                               unsigned      flags,
+                               uint32_t *    pivots,
+                               uint32_t *    rank,
+                               uint64_t *    det,
+                               packmat_poll  poll,
+                               void *        data)
+{
+    Elim<T, BITS> e(m, t, poll, data);
+    return e.echelon(flags, pivots, rank, det);
+}
+
+template <class T, LaneBits BITS>
+LANE_NOINLINE int
+invert_bits(packmat_mat m, uint32_t * perm, packmat_poll poll, void * data)
+{
+    Elim<T, BITS> e(m, 0, poll, data);
+    return e.invert(perm);
+}
+
 }    // namespace
 
 /****************************************************************************
@@ -617,6 +1135,52 @@ int lane_product(const packmat_field & f,
     return PACKMAT_OK;
 }
 
+template <class T>
+int lane_echelon(packmat_mat   m,
+                 packmat_mat * t,
+                 unsigned      flags,
+                 uint32_t *    pivots,
+                 uint32_t *    rank,
+                 uint64_t *    det,
+                 void *        scratch,
+                 packmat_poll  poll,
+                 void *        data)
+{
+    if (!lane_rows<T>(m, t))
+        return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
+                               data);
+    switch (lane_plan<T>(*m.f).bits) {
+    case LANES16:
+        return echelon_bits<uint8_t, LANES16>(m, t, flags, pivots, rank, det,
+                                              poll, data);
+    case LANES32:
+        return echelon_bits<T, LANES32>(m, t, flags, pivots, rank, det, poll,
+                                        data);
+    default:
+        return echelon_bits<uint16_t, LANES64>(m, t, flags, pivots, rank, det,
+                                               poll, data);
+    }
+}
+
+template <class T>
+int lane_invert(packmat_mat  m,
+                uint32_t *   perm,
+                void *       scratch,
+                packmat_poll poll,
+                void *       data)
+{
+    if (!lane_rows<T>(m, 0))
+        return generic_invert(m, perm, scratch, poll, data);
+    switch (lane_plan<T>(*m.f).bits) {
+    case LANES16:
+        return invert_bits<uint8_t, LANES16>(m, perm, poll, data);
+    case LANES32:
+        return invert_bits<T, LANES32>(m, perm, poll, data);
+    default:
+        return invert_bits<uint16_t, LANES64>(m, perm, poll, data);
+    }
+}
+
 template size_t lane_mul_scratch<uint8_t>(const packmat_field &,
                                           uint32_t,
                                           uint32_t,
@@ -637,4 +1201,27 @@ template int    lane_product<uint16_t>(const packmat_field &,
                                        packmat_mat,
                                        void *,
                                        Poll &);
+template int    lane_echelon<uint8_t>(packmat_mat,
+                                      packmat_mat *,
+                                      unsigned,
+                                      uint32_t *,
+                                      uint32_t *,
+                                      uint64_t *,
+                                      void *,
+                                      packmat_poll,
+                                      void *);
+template int    lane_echelon<uint16_t>(packmat_mat,
+                                       packmat_mat *,
+                                       unsigned,
+                                       uint32_t *,
+                                       uint32_t *,
+                                       uint64_t *,
+                                       void *,
+                                       packmat_poll,
+                                       void *);
+template int
+lane_invert<uint8_t>(packmat_mat, uint32_t *, void *, packmat_poll, void *);
+template int
+lane_invert<uint16_t>(packmat_mat, uint32_t *, void *, packmat_poll, void *);
+
 }    // namespace packmat

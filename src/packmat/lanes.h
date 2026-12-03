@@ -8,8 +8,8 @@
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
 **  Internal to the packed matrix core: cells of the narrow kinds as arrays,
-**  and sums of products of them in SIMD lanes, for the products and v * M
-**  of M8 and M16 (lanes.cc).
+**  and sums of products of them in SIMD lanes, for the products, v * M and
+**  elimination of M8 and M16 (lanes.cc).
 **
 **  A lane of A bits holds the sum of K = (2^A - 1) / (n - 1)^2 products of
 **  residues. combine() adds its lanes into wider sums every K products, so
@@ -506,6 +506,9 @@ inline bool lane_takes(uint32_t cpw, uint32_t m, uint32_t k, uint32_t n)
            (m == 1 || layout_rpw(cpw, k) == 1);
 }
 
+// Pivots per block of elimination if nonzero, else lanes.cc's rule; for
+// tests and tuning only (not thread-safe)
+extern uint32_t lane_block_override;
 
 template <class T>
 size_t
@@ -519,6 +522,24 @@ int lane_product(const packmat_field & f,
                  packmat_mat           b,
                  void *                scratch,
                  Poll &                p);
+
+template <class T>
+int lane_echelon(packmat_mat   m,
+                 packmat_mat * t,
+                 unsigned      flags,
+                 uint32_t *    pivots,
+                 uint32_t *    rank,
+                 uint64_t *    det,
+                 void *        scratch,
+                 packmat_poll  poll,
+                 void *        data);
+
+template <class T>
+int lane_invert(packmat_mat  m,
+                uint32_t *   perm,
+                void *       scratch,
+                packmat_poll poll,
+                void *       data);
 
 }    // namespace packmat
 
