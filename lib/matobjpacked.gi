@@ -134,8 +134,8 @@ InstallTagBasedMethod( NewZeroVector,
 
 # The generic methods with a matrix or vector object as input call
 # Unpack; with a packed example, compressed and packed input goes to the
-# kernel as it is. Matrix( filt, R, M ) and Vector( filt, R, v ) keep the
-# generic methods, which serve every representation.
+# kernel as it is. Packed input to compressed targets: PACKMAT_Compressed
+# below.
 InstallMethod( Matrix,
   [ IsMatrixObj, IsPackedMatrixRep ],
   function( M, example )
@@ -155,14 +155,14 @@ InstallMethod( Vector,
 
 # Compressed copies over GF(p), p <= 256, made by the kernel without entry
 # objects, for R the base domain of obj and GF(p) itself (not Integers mod
-# p); other targets, base domains and empty matrices take the generic
-# methods. The results are those of the generic ones: a new vector, or a
+# p); other targets, base domains and matrices without rows or columns
+# take the generic methods. The results are those of the generic ones: a new vector, or a
 # matrix that ConvertToMatrixRep made from new rows.
 BindGlobal( "PACKMAT_Compressed", function( filt, R, obj )
     local C;
     if IsPackedMatrixRep( obj ) then
       if not filt in [ IsGF2MatrixRep, Is8BitMatrixRep ] or
-         NrRows( obj ) = 0 then
+         NrRows( obj ) = 0 or NrCols( obj ) = 0 then
         return fail;
       fi;
     elif not filt in [ IsGF2VectorRep, Is8BitVectorRep ] then

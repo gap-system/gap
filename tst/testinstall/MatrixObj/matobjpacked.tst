@@ -1,4 +1,4 @@
-#@local F, F3, M, N, P, Q, R, v, w, u, l, d, h, x, L, fam, v2, p, t
+#@local F, F3, M, N, P, Q, R, v, w, u, l, d, h, x, L, fam, v2, p, t, z
 gap> START_TEST( "matobjpacked.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 
@@ -435,6 +435,56 @@ gap> PACKMAT_Compressed( Is8BitMatrixRep, Integers mod 7, M );
 fail
 gap> Matrix( Is8BitMatrixRep, GF(7), M );
 [ [ Z(7)^0, Z(7)^2 ] ]
+
+#
+# Without rows, columns or entries: the same outcome as the generic route,
+# which cannot convert 3 x 0 matrices
+#
+gap> z := function( q, P )
+>      local F, f, ex, gen, ok, r;
+>      F := GF(q);
+>      if IsMatrixObj( P ) then
+>        f := [ IsGF2MatrixRep, Is8BitMatrixRep ][ Minimum( q, 3 ) - 1 ];
+>        ex := ImmutableMatrix( F, [ [ One( F ) ] ] );
+>        gen := CALL_WITH_CATCH( NewMatrix, [ f, F, NrCols( P ), Unpack( P ) ] );
+>      else
+>        f := [ IsGF2VectorRep, Is8BitVectorRep ][ Minimum( q, 3 ) - 1 ];
+>        ex := ImmutableVector( F, [ One( F ) ] );
+>        gen := CALL_WITH_CATCH( NewVector, [ f, F, Unpack( P ) ] );
+>      fi;
+>      ok := true;
+>      for P in [ P, Immutable( P ) ] do
+>        if IsMatrixObj( P ) then
+>          r := [ CALL_WITH_CATCH( Matrix, [ f, F, P ] ),
+>                 CALL_WITH_CATCH( Matrix, [ P, ex ] ) ];
+>        else
+>          r := [ CALL_WITH_CATCH( Vector, [ f, F, P ] ),
+>                 CALL_WITH_CATCH( Vector, [ P, ex ] ) ];
+>        fi;
+>        ok := ok and ForAll( r, x -> x[1] = gen[1] and ( not x[1] or
+>                x[2] = gen[2] and IsIdenticalObj( TypeObj( x[2] ), TypeObj( gen[2] ) ) ) );
+>      od;
+>      return ok;
+>    end;;
+gap> ForAll( [ 2, 7, 251 ], q -> z( q, ZeroVector( IsPackedVectorRep, GF(q), 0 ) ) and
+>        ForAll( [ [ 0, 0 ], [ 0, 3 ], [ 3, 0 ] ],
+>                d -> z( q, ZeroMatrix( IsPackedMatrixRep, GF(q), d[1], d[2] ) ) ) );
+Error, cannot convert <m> to 'IsGF2MatrixRep'
+Error, cannot convert <m> to 'IsGF2MatrixRep'
+Error, cannot convert <m> to 'IsGF2MatrixRep'
+Error, cannot convert <m> to 'IsGF2MatrixRep'
+Error, cannot convert <m> to 'IsGF2MatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+Error, cannot convert <m> to 'Is8BitMatrixRep'
+true
 
 #
 # Compressed copies: the kernel allocates the rows one by one while it
