@@ -34,6 +34,12 @@
 #endif
 #endif
 
+// x86, whose products differ (lanes.cc)
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||           \
+    defined(_M_IX86)
+#define PACKMAT_LANES_X86
+#endif
+
 // gcc keeps the lanes of a loop of constant trip count in memory unless it
 // unrolls the loop, which it does at -O2 only if told
 #if defined(__GNUC__) && !defined(__clang__)
@@ -166,6 +172,59 @@ struct Vec {
 #else
         for (int e = 0; e < L; e++)
             c.x[e] = (A)(c.x[e] + (A)(y.x[e] * x));
+#endif
+    }
+
+    // q = y * x, wrapping in A
+    static void mul(V & q, const V & y, A x)
+    {
+#ifdef PACKMAT_HAVE_VECTORS
+        q = y * x;
+#else
+        for (int e = 0; e < L; e++)
+            q.x[e] = (A)(y.x[e] * x);
+#endif
+    }
+
+    // lo += the low L lanes of q, hi += its high L lanes, q of lanes of P
+    // half as wide as A
+    template <class P>
+    static void add_wide(V & lo, V & hi, const typename Vec<P>::V & q)
+    {
+#ifdef PACKMAT_HAVE_VECTORS
+        // all of q in one conversion: by halves, gcc for x86 shuffles lane
+        // by lane
+        typedef A W2 __attribute__((vector_size(32)));
+        const W2  w = __builtin_convertvector(q, W2);
+        V         w0, w1;
+        memcpy(&w0, &w, sizeof w0);
+        memcpy(&w1, reinterpret_cast<const char *>(&w) + sizeof w0,
+               sizeof w1);
+        lo += w0;
+        hi += w1;
+#else
+        for (int e = 0; e < L; e++) {
+            lo.x[e] = (A)(lo.x[e] + q.x[e]);
+            hi.x[e] = (A)(hi.x[e] + q.x[L + e]);
+        }
+#endif
+    }
+
+    // q = lo and hi narrowed to lanes of P half as wide as A
+    template <class P>
+    static void pack(typename Vec<P>::V & q, const V & lo, const V & hi)
+    {
+#ifdef PACKMAT_HAVE_VECTORS
+        typedef A W2 __attribute__((vector_size(32)));
+        W2        w;
+        memcpy(&w, &lo, sizeof lo);
+        memcpy(reinterpret_cast<char *>(&w) + sizeof lo, &hi, sizeof hi);
+        q = __builtin_convertvector(w, typename Vec<P>::V);
+#else
+        for (int e = 0; e < L; e++) {
+            q.x[e] = (P)lo.x[e];
+            q.x[L + e] = (P)hi.x[e];
+        }
 #endif
     }
 
@@ -311,33 +370,95 @@ struct ListRows {
     }
 };
 
+// c += y * x in lanes of A, the products formed in lanes of P: P = A, or
+// P half as wide, with c two vectors that take the low and high halves
+template <class A, class P>
+struct MulAdd {
+    static void run(typename Vec<A>::V * c, const typename Vec<P>::V & y, P x)
+    {
+        typename Vec<P>::V q;
+        Vec<P>::mul(q, y, x);
+        Vec<A>::template add_wide<P>(c[0], c[1], q);
+    }
+};
+
+template <class A>
+struct MulAdd<A, A> {
+    static void run(typename Vec<A>::V * c, const typename Vec<A>::V & y, A x)
+    {
+        Vec<A>::madd(c[0], y, x);
+    }
+};
+
+// The cells of matrix words at p, by memory order, as lanes of A: c[0] and
+// c[1] the 2 L of them, converted through lanes of P half as wide as A
+// (which gcc converts by vectors where it would convert bytes to 32-bit
+// lanes one by one), or c[0] the L of them if P = A
+template <class A, class P>
+struct MemCells {
+    template <class T>
+    static void load(typename Vec<A>::V * c, const T * p)
+    {
+        typename Vec<P>::V w;
+        Vec<P>::load_mem(w, p);
+        Vec<A>::zero(c[0]);
+        Vec<A>::zero(c[1]);
+        Vec<A>::template add_wide<P>(c[0], c[1], w);
+    }
+
+    template <class T>
+    static void store(T * p, const typename Vec<A>::V * c)
+    {
+        typename Vec<P>::V q;
+        Vec<A>::template pack<P>(q, c[0], c[1]);
+        Vec<P>::narrow_mem(p, q);
+    }
+};
+
+template <class A>
+struct MemCells<A, A> {
+    template <class T>
+    static void load(typename Vec<A>::V * c, const T * p)
+    {
+        Vec<A>::load_mem(c[0], p);
+    }
+
+    template <class T>
+    static void store(T * p, const typename Vec<A>::V * c)
+    {
+        Vec<A>::narrow_mem(p, c[0]);
+    }
+};
+
 // c[r][v] += the sum over t in [t0, t1) of x[r][t] times the cells v * L
-// to (v + 1) * L - 1 of y.row(t), wrapping in A
-template <class A, int MR, int NV, class X, class Rows>
+// to (v + 1) * L - 1 of y.row(t), wrapping in A, L the lanes of A. The
+// products are formed in lanes of P (MulAdd), so NV is a multiple of
+// sizeof(A) / sizeof(P).
+template <class A, class P, int MR, int NV, class X, class Rows>
 inline void accumulate(typename Vec<A>::V (&c)[MR][NV],
                        const X * const * x,
                        const Rows &      y,
                        uint32_t          t0,
                        uint32_t          t1)
 {
-    typedef Vec<A>         VA;
-    typedef typename VA::V V;
+    typedef Vec<P> VP;
+    enum { H = sizeof(A) / sizeof(P), NP = NV / H };
     for (uint32_t t = t0; t < t1; t++) {
         const typename Rows::Cell * p = y.row(t);
-        V                           w[NV];
+        typename VP::V              w[NP];
         PACKMAT_UNROLL
-        for (int v = 0; v < NV; v++) {
+        for (int u = 0; u < NP; u++) {
             if (Rows::MEM)
-                VA::load_mem(w[v], p + v * VA::L);
+                VP::load_mem(w[u], p + u * VP::L);
             else
-                VA::load(w[v], p + v * VA::L);
+                VP::load(w[u], p + u * VP::L);
         }
         PACKMAT_UNROLL
         for (int r = 0; r < MR; r++) {
-            const A s = x[r][t];
+            const P s = (P)x[r][t];
             PACKMAT_UNROLL
-            for (int v = 0; v < NV; v++)
-                VA::madd(c[r][v], w[v], s);
+            for (int u = 0; u < NP; u++)
+                MulAdd<A, P>::run(&c[r][u * H], w[u], s);
         }
     }
 }
@@ -345,7 +466,7 @@ inline void accumulate(typename Vec<A>::V (&c)[MR][NV],
 // For r < MR and e < NV * L: out[r * NV * L + e] += the sum over t < k of
 // x[r][t] times element e of y.row(t). The sums run in lanes of A, which
 // are added into out every K products.
-template <class A, class S, int MR, int NV, class X, class Rows>
+template <class A, class P, class S, int MR, int NV, class X, class Rows>
 inline void
 combine(const X * const * x, const Rows & y, uint32_t k, uint32_t K, S * out)
 {
@@ -361,7 +482,7 @@ combine(const X * const * x, const Rows & y, uint32_t k, uint32_t K, S * out)
             for (int v = 0; v < NV; v++)
                 VA::zero(c[r][v]);
         }
-        accumulate<A, MR, NV>(c, x, y, t0, t1);
+        accumulate<A, P, MR, NV>(c, x, y, t0, t1);
         for (int r = 0; r < MR; r++)
             for (int v = 0; v < NV; v++) {
                 A tmp[L];

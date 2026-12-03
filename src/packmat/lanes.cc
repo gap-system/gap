@@ -106,9 +106,13 @@ struct Arith {
     }
 };
 
+// The arithmetic of Ln, a Lanes below
+template <class Ln>
+using ArithOf = Arith<typename Ln::A, typename Ln::S>;
+
 // Sums that stay in the lanes
-template <class T, class A, class S, int MR, int NV, class X>
-inline void rows_lanes(const Arith<A, S> & ar,
+template <class T, class Ln, int MR, int NV, class X>
+inline void rows_lanes(const ArithOf<Ln> & ar,
                        const X * const *   x,
                        const T * const *   src,
                        uint32_t            cnt,
@@ -117,30 +121,37 @@ inline void rows_lanes(const Arith<A, S> & ar,
                        const T * const *   init,
                        size_t              e)
 {
+    typedef typename Ln::A A;
+    typedef typename Ln::P P;
     typedef Vec<A>         VA;
     typedef typename VA::V V;
-    typedef LaneMod<A>     LM;
-    const int              L = VA::L;
-    V                      c[MR][NV];
+    typedef MemCells<A, P> MC;
+    enum { H = sizeof(A) / sizeof(P) };
+    const int L = VA::L;
+    V         c[MR][NV];
     for (int r = 0; r < MR; r++)
-        for (int v = 0; v < NV; v++) {
+        for (int v = 0; v < NV; v += H) {
             if (init)
-                VA::load_mem(c[r][v], init[r] + e + v * L);
+                MC::load(&c[r][v], init[r] + e + v * L);
             else
-                VA::zero(c[r][v]);
+                for (int h = 0; h < H; h++)
+                    VA::zero(c[r][v + h]);
         }
     const ListRows<T> rows = { src, e };
-    accumulate<A, MR, NV>(c, x, rows, 0, cnt);
+    accumulate<A, P, MR, NV>(c, x, rows, 0, cnt);
+    // reduced and stored H vectors at a time: reduced all first, the sums
+    // of 64-bit lanes spill on x86
     for (int r = 0; r < MR; r++)
-        for (int v = 0; v < NV; v++) {
-            LM::run(c[r][v], ar.n, ar.mu, ar.c32);
-            VA::narrow_mem(dst[r] + (e - dbase) + v * L, c[r][v]);
+        for (int v = 0; v < NV; v += H) {
+            for (int h = 0; h < H; h++)
+                LaneMod<A>::run(c[r][v + h], ar.n, ar.mu, ar.c32);
+            MC::store(dst[r] + (e - dbase) + v * L, &c[r][v]);
         }
 }
 
 // Sums added into sums of S
-template <class T, class A, class S, int MR, int NV, class X>
-inline void rows_sums(const Arith<A, S> & ar,
+template <class T, class Ln, int MR, int NV, class X>
+inline void rows_sums(const ArithOf<Ln> & ar,
                       const X * const *   x,
                       const T * const *   src,
                       uint32_t            cnt,
@@ -149,20 +160,22 @@ inline void rows_sums(const Arith<A, S> & ar,
                       const T * const *   init,
                       size_t              e)
 {
-    const int CW = NV * Vec<A>::L;
-    S         out[MR * CW];
+    typedef typename Ln::A A;
+    typedef typename Ln::S S;
+    const int              CW = NV * Vec<A>::L;
+    S                      out[MR * CW];
     for (int r = 0; r < MR; r++)
         for (int q = 0; q < CW; q++)
             out[r * CW + q] = init ? mem_load(init[r] + e + q) : 0;
     const ListRows<T> rows = { src, e };
-    combine<A, S, MR, NV>(x, rows, cnt, ar.K, out);
+    combine<A, typename Ln::P, S, MR, NV>(x, rows, cnt, ar.K, out);
     for (int r = 0; r < MR; r++)
         for (int q = 0; q < CW; q++)
             mem_store(dst[r] + (e - dbase) + q, (T)ar.red(out[r * CW + q]));
 }
 
-template <class T, class A, class S, int MR, int NV, class X>
-void rows_combine(const Arith<A, S> & ar,
+template <class T, class Ln, int MR, int NV, class X>
+void rows_combine(const ArithOf<Ln> & ar,
                   const X * const *   x,
                   const T * const *   src,
                   uint32_t            cnt,
@@ -172,20 +185,24 @@ void rows_combine(const Arith<A, S> & ar,
                   size_t              e0,
                   size_t              e1)
 {
-    const int  L = Vec<A>::L, CW = NV * L;
+    typedef typename Ln::A A;
+    typedef typename Ln::P P;
+    enum { H = sizeof(A) / sizeof(P) };
+    const int  CW = NV * Vec<A>::L, L1 = Vec<P>::L;
     const bool fast = cnt <= ar.Kinit;
     size_t     e = e0;
     for (; e1 - e >= (size_t)CW; e += CW) {
         if (fast)
-            rows_lanes<T, A, S, MR, NV>(ar, x, src, cnt, dst, dbase, init, e);
+            rows_lanes<T, Ln, MR, NV>(ar, x, src, cnt, dst, dbase, init, e);
         else
-            rows_sums<T, A, S, MR, NV>(ar, x, src, cnt, dst, dbase, init, e);
+            rows_sums<T, Ln, MR, NV>(ar, x, src, cnt, dst, dbase, init, e);
     }
-    for (; e < e1; e += L) {
+    // the tail by single vectors of products, H vectors of lanes
+    for (; e < e1; e += L1) {
         if (fast)
-            rows_lanes<T, A, S, MR, 1>(ar, x, src, cnt, dst, dbase, init, e);
+            rows_lanes<T, Ln, MR, H>(ar, x, src, cnt, dst, dbase, init, e);
         else
-            rows_sums<T, A, S, MR, 1>(ar, x, src, cnt, dst, dbase, init, e);
+            rows_sums<T, Ln, MR, H>(ar, x, src, cnt, dst, dbase, init, e);
     }
 }
 
@@ -197,14 +214,31 @@ inline size_t slice_cells(uint32_t cpw, uint32_t cnt, uint32_t mr)
     return (size_t)((POLL_WORK + c - 1) / c) * cpw;
 }
 
+// Products of M8 cells fit in 16 bits, and of M16 cells in 32 bits. Formed
+// in lanes that narrow and then widened (MulAdd), they cost an instruction
+// more per vector where the target multiplies and adds widening (arm64's
+// umlal, which clang forms), but save where it does not: x86 multiplies
+// 32-bit lanes only from SSE4.1 on, and gcc multiplies 64-bit lanes as 64
+// x 64 bits. M16 in 32-bit lanes keeps its products there: they reach
+// 2^28. The portable build forms them narrow too, so that its tests cover
+// MulAdd everywhere.
+#if defined(PACKMAT_PORTABLE) || defined(PACKMAT_LANES_X86) ||               \
+    (defined(__GNUC__) && !defined(__clang__))
+#define PACKMAT_NARROW_M8
+#endif
+#if defined(PACKMAT_PORTABLE) || (defined(__GNUC__) && !defined(__clang__))
+#define PACKMAT_NARROW_M16
+#endif
+
 // The lane types of a plan, and the shapes of their kernels: NV vectors
-// per row of a combination; panels of KC rows and NC columns
+// of A per row of a combination; panels of KC rows and NC columns
 template <class T, LaneBits BITS>
 struct Lanes;
 
 template <>
 struct Lanes<uint8_t, LANES16> {
     typedef uint16_t A;
+    typedef uint16_t P;    // products
     typedef uint8_t  Y;    // panel cells
     typedef uint32_t S;
     enum { NV = 4, MR = 4, KC = 1024, NC = 128 };
@@ -213,6 +247,11 @@ struct Lanes<uint8_t, LANES16> {
 template <>
 struct Lanes<uint8_t, LANES32> {
     typedef uint32_t A;
+#ifdef PACKMAT_NARROW_M8
+    typedef uint16_t P;
+#else
+    typedef uint32_t P;
+#endif
     typedef uint16_t Y;
     typedef uint32_t S;
     enum { NV = 4, MR = 4, KC = 512, NC = 128 };
@@ -221,6 +260,7 @@ struct Lanes<uint8_t, LANES32> {
 template <>
 struct Lanes<uint16_t, LANES32> {
     typedef uint32_t A;
+    typedef uint32_t P;
     typedef uint16_t Y;
     typedef uint64_t S;
     enum { NV = 4, MR = 4, KC = 512, NC = 128 };
@@ -229,6 +269,11 @@ struct Lanes<uint16_t, LANES32> {
 template <>
 struct Lanes<uint16_t, LANES64> {
     typedef uint64_t A;
+#ifdef PACKMAT_NARROW_M16
+    typedef uint32_t P;
+#else
+    typedef uint64_t P;
+#endif
     typedef uint32_t Y;
     typedef uint64_t S;
     enum { NV = 4, MR = 4, KC = 256, NC = 128 };
@@ -250,8 +295,10 @@ template <class T, LaneBits BITS>
 struct Panels {
     typedef Lanes<T, BITS> Ln;
     typedef typename Ln::A A;
+    typedef typename Ln::P P;
     typedef typename Ln::Y Y;
     typedef typename Ln::S S;
+    enum { H = sizeof(A) / sizeof(P) };
     static const uint32_t  CPW = 64 / (8 * sizeof(T));
     static const int       NR = Ln::NV * Vec<A>::L;
     static const uint32_t  KC = Ln::KC, NC = Ln::NC;
@@ -343,20 +390,24 @@ struct Panels {
             const uint32_t       nr = nc - jr < (uint32_t)NR ? nc - jr : NR;
             const StridedRows<Y> rows = { panel + (size_t)jr * kc, NR };
             if (fast) {
-                const int nv = (int)nr / L;
-                V         c[R][NV];
+                // nr is a multiple of CPW, so nv of H
+                typedef MemCells<A, P> MC;
+                const int              nv = (int)nr / L;
+                V                      c[R][NV];
                 for (int r = 0; r < R; r++)
-                    for (int v = 0; v < NV; v++) {
+                    for (int v = 0; v < NV; v += H) {
                         if (pc > 0 && v < nv)
-                            VA::load_mem(c[r][v], dr[r] + jr + v * L);
+                            MC::load(&c[r][v], dr[r] + jr + v * L);
                         else
-                            VA::zero(c[r][v]);
+                            for (int h = 0; h < H; h++)
+                                VA::zero(c[r][v + h]);
                     }
-                accumulate<A, R, NV>(c, x, rows, 0, kc);
+                accumulate<A, P, R, NV>(c, x, rows, 0, kc);
                 for (int r = 0; r < R; r++)
-                    for (int v = 0; v < nv; v++) {
-                        LaneMod<A>::run(c[r][v], ar.n, ar.mu, ar.c32);
-                        VA::narrow_mem(dr[r] + jr + v * L, c[r][v]);
+                    for (int v = 0; v < nv; v += H) {
+                        for (int h = 0; h < H; h++)
+                            LaneMod<A>::run(c[r][v + h], ar.n, ar.mu, ar.c32);
+                        MC::store(dr[r] + jr + v * L, &c[r][v]);
                     }
             }
             else {
@@ -365,7 +416,7 @@ struct Panels {
                         out[r * NR + e] = pc == 0 || (uint32_t)e >= nr ? 0
                                           : slots ? mem_load(dr[r] + jr + e)
                                                   : d.get(i + r, jc + jr + e);
-                combine<A, S, R, Ln::NV>(x, rows, kc, ar.K, out);
+                combine<A, P, S, R, Ln::NV>(x, rows, kc, ar.K, out);
                 for (int r = 0; r < R; r++)
                     for (uint32_t e = 0; e < nr; e++) {
                         const T y = (T)ar.red(out[r * NR + e]);
@@ -474,8 +525,8 @@ int vec_mul(const packmat_field & f,
         const size_t sl = slice_cells(CPW, cnt, 1);
         for (size_t e = 0; e < cells; e += sl) {
             const size_t e2 = cells - e < sl ? cells : e + sl;
-            rows_combine<T, A, S, 1, Ln::NV>(ar, x, rows, cnt, dr, 0,
-                                             t0 > 0 ? ir : 0, e, e2);
+            rows_combine<T, Ln, 1, Ln::NV>(ar, x, rows, cnt, dr, 0,
+                                           t0 > 0 ? ir : 0, e, e2);
             if (p.tick((uint64_t)cnt * ((e2 - e) / CPW)))
                 return PACKMAT_INTERRUPTED;
         }
@@ -778,11 +829,11 @@ struct Elim {
             const size_t e2 = e1 - e < CHUNK ? e1 : e + CHUNK;
             uint32_t     j = 0;
             for (; j + 2 <= b; j += 2)
-                rows_combine<T, A, S, 2, Ln::NV>(ar, x + j, rows, b, dst + j,
-                                                 e, 0, e, e2);
+                rows_combine<T, Ln, 2, Ln::NV>(ar, x + j, rows, b, dst + j, e,
+                                               0, e, e2);
             for (; j < b; j++)
-                rows_combine<T, A, S, 1, Ln::NV>(ar, x + j, rows, b, dst + j,
-                                                 e, 0, e, e2);
+                rows_combine<T, Ln, 1, Ln::NV>(ar, x + j, rows, b, dst + j, e,
+                                               0, e, e2);
             for (uint32_t y = 0; y < b; y++)
                 memcpy(rows[y] + e, buf[y], (e2 - e) * sizeof(T));
             if (tick((uint64_t)b * b * ((e2 - e) / CPW)))
@@ -805,8 +856,8 @@ struct Elim {
         const size_t sl = slice_cells(CPW, cnt, MR);
         for (size_t e = e0; e < e1; e += sl) {
             const size_t e2 = e1 - e < sl ? e1 : e + sl;
-            rows_combine<T, A, S, MR, Ln::NV>(ar, x, src, cnt, dst, 0, dst, e,
-                                              e2);
+            rows_combine<T, Ln, MR, Ln::NV>(ar, x, src, cnt, dst, 0, dst, e,
+                                            e2);
             if (tick((uint64_t)MR * cnt * ((e2 - e) / CPW)))
                 return true;
         }
