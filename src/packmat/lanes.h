@@ -431,6 +431,10 @@ struct Reducer<uint64_t> {
 **  least 16 products, (n - 1)^2 < 2^12, else in 32-bit lanes (at least
 **  66051); one of M16 cells in 32-bit lanes if they hold at least 16,
 **  (n - 1)^2 < 2^28, else in 64-bit lanes.
+**
+**  A call puts at most 1024 products in a lane (KC, VM_ROWS, KB_MAX of
+**  lanes.cc), so the bounds of M8's 32-bit and of 64-bit lanes never bind:
+**  64-bit lane sums stay below 1024 (2^16 - 1)^2 + 2^16 < 2^42.
 */
 
 enum LaneBits { LANES16, LANES32, LANES64 };

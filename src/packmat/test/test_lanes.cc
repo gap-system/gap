@@ -49,8 +49,9 @@ void scramble(Buf & b)
 // Moduli at the plan boundaries: M8 in 16-bit lanes up to (n - 1)^2 <
 // 2^12, n = 64, then 32-bit lanes; M16 in 32-bit lanes up to (n - 1)^2 <
 // 2^28, n = 16384, then 64-bit lanes. Primes and composites on each side,
-// the kind limits, and the two n whose lanes hold one product less on top
-// of a residue: 10 (809 products, 808) and 10236 (41, 40).
+// the kind limits, and n = 10 (K = 809) and 10236 (K = 41): of the n whose
+// lanes hold one product less on top of a residue, Kinit = K - 1, the two
+// with K <= 1024, the most products a call puts in a lane.
 // clang-format off
 const KindModulus MODULI[] = {
     { PACKMAT_M8, 2 },       { PACKMAT_M8, 3 },       { PACKMAT_M8, 7 },
