@@ -349,6 +349,25 @@ InstallMethod( \*, [ IsScalar, IsPackedMatrixRep ], PACKMAT_PROD_SCALAR_LEFT );
 InstallMethod( \*, [ IsPackedVectorRep, IsScalar ], PACKMAT_PROD_SCALAR );
 InstallMethod( \*, [ IsScalar, IsPackedVectorRep ], PACKMAT_PROD_SCALAR_LEFT );
 
+# x / s = x * s^-1 in the base domain; the generic methods divide the
+# entries of Unpack( x ), and [] / s has no method
+BindGlobal( "PACKMAT_Quotient", function( x, s )
+    local t;
+    if IsInt( s ) then
+      s := s * OneOfBaseDomain( x );
+    elif not s in BaseDomain( x ) then
+      TryNextMethod();
+    fi;
+    t := Inverse( s );
+    if t = fail then
+      ErrorNoReturn( "/: <s> must be invertible in the base domain" );
+    fi;
+    return x * t;
+  end );
+
+InstallMethod( \/, [ IsPackedMatrixRep, IsScalar ], PACKMAT_Quotient );
+InstallMethod( \/, [ IsPackedVectorRep, IsScalar ], PACKMAT_Quotient );
+
 InstallMethod( AddMatrix, [ IsPackedMatrixRep and IsMutable, IsPackedMatrixRep ],
   PACKMAT_ADD_MATRIX );
 InstallMethod( AddMatrix,
@@ -422,6 +441,21 @@ InstallMethod( CopySubVector,
 # Declared for row vectors.
 InstallOtherMethod( NormedRowVector, [ IsPackedVectorRep ],
   PACKMAT_NORMED_VECTOR );
+
+# coefficient lists of polynomials, such as those MinimalPolynomial builds
+InstallOtherMethod( ProductCoeffs, [ IsPackedVectorRep, IsPackedVectorRep ],
+  { v, w } -> PRODUCT_COEFFS_GENERIC_LISTS( v, Length( v ), w, Length( w ) ) );
+
+# entries of GF(p); Integers mod n for composite n has no FFEs
+BindGlobal( "PACKMAT_DegreeFFE", function( obj )
+    if IsZmodnZObjNonprimeCollection( BaseDomain( obj ) ) then
+      TryNextMethod();
+    fi;
+    return 1;
+  end );
+
+InstallOtherMethod( DegreeFFE, [ IsPackedVectorRep ], PACKMAT_DegreeFFE );
+InstallOtherMethod( DegreeFFE, [ IsPackedMatrixRep ], PACKMAT_DegreeFFE );
 
 
 #############################################################################
@@ -503,7 +537,8 @@ InstallMethod( KroneckerProduct, [ IsPackedMatrixRep, IsPackedMatrixRep ],
 #############################################################################
 ##
 ##  Elimination over fields. Over Integers mod n for composite n, the
-##  kernel functions try the next method.
+##  determinant and inverse kernel functions try the next method; rank and
+##  the echelon operations raise an error, with no generic fallback.
 ##
 InstallMethod( RankMatrix, [ IsPackedMatrixRep ], PACKMAT_RANK );
 InstallMethod( DeterminantMatrix, [ IsPackedMatrixRep ], PACKMAT_DETERMINANT );
@@ -511,6 +546,72 @@ InstallMethod( InverseMutable, [ IsPackedMatrixRep ], PACKMAT_INVERSE_MUT );
 InstallMethod( InverseImmutable, [ IsPackedMatrixRep ], PACKMAT_INVERSE_IMM );
 InstallMethod( InverseSameMutability, [ IsPackedMatrixRep ],
   PACKMAT_INVERSE_SAMEMUT );
+
+# rank above the method for nonprime residue rings, which needs row access
+InstallMethod( DeterminantMatrixDestructive,
+  [ IsPackedMatrixRep and IsMutable ],
+  {} -> RankFilter( CategoryCollections( CategoryCollections(
+                      IsZmodnZObjNonprime ) ) ),
+  DeterminantMatrix );
+
+# Elimination over Integers mod n, n composite: the error of PACKMAT_RANK
+BindGlobal( "PACKMAT_RequireField", function( name, M )
+    if IsZmodnZObjNonprimeCollection( BaseDomain( M ) ) then
+      ErrorNoReturn( name, ": the base domain must be a field" );
+    fi;
+  end );
+
+InstallMethod( RankMatrixDestructive, [ IsPackedMatrixRep and IsMutable ],
+  function( M )
+    PACKMAT_RequireField( "RankMatrixDestructive", M );
+    return PACKMAT_RANK( M );
+  end );
+
+# Over fields the generic methods follow; they need row access.
+BindGlobal( "PACKMAT_FieldOnly", function( name, nargs )
+    if nargs = 1 then
+      return function( M )
+        PACKMAT_RequireField( name, M );
+        TryNextMethod();
+      end;
+    fi;
+    return function( M, x )
+      PACKMAT_RequireField( name, M );
+      TryNextMethod();
+    end;
+  end );
+
+Perform( [ [ SemiEchelonMat, [ IsPackedMatrixRep ] ],
+           [ SemiEchelonMatDestructive, [ IsPackedMatrixRep and IsMutable ] ],
+           [ SemiEchelonMatTransformation, [ IsPackedMatrixRep ] ],
+           [ SemiEchelonMatTransformationDestructive,
+             [ IsPackedMatrixRep and IsMutable ] ],
+           [ TriangulizeMat, [ IsPackedMatrixRep and IsMutable ] ],
+           [ TriangulizedMat, [ IsPackedMatrixRep ] ],
+           [ NullspaceMat, [ IsPackedMatrixRep ] ],
+           [ NullspaceMatDestructive, [ IsPackedMatrixRep and IsMutable ] ],
+           [ TriangulizedNullspaceMat, [ IsPackedMatrixRep ] ],
+           [ TriangulizedNullspaceMatDestructive,
+             [ IsPackedMatrixRep and IsMutable ] ],
+           [ TriangulizedNullspaceMatNT, [ IsPackedMatrixRep ] ],
+           [ BaseMat, [ IsPackedMatrixRep ] ],
+           [ BaseMatDestructive, [ IsPackedMatrixRep and IsMutable ] ],
+           [ BaseOrthogonalSpaceMat, [ IsPackedMatrixRep ] ],
+           [ SolutionMat, [ IsPackedMatrixRep, IsVectorObj ] ],
+           [ SolutionMatDestructive,
+             [ IsPackedMatrixRep and IsMutable, IsVectorObj ] ],
+           [ SolutionMatNoCo, [ IsPackedMatrixRep, IsVectorObj ] ],
+           [ SumIntersectionMat, [ IsPackedMatrixRep, IsMatrixOrMatrixObj ] ] ],
+  function( e )
+    InstallMethod( e[1], e[2],
+                   PACKMAT_FieldOnly( NameFunction( e[1] ), Length( e[2] ) ) );
+  end );
+
+InstallMethod( SumIntersectionMat, [ IsMatrixOrMatrixObj, IsPackedMatrixRep ],
+  function( M, N )
+    PACKMAT_RequireField( "SumIntersectionMat", N );
+    TryNextMethod();
+  end );
 
 
 #############################################################################
