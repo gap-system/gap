@@ -176,6 +176,13 @@ void residue_case(const packmat_field * f, uint32_t k)
 
 void test_products()
 {
+    // b of 2^32 - 7 M8 or 2^32 - 3 M16 columns: panels over 2^32 cells
+    snprintf(where, sizeof(where), "lane panel columns");
+    CHECK(packmat::lane_panel_cols(8, 0xfffffff8u) == 0xfffffff8u);
+    CHECK(packmat::lane_panel_cols(8, 0xfffffff9u) == (uint64_t)1 << 32);
+    CHECK(packmat::lane_panel_cols(4, 0xfffffffdu) == (uint64_t)1 << 32);
+    CHECK(packmat::lane_panel_cols(8, 3) == 3);
+
     for (size_t q = 0; q < NUM_MODULI; q++) {
         Field                 F(MODULI[q].kind, MODULI[q].n, 0);
         const packmat_field * f = F.f;

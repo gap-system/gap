@@ -394,15 +394,14 @@ struct Panels {
     {
         const uint32_t m = a.nrows, k = a.ncols;
         const View<T>  va(a), vb(b), vd(d);
-        const bool     slots = layout_rpw(CPW, b.ncols) == 1;
-        const uint32_t n =
-            slots ? layout_stride(CPW, b.ncols) * CPW : b.ncols;
+        const bool        slots = layout_rpw(CPW, b.ncols) == 1;
+        const uint64_t    n = lane_panel_cols(CPW, b.ncols);
         const Arith<A, S> ar(f, K);
         Y * const         panel = static_cast<Y *>(scratch);
         Y                 abuf[Ln::MR * KC];
-        // steps by the panel just done: jc + NC may pass 2^32
-        for (uint32_t jc = 0, nc = 0; jc < n; jc += nc) {
-            nc = n - jc < NC ? n - jc : NC;
+        for (uint64_t j = 0; j < n; j += NC) {
+            const uint32_t jc = (uint32_t)j;    // j < n <= 2^32
+            const uint32_t nc = n - j < NC ? (uint32_t)(n - j) : NC;
             for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
                 kc = k - pc < KC ? k - pc : KC;
                 pack(panel, vb, slots, pc, kc, jc, nc);

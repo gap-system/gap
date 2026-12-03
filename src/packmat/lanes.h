@@ -506,6 +506,15 @@ inline bool lane_takes(uint32_t cpw, uint32_t m, uint32_t k, uint32_t n)
            (m == 1 || layout_rpw(cpw, k) == 1);
 }
 
+// Columns the panels of a blocked product cover: all cells of b's rows if
+// they start at words (up to 2^32), else b's columns
+inline uint64_t lane_panel_cols(uint32_t cpw, uint32_t ncols)
+{
+    return layout_rpw(cpw, ncols) == 1
+               ? (uint64_t)layout_stride(cpw, ncols) * cpw
+               : ncols;
+}
+
 // Pivots per block of elimination if nonzero, else lanes.cc's rule; for
 // tests and tuning only (not thread-safe)
 extern uint32_t lane_block_override;
