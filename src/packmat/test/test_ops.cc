@@ -14,6 +14,8 @@
 
 #include "common.h"
 
+#include "../lanes.h"
+
 #include <new>
 #include <string>
 
@@ -799,6 +801,48 @@ static void test_interrupt(const packmat_field * f,
     }
 }
 
+// Polls of a blocked product of M8 or M16 matrices in lanes, m x k times k
+// x n with rows of b and d at words: over columns by memory order, kc *
+// ncp / cpw + 1 per panel (ncp: nc rounded up to NR), R * NR / cpw * (kc
+// + 1) per R x NR entries of d, R = MR or 1
+static unsigned
+lane_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+{
+    const packmat::LaneShape sh = f->kind == PACKMAT_M8
+                                      ? packmat::lane_shape<uint8_t>(*f)
+                                      : packmat::lane_shape<uint16_t>(*f);
+    const uint32_t           cpw = f->cpw, cols = (n + cpw - 1) / cpw * cpw;
+    uint64_t                 work = 0;
+    unsigned                 polls = 0;
+    struct {
+        uint64_t * work;
+        unsigned * polls;
+        void       operator()(uint64_t w) const
+        {
+            *work += w;
+            if (*work >= (1ull << 16)) {
+                *work = 0;
+                ++*polls;
+            }
+        }
+    } tick = { &work, &polls };
+    for (uint32_t j = 0; j < cols; j += sh.nc) {
+        const uint32_t nc = cols - j < sh.nc ? cols - j : sh.nc;
+        const uint32_t ncp = (nc + sh.nr - 1) / sh.nr * sh.nr;
+        for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
+            kc = k - pc < sh.kc ? k - pc : sh.kc;
+            tick((uint64_t)kc * ncp / cpw + 1);
+            for (uint32_t i = 0; i < m;) {
+                const uint32_t r = m - i >= sh.mr ? sh.mr : 1;
+                for (uint32_t jr = 0; jr < nc; jr += sh.nr)
+                    tick((uint64_t)r * (sh.nr / cpw) * (kc + 1));
+                i += r;
+            }
+        }
+    }
+    return polls;
+}
+
 static void test_interrupts()
 {
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0);
@@ -846,9 +890,8 @@ static void test_interrupts()
     }
     // narrow kinds; rows of b, d and the vectors share words. M32 takes
     // the M64 kernels and ticks, so the same counts. M8 and M16 take the
-    // lanes of lanes.cc, simulated: blocked, kc * ncp / cpw + 1 per panel,
-    // R * NR / cpw * (kc + 1) per R x NR entries of d, over columns by
-    // memory order (136 and 132 for 130 columns); three columns of b, the
+    // lanes of lanes.cc: blocked, as lane_mul_polls simulates them (with
+    // the shapes of the arm64 build 4 and 8 polls); three columns of b, the
     // words of d, then kc / cpw + 1 per row and column. v * M polls about
     // every 2^16 words of d times nonzero entries of v (test_lanes.cc pins
     // that), and so does each row of a 2-row a, here as observed.
@@ -858,11 +901,17 @@ static void test_interrupts()
         { PACKMAT_M16, 4093 }, { PACKMAT_M16, 65521 },
         { PACKMAT_M32, 7 },    { PACKMAT_M32, 2147483659ull }
     };
-    const unsigned npins[] = { 4, 4, 8, 8, 31, 30 };
+    const unsigned m32pins[] = { 31, 30 };
     const unsigned rowpins[] = { 6, 6, 12, 12 };
     for (size_t k = 0; k < 6; k++) {
         Field F(narrow[k].kind, narrow[k].n, 0);
-        test_interrupt(F.f, MUL, 7, 2000, 2000, 130, npins[k]);
+#ifndef PACKMAT_LANES_X86
+        if (k < 4)
+            CHECK(lane_mul_polls(F.f, 7, 2000, 130) == (k < 2 ? 4u : 8u));
+#endif
+        test_interrupt(F.f, MUL, 7, 2000, 2000, 130,
+                       k < 4 ? lane_mul_polls(F.f, 7, 2000, 130)
+                             : m32pins[k - 4]);
         if (narrow[k].kind == PACKMAT_M32) {
             test_interrupt(F.f, MUL, 2, 5000, 5000, 37, 5);
             test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 301, 13);
@@ -1343,26 +1392,30 @@ static void test_mul_scratch()
     // narrow kinds: M8 and M16 in lanes (lanes.cc), of 16 bits for M8 with
     // (n - 1)^2 < 2^12, of 32 bits for the other M8 and for M16 with (n -
     // 1)^2 < 2^28, else of 64 bits: a panel of min(k, KC) rows and min(n,
-    // 128) columns rounded up to NR, of cells of 1, 2, 2, 4 bytes, KC =
-    // 1024, 512, 512, 256, NR = 32, 16, 16, 8; M32 takes the M64 panels of
-    // its n. Blocked shapes as for M64.
+    // NC) columns rounded up to NR, of cells of 1, 2, 2, 4 bytes (KC, NC,
+    // NR from lane_shape; on arm64 KC = 1024, 512, 512, 256, NR = 32, 16,
+    // 16, 8, NC = 128); M32 takes the M64 panels of its n. Blocked shapes
+    // as for M64.
     for (size_t q = 0; q < NUM_NARROW; q++) {
         Field N(NARROW[q].kind, NARROW[q].n, 0),
             W64(PACKMAT_M64, NARROW[q].n, 0);
         const uint64_t s = NARROW[q].n - 1;
-        uint32_t       kc = 0, nr = 0, cell = 0;
-        if (NARROW[q].kind == PACKMAT_M8 && s * s < (1u << 12))
-            kc = 1024, nr = 32, cell = 1;
-        else if (NARROW[q].kind == PACKMAT_M8 ||
-                 (NARROW[q].kind == PACKMAT_M16 && s * s < (1u << 28)))
-            kc = 512, nr = 16, cell = 2;
-        else if (NARROW[q].kind == PACKMAT_M16)
-            kc = 256, nr = 8, cell = 4;
+        uint32_t       kc = 0, nr = 0, ncmax = 0, cell = 0;
+        if (NARROW[q].kind == PACKMAT_M8 || NARROW[q].kind == PACKMAT_M16) {
+            const packmat::LaneShape sh =
+                NARROW[q].kind == PACKMAT_M8
+                    ? packmat::lane_shape<uint8_t>(*N.f)
+                    : packmat::lane_shape<uint16_t>(*N.f);
+            kc = sh.kc, nr = sh.nr, ncmax = sh.nc;
+            cell = NARROW[q].kind == PACKMAT_M8 && s * s < (1u << 12)   ? 1
+                   : NARROW[q].kind == PACKMAT_M8 || s * s < (1u << 28) ? 2
+                                                                        : 4;
+        }
         for (int t = 0; t < 200; t++) {
             const uint32_t m = random_dim(), k = random_dim(),
                            n = random_dim();
             const size_t   m64 = packmat_mul_scratch(W64.f, m, k, n);
-            const uint32_t nc = n < 128 ? n : 128;
+            const uint32_t nc = n < ncmax ? n : ncmax;
             CHECK(packmat_mul_scratch(N.f, m, k, n) ==
                   (kc == 0 || m64 == 0
                        ? m64
@@ -1624,14 +1677,19 @@ static void test_m64_scratch_used()
             const packmat_mat va = load(f, a, A), vb = load(f, b, B);
 
             // M8 and M16: lanes of 16 bits (n = 7) and 64 bits (n = 65521),
-            // panels of 1024 rows, 128 columns, NR = 32 and of 256, 128, 8
+            // panels of lane_shape (on arm64 1024 rows, 128 columns, NR =
+            // 32 and 256, 128, 8)
             const bool     narrow = n - 1 < (1ull << 32);
             const bool     m8 = moduli[q].kind == PACKMAT_M8;
             const bool     m16 = moduli[q].kind == PACKMAT_M16;
-            const uint32_t nr = m8 ? 32 : m16 ? 8 : narrow ? 4 : 2;
+            const packmat::LaneShape sh =
+                m8    ? packmat::lane_shape<uint8_t>(*f)
+                : m16 ? packmat::lane_shape<uint16_t>(*f)
+                      : packmat::LaneShape();
+            const uint32_t nr = m8 || m16 ? sh.nr : narrow ? 4 : 2;
             const uint32_t cell = m8 ? 1 : narrow ? 4 : 8;
-            const uint32_t maxc = m8 || m16 ? 128 : 124;
-            const uint32_t kc = m8 ? k : 256;
+            const uint32_t maxc = m8 || m16 ? sh.nc : 124;
+            const uint32_t kc = m8 || m16 ? (k < sh.kc ? k : sh.kc) : 256;
             const uint32_t ncp = ((nc < maxc ? nc : maxc) + nr - 1) / nr * nr;
             const size_t   panel = (size_t)kc * ncp * cell;
             const size_t   sums = !narrow && n >> 63 == 0 ? ncp * 8 : 0;

@@ -231,7 +231,11 @@ inline size_t slice_cells(uint32_t cpw, uint32_t cnt, uint32_t mr)
 #endif
 
 // The lane types of a plan, and the shapes of their kernels: NV vectors
-// of A per row of a combination; panels of KC rows and NC columns
+// of A per row of a combination, MR rows per kernel; panels of KC rows and
+// NC columns, at most 256 KiB. Fitted on Apple M1 (clang) and on x86-64
+// (Zen 4, SSE2, gcc 14 and clang 19). With x86's 16 vector registers,
+// kernels of 2 x 4 vectors of sums are fastest, but with gcc 4 x 4 where
+// it forms the products in the lanes of the sums.
 template <class T, LaneBits BITS>
 struct Lanes;
 
@@ -241,7 +245,11 @@ struct Lanes<uint8_t, LANES16> {
     typedef uint16_t P;    // products
     typedef uint8_t  Y;    // panel cells
     typedef uint32_t S;
+#if defined(PACKMAT_LANES_X86) && defined(__clang__)
+    enum { NV = 4, MR = 2, KC = 1024, NC = 128 };
+#else
     enum { NV = 4, MR = 4, KC = 1024, NC = 128 };
+#endif
 };
 
 template <>
@@ -254,7 +262,11 @@ struct Lanes<uint8_t, LANES32> {
 #endif
     typedef uint16_t Y;
     typedef uint32_t S;
+#ifdef PACKMAT_LANES_X86
+    enum { NV = 4, MR = 2, KC = 1024, NC = 128 };
+#else
     enum { NV = 4, MR = 4, KC = 512, NC = 128 };
+#endif
 };
 
 template <>
@@ -263,7 +275,13 @@ struct Lanes<uint16_t, LANES32> {
     typedef uint32_t P;
     typedef uint16_t Y;
     typedef uint64_t S;
+#if defined(PACKMAT_LANES_X86) && defined(__clang__)
+    enum { NV = 4, MR = 2, KC = 1024, NC = 128 };
+#elif defined(PACKMAT_LANES_X86)
+    enum { NV = 4, MR = 4, KC = 1024, NC = 128 };
+#else
     enum { NV = 4, MR = 4, KC = 512, NC = 128 };
+#endif
 };
 
 template <>
@@ -276,7 +294,11 @@ struct Lanes<uint16_t, LANES64> {
 #endif
     typedef uint32_t Y;
     typedef uint64_t S;
+#ifdef PACKMAT_LANES_X86
+    enum { NV = 4, MR = 2, KC = 512, NC = 128 };
+#else
     enum { NV = 4, MR = 4, KC = 256, NC = 128 };
+#endif
 };
 
 /****************************************************************************
@@ -636,15 +658,20 @@ inline uint32_t isqrt(uint32_t x)
 }
 
 // Pivots per block, about c sqrt(d), d the smaller dimension of the
-// matrix, c fitted on the Mac (M1 Max) per lane width, larger for the
-// inverse, whose blocks update all rows. A block costs about block^3 for
-// its window and block^2 d for its transform, and passes once over all
-// rows.
+// matrix, c per lane width, larger for the inverse, whose blocks update all
+// rows. A block costs about block^3 for its window and block^2 d for its
+// transform, and passes once over all rows. c fitted on the Mac (M1 Max,
+// clang), which also suits clang on x86-64 (Zen 4); gcc there combines
+// rows slower and wants wider blocks.
 inline uint32_t block_width(uint32_t d, LaneBits bits, bool inverse)
 {
     if (lane_block_override)
         return lane_block_override < KB_MAX ? lane_block_override : KB_MAX;
+#if defined(PACKMAT_LANES_X86) && defined(__GNUC__) && !defined(__clang__)
+    static const uint32_t QUARTERS[2][3] = { { 7, 7, 7 }, { 9, 12, 12 } };
+#else
     static const uint32_t QUARTERS[2][3] = { { 5, 6, 8 }, { 7, 9, 12 } };
+#endif
     const uint32_t kb = (QUARTERS[inverse][bits] * isqrt(d) + 8) / 16 * 4;
     return kb < 8 ? 8 : kb > KB_MAX ? KB_MAX : kb;
 }
@@ -1132,6 +1159,27 @@ lane_mul_scratch(const packmat_field & f, uint32_t m, uint32_t k, uint32_t n)
     }
 }
 
+template <class T, LaneBits BITS>
+LaneShape shape_of()
+{
+    typedef Panels<T, BITS> Pn;
+    const LaneShape         sh = { Pn::Ln::MR, Pn::NR, Pn::KC, Pn::NC };
+    return sh;
+}
+
+template <class T>
+LaneShape lane_shape(const packmat_field & f)
+{
+    switch (lane_plan<T>(f).bits) {
+    case LANES16:
+        return shape_of<uint8_t, LANES16>();
+    case LANES32:
+        return shape_of<T, LANES32>();
+    default:
+        return shape_of<uint16_t, LANES64>();
+    }
+}
+
 // v * M by the plan
 template <class T>
 int vec_mul_plan(const packmat_field & f,
@@ -1250,6 +1298,8 @@ template size_t lane_mul_scratch<uint16_t>(const packmat_field &,
                                            uint32_t,
                                            uint32_t,
                                            uint32_t);
+template LaneShape lane_shape<uint8_t>(const packmat_field &);
+template LaneShape lane_shape<uint16_t>(const packmat_field &);
 template int    lane_product<uint8_t>(const packmat_field &,
                                       packmat_mat,
                                       packmat_mat,

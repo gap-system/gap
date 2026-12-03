@@ -34,7 +34,7 @@
 #endif
 #endif
 
-// x86, whose products differ (lanes.cc)
+// x86, whose shapes and products differ (lanes.cc)
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||           \
     defined(_M_IX86)
 #define PACKMAT_LANES_X86
@@ -646,6 +646,15 @@ inline uint64_t lane_panel_cols(uint32_t cpw, uint32_t ncols)
 // Pivots per block of elimination if nonzero, else lanes.cc's rule; for
 // tests and tuning only (not thread-safe)
 extern uint32_t lane_block_override;
+
+// The shape of the blocked products of f's lane plan, for tests: kernels
+// of MR rows of a by NR columns of b, panels of KC rows by NC columns of b
+struct LaneShape {
+    uint32_t mr, nr, kc, nc;
+};
+
+template <class T>
+LaneShape lane_shape(const packmat_field & f);
 
 template <class T>
 size_t

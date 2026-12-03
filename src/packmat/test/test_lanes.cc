@@ -67,9 +67,23 @@ const KindModulus MODULI[] = {
 // clang-format on
 const size_t NUM_MODULI = sizeof(MODULI) / sizeof(MODULI[0]);
 
-// The plan of lanes.h for f, and the product shapes of lanes.cc
+// The product shapes of lanes.cc (MR, NR, KC, NC) per plan: on arm64 and
+// elsewhere, on x86 with clang, on x86 with gcc. Each build tests the edges
+// of all of them, and that its own is among them.
+const packmat::LaneShape SHAPES[4][3] = {
+    // M8 in 16-bit lanes
+    { { 4, 32, 1024, 128 }, { 2, 32, 1024, 128 }, { 4, 32, 1024, 128 } },
+    // M8 in 32-bit lanes
+    { { 4, 16, 512, 128 }, { 2, 16, 1024, 128 }, { 2, 16, 1024, 128 } },
+    // M16 in 32-bit lanes
+    { { 4, 16, 512, 128 }, { 2, 16, 1024, 128 }, { 4, 16, 1024, 128 } },
+    // M16 in 64-bit lanes
+    { { 4, 8, 256, 128 }, { 2, 8, 512, 128 }, { 2, 8, 512, 128 } },
+};
+
+// The plan of lanes.h for f: lane capacities and the index into SHAPES
 struct Shape {
-    uint32_t K, Kinit, KC, NR;
+    uint32_t K, Kinit, plan;
 };
 
 Shape shape_of(const packmat_field * f)
@@ -79,21 +93,29 @@ Shape shape_of(const packmat_field * f)
     if (f->kind == PACKMAT_M8 && s2 < (1u << 12)) {
         sh.K = (uint32_t)(0xffffu / s2);
         sh.Kinit = (uint32_t)((0xffffu - s) / s2);
-        sh.KC = 1024;
-        sh.NR = 32;
+        sh.plan = 0;
     }
     else if (f->kind == PACKMAT_M8 || s2 < (1u << 28)) {
         sh.K = (uint32_t)(0xffffffffu / s2);
         sh.Kinit = (uint32_t)((0xffffffffu - s) / s2);
-        sh.KC = 512;
-        sh.NR = 16;
+        sh.plan = f->kind == PACKMAT_M8 ? 1 : 2;
     }
     else {
         sh.K = sh.Kinit = ~0u;
-        sh.KC = 256;
-        sh.NR = 8;
+        sh.plan = 3;
     }
     return sh;
+}
+
+packmat::LaneShape own_shape(const packmat_field * f)
+{
+    return f->kind == PACKMAT_M8 ? packmat::lane_shape<uint8_t>(*f)
+                                 : packmat::lane_shape<uint16_t>(*f);
+}
+
+bool same_shape(const packmat::LaneShape & a, const packmat::LaneShape & b)
+{
+    return a.mr == b.mr && a.nr == b.nr && a.kc == b.kc && a.nc == b.nc;
 }
 
 /****************************************************************************
@@ -189,19 +211,35 @@ void test_products()
         const packmat_field * f = F.f;
         const Shape           sh = shape_of(f);
         const uint32_t        cpw = f->cpw;
+        const packmat::LaneShape own = own_shape(f);
+        snprintf(where, sizeof(where), "lane shape: kind %u, n = %llu",
+                 f->kind, (unsigned long long)f->n);
+        CHECK(same_shape(own, SHAPES[sh.plan][0]) ||
+              same_shape(own, SHAPES[sh.plan][1]) ||
+              same_shape(own, SHAPES[sh.plan][2]));
 
-        // panel and tile edges: k around KC, n around NR and NC = 128, m
-        // around MR = 4; d's rows share words up to cpw / 2 columns, and M8
-        // with 3 columns has irregular rows
-        const uint32_t ks[] = { 1, 3, sh.KC - 1, sh.KC + 1 };
-        const uint32_t ns[] = {
-            3, 4, cpw / 2 + 1, sh.NR - 1, sh.NR + 1, 129
-        };
+        // panel and tile edges of this build: k around KC, n around NR and
+        // NC, m at and past whole tiles of MR = 2 or 4 rows; d's rows share
+        // words up to cpw / 2 columns, and M8 with 3 columns has irregular
+        // rows
+        const uint32_t ks[] = { 1, 3, own.kc - 1, own.kc + 1 };
+        const uint32_t ns[] = { 3,          4,          cpw / 2 + 1,
+                                own.nr - 1, own.nr + 1, own.nc + 1 };
         const uint32_t ms[] = { 4, 5, 11 };
         for (uint32_t k : ks)
             for (uint32_t nc : ns)
                 for (uint32_t m : ms)
                     product_case(f, m, k, nc, (int)((k + nc + m) % 3));
+        // and those of the other builds' shapes
+        for (const packmat::LaneShape & o : SHAPES[sh.plan]) {
+            if (same_shape(o, own))
+                continue;
+            const uint32_t oks[] = { o.kc - 1, o.kc + 1 };
+            for (uint32_t k : oks) {
+                product_case(f, 5, k, o.nr + 1, (int)(k % 3));
+                product_case(f, 4, k, o.nc + 1, (int)((k + 1) % 3));
+            }
+        }
 
         // all entries n - 1 with k around the lane capacities, blocked and
         // as v * M
@@ -212,7 +250,7 @@ void test_products()
                 product_case(f, 5, k, 33, WORST);
                 product_case(f, 1, k, 33, WORST);
             }
-        product_case(f, 9, 2 * sh.KC + 5, 65, WORST);
+        product_case(f, 9, 2 * own.kc + 5, 65, WORST);
         for (uint32_t k = sh.Kinit; k <= sh.K + 1 && k <= 1024; k++)
             residue_case(f, k);
 
@@ -449,6 +487,21 @@ void elim_case(
         CHECK(i1.same(vector<uint64_t>(i2.data(), i2.data() + i2.words)));
 }
 
+// The block-width rule of lanes.cc, c sqrt(d) pivots with c in quarters
+// per lane width (16, 32, 64 bits), for rank and for the inverse: clang
+// (and elsewhere), gcc on x86
+const uint32_t KB_QUARTERS[2][2][3] = { { { 5, 6, 8 }, { 7, 9, 12 } },
+                                        { { 7, 7, 7 }, { 9, 12, 12 } } };
+
+uint32_t rule_kb(uint32_t quarters, uint32_t d)
+{
+    uint32_t r = 0;
+    while ((r + 1) * (r + 1) <= d)
+        r++;
+    const uint32_t kb = (quarters * r + 8) / 16 * 4;
+    return kb < 8 ? 8 : kb > 64 ? 64 : kb;
+}
+
 void test_elimination()
 {
     const KindModulus primes[] = {
@@ -481,6 +534,19 @@ void test_elimination()
             elim_case(F.f, 130, 300, kind, (uint32_t)((kind + 1) % 4));
             elim_case(F.f, 300, 130, kind, (uint32_t)((kind + 2) % 4));
         }
+        // the block widths of every build's rule at 200 and 130
+        const uint32_t bits = shape_of(F.f).plan == 0  ? 0
+                              : shape_of(F.f).plan < 3 ? 1
+                                                       : 2;
+        for (const uint32_t(*quarters)[3] : KB_QUARTERS)
+            for (int inv = 0; inv < 2; inv++) {
+                const uint32_t c = quarters[inv][bits];
+                packmat::lane_block_override = rule_kb(c, 200);
+                elim_case(F.f, 200, 200, E_RANDOM + inv, 2 * (uint32_t)inv);
+                packmat::lane_block_override = rule_kb(c, 130);
+                elim_case(F.f, 130, 300, E_GAPS + inv, 1);
+            }
+        packmat::lane_block_override = 0;
     }
 }
 
