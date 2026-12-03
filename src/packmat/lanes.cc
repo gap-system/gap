@@ -1150,6 +1150,10 @@ int lane_echelon(packmat_mat   m,
                  packmat_poll  poll,
                  void *        data)
 {
+    PACKMAT_ASSERT(m.f->prime);
+    PACKMAT_ASSERT(!t ||
+                   (t->f == m.f && t->nrows == m.nrows && disjoint(*t, m)));
+    PACKMAT_ASSERT(!det || m.nrows == m.ncols);
     if (!lane_rows<T>(m, t))
         return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
                                data);
@@ -1173,6 +1177,8 @@ int lane_invert(packmat_mat  m,
                 packmat_poll poll,
                 void *       data)
 {
+    PACKMAT_ASSERT(m.f->prime);
+    PACKMAT_ASSERT(m.nrows == m.ncols);
     if (!lane_rows<T>(m, 0))
         return generic_invert(m, perm, scratch, poll, data);
     switch (lane_plan<T>(*m.f).bits) {
