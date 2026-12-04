@@ -218,10 +218,16 @@ DeclareAttribute( "ConstructingFilter", IsVecOrMatObj );
 ##  <Description>
 ##  Called with a matrix object <A>M</A>,
 ##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> returns
-##  either a filter <C>f</C> such that vector objects with
+##  a filter <C>f</C> such that vector objects with
 ##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value
 ##  <C>f</C> are compatible in the sense that <A>M</A> can be multiplied with
-##  these vector objects, or <K>fail</K> if no such filter is known.
+##  these vector objects.
+##  <P/>
+##  Such a filter always exists.
+##  For a matrix object whose representation does not install a method,
+##  the default is <Ref Filt="IsPlistVectorRep"/>;
+##  this is correct but slow,
+##  so representations should install a method of their own.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
