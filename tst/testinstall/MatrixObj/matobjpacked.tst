@@ -385,6 +385,28 @@ Error, packed matrix: invalid field context
 gap> PACKMAT_SET_SIBLINGS( TypeObj( DataType( t )[2] ) );
 Error, PACKMAT_SET_SIBLINGS: the types are set already
 
+# entry types other than fail for FFEs and the family's typeOfZmodnZObj
+gap> z := d -> PACKMAT_ZERO_MATRIX(
+>               NewType( fam, IsPackedMatrixRep and IsMutable, d ), 1, 1 );;
+gap> d := ShallowCopy( DataType( t ) );; d[5] := TypeObj( Z(7) );;
+gap> z( d );
+Error, PACKMAT_ZERO_MATRIX: <type> must be a packed type (not a positional obj\
+ect)
+gap> R := Integers mod 6;;
+gap> d := ShallowCopy( DataType( PackedRepContext( R ).matrix ) );;
+gap> fam := CollectionsFamily( FamilyObj( R ) );;
+gap> d[5] := TypeObj( One( Integers mod 10 ) );; z( d );
+Error, PACKMAT_ZERO_MATRIX: <type> must be a packed type (not a positional obj\
+ect)
+gap> SetIsOne( One( R ), true );
+gap> d[5] := TypeObj( One( R ) );; z( d );
+Error, PACKMAT_ZERO_MATRIX: <type> must be a packed type (not a positional obj\
+ect)
+gap> d[5] := NewType( FamilyObj( One( R ) ),
+>               IsZmodnZObjNonprime and IsModulusRep and IsOne );; z( d );
+Error, PACKMAT_ZERO_MATRIX: <type> must be a packed type (not a positional obj\
+ect)
+
 #
 # Unsupported base domains
 #
