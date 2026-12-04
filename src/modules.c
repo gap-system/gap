@@ -44,7 +44,18 @@
 #include <dlfcn.h>
 #endif
 
+#ifdef SYS_IS_MINGW
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>                    // for LoadLibrary
+#endif
+
+// kernel extensions: dlopen on POSIX systems, LoadLibrary on native Windows
+#if defined(HAVE_DLOPEN) || defined(SYS_IS_MINGW)
+#define HAVE_DYNAMIC_MODULES 1
+#endif
+
 #include <stdio.h>      // for fprintf, stderr
+#include <string.h>     // for strchr, strlen
 
 
 /****************************************************************************
@@ -227,6 +238,32 @@ static const char * SyLoadModule(const Char * name, InitInfoFunc * func)
 
     return 0;
 }
+#elif defined(SYS_IS_MINGW)
+static const char * SyLoadModule(const Char * name, InitInfoFunc * func)
+{
+    HMODULE handle = LoadLibraryA(name);
+    if (handle == NULL) {
+        static char errbuf[256];
+        DWORD       err = GetLastError();
+        *func = 0;
+        int len = snprintf(errbuf, sizeof(errbuf),
+                           "LoadLibrary error %lu: ", (unsigned long)err);
+        FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+            err, 0, errbuf + len, sizeof(errbuf) - len, NULL);
+        // the message ends in "\r\n"; without one, drop the ": "
+        len = strlen(errbuf);
+        while (len > 0 && strchr(" :\r\n", errbuf[len - 1]))
+            errbuf[--len] = '\0';
+        return errbuf;
+    }
+
+    *func = (InitInfoFunc)GetProcAddress(handle, "Init__Dynamic");
+    if (*func == 0)
+        return "symbol 'Init__Dynamic' not found";
+
+    return 0;
+}
 #endif
 
 
@@ -238,7 +275,7 @@ static Obj FuncIS_LOADABLE_DYN(Obj self, Obj filename)
 {
     RequireStringRep(SELF_NAME, filename);
 
-#if !defined(HAVE_DLOPEN)
+#if !defined(HAVE_DYNAMIC_MODULES)
     return False;
 #else
 
@@ -279,7 +316,7 @@ static Obj FuncLOAD_DYN(Obj self, Obj filename)
 {
     RequireStringRep(SELF_NAME, filename);
 
-#if !defined(HAVE_DLOPEN)
+#if !defined(HAVE_DYNAMIC_MODULES)
     // no dynamic library support
     if (SyDebugLoading) {
         Pr("#I  LOAD_DYN: no support for dynamical loading\n", 0, 0);
@@ -896,7 +933,7 @@ void LoadModules(void)
             }
             else {
                 // and dynamic case
-#ifdef HAVE_DLOPEN
+#ifdef HAVE_DYNAMIC_MODULES
                 InitInfoFunc init;
 
                 const char * res = SyLoadModule(buf, &init);
