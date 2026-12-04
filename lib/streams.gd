@@ -904,6 +904,10 @@ DeclareCategory( "IsInputOutputStream", IsInputStream and
 ##  <P/>
 ##  When the stream is closed, the signal SIGTERM is delivered to the child
 ##  process, which is expected to exit.
+##  <P/>
+##  On native Windows the child is connected to pipes, not a terminal, so it
+##  must flush its output itself, and the <C>\r\n</C> line endings it writes
+##  are read as <C>\n</C>.
 ##  <Log><![CDATA[
 ##  gap> d := DirectoryCurrent();
 ##  dir("/home/user/")

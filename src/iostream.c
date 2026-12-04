@@ -1311,13 +1311,21 @@ static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
     }
     CloseHandle(pi.hThread);
 
+    int readFD = _open_osfhandle((intptr_t)hOutRead, _O_RDONLY | _O_BINARY);
+    if (readFD == -1) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        CloseHandle(hInWrite);
+        CloseHandle(hOutRead);
+        return Fail;
+    }
+
     WinStreams[slot].inuse = TRUE;
     WinStreams[slot].eof = FALSE;
     WinStreams[slot].crlast = FALSE;
     WinStreams[slot].hProcess = pi.hProcess;
     WinStreams[slot].hWrite = hInWrite;
-    WinStreams[slot].readFD =
-        _open_osfhandle((intptr_t)hOutRead, _O_RDONLY | _O_BINARY);
+    WinStreams[slot].readFD = readFD;
 
     return ObjInt_Int(slot);
 }
@@ -1397,9 +1405,11 @@ static Obj FuncWRITE_IOSTREAM(Obj self, Obj stream, Obj string, Obj len)
 
     ConvString(string);
     while (done < todo) {
+        // report the bytes written so far, which WriteAll compares with
+        // the length of its text
         if (!WriteFile(WinStreams[s].hWrite, CSTR_STRING(string) + done,
                        todo - done, &written, NULL))
-            return Fail;
+            break;
         done += written;
     }
     return ObjInt_Int(done);
@@ -1532,7 +1542,10 @@ static Obj FuncFD_OF_IOSTREAM(Obj self, Obj stream)
 #if defined(SYS_IS_MINGW) && !defined(GAP_DISABLE_SUBPROCESS_CODE)
 
 // append <arg> to the command line <dst> at position <pos>, quoted
-// following the MSVCRT command line parsing rules; returns the new position
+// following the MSVCRT command line parsing rules; returns the new position.
+// MSYS2 programs differ in one case: inside quotes they turn \\ into \,
+// unless the argument starts like a Windows path (C: or \\server\), so
+// "a\\b c" reaches them as a\b c.
 static UInt syWinQuoteArg(char * dst, UInt pos, const char * arg)
 {
     UInt nbs;    // number of pending backslashes
