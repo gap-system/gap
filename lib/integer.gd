@@ -450,6 +450,40 @@ DeclareGlobalFunction( "FactorsInt" );
 ##
 DeclareOperation("PrimeDivisors", [ IsInt ]);
 
+
+#############################################################################
+##
+#F  SmallestPrimeDivisor( <n> ) . . . . . . . . . . .  smallest prime divisor
+#F  LargestPrimeDivisor( <n> )  . . . . . . . . . . . . largest prime divisor
+##
+##  <#GAPDoc Label="SmallestPrimeDivisor">
+##  <ManSection>
+##  <Func Name="SmallestPrimeDivisor" Arg='n'/>
+##  <Func Name="LargestPrimeDivisor" Arg='n'/>
+##  <Description>
+##  These functions return for a non-zero integer <A>n</A> its smallest and
+##  largest positive (probable) prime divisor, respectively, or <C>1</C> if
+##  <M>|n| = 1</M>. The caveat about probable primes in
+##  <Ref Func="FactorsInt"/> applies.
+##  <P/>
+##  <Ref Func="SmallestPrimeDivisor"/> tries small primes first and only
+##  factors <A>n</A> if none of them divides it;
+##  <Ref Func="LargestPrimeDivisor"/> always factors <A>n</A>.
+##  <Example>
+##  gap> SmallestPrimeDivisor(-12);
+##  2
+##  gap> LargestPrimeDivisor(-12);
+##  3
+##  gap> SmallestPrimeDivisor(1);
+##  1
+##  </Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+DeclareGlobalFunction("SmallestPrimeDivisor");
+DeclareGlobalFunction("LargestPrimeDivisor");
+
 #############################################################################
 ##
 #O  PartialFactorization( <n> ) . . . . . partial factorization of an integer

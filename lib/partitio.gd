@@ -180,13 +180,6 @@ DeclareGlobalFunction( "OrbitsPartition" );
 
 #############################################################################
 ##
-#F  SmallestPrimeDivisor( <size> )  . . . . . . . . .  smallest prime divisor
-##
-DeclareGlobalFunction( "SmallestPrimeDivisor" );
-
-
-#############################################################################
-##
 #F  CollectedPartition( <P>, <size> ) . orbits on cells under group of <size>
 ##
 ##  Returns a  partition into unions of cells  of <P> of equal length, sorted
