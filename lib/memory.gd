@@ -266,8 +266,8 @@ DeclareGlobalFunction( "SLPOfElms" );
 ##  <: [ IsMultiplicativeElement, IsObjWithMemory ]
 ##  <: [ IsObjWithMemory, IsMultiplicativeElement ]
 ##  PrintObj: [ IsObjWithMemory ]
-##  Length: [ IsMatrix and IsObjWithMemory ]
-##  Length: [ IsObjWithMemory and IsWord ]
+##  ListOp: [ IsRowListMatrix and IsObjWithMemory ]
+##  ListOp: [ IsRowListMatrix and IsObjWithMemory, IsFunction ]
 ##  ]]></Example>
 ##  <P/>
 ##  Note that some functions may provide a special treatment for objects in
