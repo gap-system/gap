@@ -223,10 +223,10 @@ inline size_t slice_cells(uint32_t cpw, uint32_t cnt, uint32_t mr)
 // 2^28. The portable build forms them narrow too, so that its tests cover
 // MulAdd everywhere.
 #if defined(PACKMAT_PORTABLE) || defined(PACKMAT_LANES_X86) ||               \
-    (defined(__GNUC__) && !defined(__clang__))
+    defined(PACKMAT_GCC)
 #define PACKMAT_NARROW_M8
 #endif
-#if defined(PACKMAT_PORTABLE) || (defined(__GNUC__) && !defined(__clang__))
+#if defined(PACKMAT_PORTABLE) || defined(PACKMAT_GCC)
 #define PACKMAT_NARROW_M16
 #endif
 
@@ -245,7 +245,7 @@ struct Lanes<uint8_t, LANES16> {
     typedef uint16_t P;    // products
     typedef uint8_t  Y;    // panel cells
     typedef uint32_t S;
-#if defined(PACKMAT_LANES_X86) && defined(__clang__)
+#if defined(PACKMAT_LANES_X86) && !defined(PACKMAT_GCC)
     enum { NV = 4, MR = 2, KC = 1024, NC = 128 };
 #else
     enum { NV = 4, MR = 4, KC = 1024, NC = 128 };
@@ -275,7 +275,7 @@ struct Lanes<uint16_t, LANES32> {
     typedef uint32_t P;
     typedef uint16_t Y;
     typedef uint64_t S;
-#if defined(PACKMAT_LANES_X86) && defined(__clang__)
+#if defined(PACKMAT_LANES_X86) && !defined(PACKMAT_GCC)
     enum { NV = 4, MR = 2, KC = 1024, NC = 128 };
 #elif defined(PACKMAT_LANES_X86)
     enum { NV = 4, MR = 4, KC = 1024, NC = 128 };
@@ -667,7 +667,7 @@ inline uint32_t block_width(uint32_t d, LaneBits bits, bool inverse)
 {
     if (lane_block_override)
         return lane_block_override < KB_MAX ? lane_block_override : KB_MAX;
-#if defined(PACKMAT_LANES_X86) && defined(__GNUC__) && !defined(__clang__)
+#if defined(PACKMAT_LANES_X86) && defined(PACKMAT_GCC)
     static const uint32_t QUARTERS[2][3] = { { 7, 7, 7 }, { 9, 12, 12 } };
 #else
     static const uint32_t QUARTERS[2][3] = { { 5, 6, 8 }, { 7, 9, 12 } };

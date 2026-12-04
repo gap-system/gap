@@ -40,9 +40,15 @@
 #define PACKMAT_LANES_X86
 #endif
 
+// gcc, whose shapes, products and block widths differ (lanes.cc); clang
+// defines __GNUC__ too. Other compilers take clang's.
+#if defined(__GNUC__) && !defined(__clang__)
+#define PACKMAT_GCC
+#endif
+
 // gcc keeps the lanes of a loop of constant trip count in memory unless it
 // unrolls the loop, which it does at -O2 only if told
-#if defined(__GNUC__) && !defined(__clang__)
+#ifdef PACKMAT_GCC
 #define PACKMAT_UNROLL _Pragma("GCC unroll 16")
 #else
 #define PACKMAT_UNROLL
@@ -443,6 +449,7 @@ inline void accumulate(typename Vec<A>::V (&c)[MR][NV],
 {
     typedef Vec<P> VP;
     enum { H = sizeof(A) / sizeof(P), NP = NV / H };
+    static_assert(NV % H == 0, "NV is a multiple of H");
     for (uint32_t t = t0; t < t1; t++) {
         const typename Rows::Cell * p = y.row(t);
         typename VP::V              w[NP];
