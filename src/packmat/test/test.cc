@@ -735,6 +735,7 @@ int main()
     test_ops();
     test_echelon();
     test_lanes();
+    test_wide();
 
     printf("packmat: %lu checks, %lu failures\n", checks, failures);
     return failures ? 1 : 0;

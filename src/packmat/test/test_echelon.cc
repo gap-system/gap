@@ -693,8 +693,9 @@ int echelon_of(bool          generic,
                                      poll, data);
 }
 
-// The generic code's poll counts, called directly if `generic`: GF2's own
-// elimination counts otherwise (test_gf2_poll_counts)
+// The generic code's poll counts, called directly if `generic`, else
+// through packmat.h, whose kinds count their own from some size on
+// (test_lanes.cc, test_wide.cc, test_gf2_poll_counts)
 void test_poll_counts(const packmat_field * f, uint32_t n, bool generic)
 {
     snprintf(where, sizeof(where),
@@ -1460,8 +1461,9 @@ void test_echelon()
         test_shapes(F.f, big, 1, big, 1);
     }
     // M8 and M16 eliminate in lanes (lanes.cc) from 12 rows and columns
-    // on; their poll counts are pinned in test_lanes.cc, the generic
-    // code's here
+    // on, M32 and M64 by blocks (modn.cc) from 40, the inverse from 20;
+    // their poll counts are pinned in test_lanes.cc and test_wide.cc, the
+    // generic code's here
     for (const KindModulus & q :
          { narrow_primes[1], narrow_primes[2], narrow_primes[4],
            narrow_primes[5], narrow_primes[8] }) {
@@ -1470,7 +1472,7 @@ void test_echelon()
             test_interrupt(F.f, op, 200, true);
         // stops in searches that find no pivot, with none after them
         test_interrupt(F.f, ECHELON, 600, true, 20);
-        test_poll_counts(F.f, 600, q.kind != PACKMAT_M32);
+        test_poll_counts(F.f, 600, true);
     }
 
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),
@@ -1481,8 +1483,8 @@ void test_echelon()
         test_interrupt(N.f, op, 100);
     }
     test_poll_counts(G.f, 1000, true);
-    test_poll_counts(M.f, 600, false);
-    test_poll_counts(N.f, 600, false);
+    test_poll_counts(M.f, 600, true);
+    test_poll_counts(N.f, 600, true);
 
     test_gf2_against_generic();
     test_gf2_interrupts();

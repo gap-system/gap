@@ -268,4 +268,7 @@ void test_echelon();
 // Defined in test_lanes.cc
 void test_lanes();
 
+// Defined in test_wide.cc
+void test_wide();
+
 #endif    // PACKMAT_TEST_COMMON_H

@@ -23,7 +23,8 @@ row_words(const packmat_field & f, uint32_t from, uint32_t ncols)
     return 1 + (uint64_t)(ncols - from) * f.bits / 64;
 }
 
-size_t packmat::generic_echelon_scratch(uint32_t, uint32_t)
+size_t
+packmat::generic_echelon_scratch(const packmat_field *, uint32_t, uint32_t)
 {
     return 0;
 }
@@ -113,7 +114,7 @@ int packmat::generic_echelon(packmat_mat   m,
     return PACKMAT_OK;
 }
 
-size_t packmat::generic_invert_scratch(uint32_t)
+size_t packmat::generic_invert_scratch(const packmat_field *, uint32_t)
 {
     return 0;
 }
@@ -199,7 +200,7 @@ size_t packmat_echelon_scratch(const packmat_field * f,
                                uint32_t              nrows,
                                uint32_t              ncols)
 {
-    return ops(f).echelon_scratch(nrows, ncols);
+    return ops(f).echelon_scratch(f, nrows, ncols);
 }
 
 int packmat_echelon(packmat_mat   m,
@@ -221,7 +222,7 @@ size_t
 packmat_rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
     return matrix_bytes(f, nrows, ncols) +
-           ops(f).echelon_scratch(nrows, ncols);
+           ops(f).echelon_scratch(f, nrows, ncols);
 }
 
 int packmat_rank(packmat_mat  a,
@@ -238,7 +239,7 @@ int packmat_rank(packmat_mat  a,
 
 size_t packmat_determinant_scratch(const packmat_field * f, uint32_t n)
 {
-    return matrix_bytes(f, n, n) + ops(f).echelon_scratch(n, n);
+    return matrix_bytes(f, n, n) + ops(f).echelon_scratch(f, n, n);
 }
 
 int packmat_determinant(packmat_mat  a,
@@ -261,7 +262,7 @@ int packmat_determinant(packmat_mat  a,
 
 size_t packmat_inverse_scratch(const packmat_field * f, uint32_t n)
 {
-    return perm_bytes(n) + ops(f).invert_scratch(n);
+    return perm_bytes(n) + ops(f).invert_scratch(f, n);
 }
 
 int packmat_inverse(packmat_mat  dst,

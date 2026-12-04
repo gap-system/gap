@@ -35,10 +35,10 @@ namespace packmat {
 /****************************************************************************
 **
 **  Elimination entries of the kernel table, over prime n. An Echelon is
-**  packmat_echelon with EchelonScratch(m.nrows, m.ncols) bytes of scratch,
-**  and also takes the flags below. An Invert inverts the square m in
-**  place, with room for m.nrows indices in perm and InvertScratch(m.nrows)
-**  bytes of scratch, and returns PACKMAT_OK, PACKMAT_SINGULAR or
+**  packmat_echelon with EchelonScratch(m.f, m.nrows, m.ncols) bytes of
+**  scratch, and also takes the flags below. An Invert inverts the square m
+**  in place, with room for m.nrows indices in perm and InvertScratch(m.f,
+**  m.nrows) bytes of scratch, and returns PACKMAT_OK, PACKMAT_SINGULAR or
 **  PACKMAT_INTERRUPTED, leaving a valid matrix; it may stop at once.
 */
 
@@ -50,7 +50,8 @@ static const unsigned ECHELON_STOP_SINGULAR = 1u << 31;
 // after a whole row operation
 static const unsigned ECHELON_STOP_ANYWHERE = 1u << 30;
 
-typedef size_t EchelonScratch(uint32_t nrows, uint32_t ncols);
+typedef size_t
+EchelonScratch(const packmat_field * f, uint32_t nrows, uint32_t ncols);
 typedef int    Echelon(packmat_mat   m,
                        packmat_mat * t,
                        unsigned      flags,
@@ -60,7 +61,7 @@ typedef int    Echelon(packmat_mat   m,
                        void *        scratch,
                        packmat_poll  poll,
                        void *        data);
-typedef size_t InvertScratch(uint32_t n);
+typedef size_t InvertScratch(const packmat_field * f, uint32_t n);
 typedef int    Invert(packmat_mat  m,
                       uint32_t *   perm,
                       void *       scratch,
@@ -72,6 +73,39 @@ EchelonScratch generic_echelon_scratch;
 Echelon        generic_echelon;
 InvertScratch  generic_invert_scratch;
 Invert         generic_invert;
+
+// modn.cc: by blocks of pivots on the panels of the products, for M32 (T =
+// uint32_t) and M64 (T = uint64_t)
+template <class T>
+size_t
+wide_echelon_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols);
+template <class T>
+int wide_echelon(packmat_mat   m,
+                 packmat_mat * t,
+                 unsigned      flags,
+                 uint32_t *    pivots,
+                 uint32_t *    rank,
+                 uint64_t *    det,
+                 void *        scratch,
+                 packmat_poll  poll,
+                 void *        data);
+template <class T>
+size_t wide_invert_scratch(const packmat_field * f, uint32_t n);
+template <class T>
+int wide_invert(packmat_mat  m,
+                uint32_t *   perm,
+                void *       scratch,
+                packmat_poll poll,
+                void *       data);
+
+// Pivots per block of the wide elimination if nonzero, else modn.cc's
+// rule; for tests and tuning only (not thread-safe)
+extern uint32_t wide_block_override;
+
+// Pivots per block of the wide elimination over f of a matrix whose
+// smaller dimension is d, for tests
+template <class T>
+uint32_t wide_block_width(const packmat_field & f, uint32_t d, bool inverse);
 
 /****************************************************************************
 **

@@ -1127,10 +1127,11 @@ struct Elim {
     }
 };
 
-size_t gf2_echelon_scratch(uint32_t nrows, uint32_t ncols)
+size_t
+gf2_echelon_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
     if (ncols <= 32 || nrows == 0)
-        return generic_echelon_scratch(nrows, ncols);
+        return generic_echelon_scratch(f, nrows, ncols);
     const ElimPlan plan =
         elim_plan(nrows, layout_stride(64, ncols), ECHELON_TABLES);
     return (plan.table_words() + (size_t)plan.block * plan.words) *
@@ -1297,10 +1298,10 @@ bool transpose_square(packmat_mat m, Poll & p)
     return false;
 }
 
-size_t gf2_invert_scratch(uint32_t n)
+size_t gf2_invert_scratch(const packmat_field * f, uint32_t n)
 {
     if (n <= 32)
-        return generic_invert_scratch(n);
+        return generic_invert_scratch(f, n);
     return elim_plan(n, layout_stride(64, n), INVERSE_TABLES).table_words() *
            sizeof(uint64_t);
 }

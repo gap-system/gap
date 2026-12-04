@@ -923,7 +923,736 @@ int product_views(const packmat_field & f,
     }
 }
 
+/****************************************************************************
+**
+**  Elimination of M32 and M64 by blocks of pivots, with the outputs of
+**  echelon.cc's generic code: the same pivots, row swaps and rows, word
+**  for word. Cells of type T, uint32_t or uint64_t.
+**
+**  The blocks are those of lanes.cc: a block starts at column c0 with rank
+**  r so far and finds up to kb pivots in consecutive columns of its window
+**  [c0, c0 + W), keeping Q (the windows of the pivot rows reduced among
+**  themselves), G = A^-1 (A the raw pivot rows at the pivot columns) and U
+**  (the windows of the generic code's pivot rows, R = U Q). Rows change
+**  only by swaps during the search.
+**
+**  Then three products with k = b, the pivots of the block, on the panels
+**  above, each sum reduced once: the pivot rows become G P = Q; every
+**  other row the generic code would clear, with raw entries z at the pivot
+**  columns, becomes row - z Q; without PACKMAT_ECHELON_REDUCED, unless only
+**  rank or determinant are asked for, the pivot rows become U Q = R. The
+**  products start at column c0 + b: left of c0 the pivot rows and Q are
+**  zero; at the pivot columns Q is the identity, R is U, and the other rows
+**  become zero. The inverse, Gauss-Jordan in place as generic_invert,
+**  takes all columns: the pivot rows get the identity at the pivot columns
+**  before G P, the other rows zero there before the product, so that they
+**  end as -z A^-1.
+**
+**  The other rows go by chunks of rows with a nonzero z, whose -z the
+**  scratch holds; each chunk packs the panels of Q anew.
+**
+**  Polls: a search ticks 1 + j / CPW per row it reads for pivot j; a row
+**  of the bulk 1 + b / CPW for reading z; a panel b ncp / CPW + 1; a
+**  micro-kernel of R rows R (b + 1) NR / CPW. Without ECHELON_STOP_ANYWHERE
+**  a stop waits for the next whole row operation: a search step, a
+**  transform of the pivot rows, or a chunk.
+*/
+
+const uint32_t WIDE_KB_MAX = 64;
+const uint32_t WIDE_ROWS_MAX = 512;
+const size_t   WIDE_COEF_BYTES = (size_t)1 << 16;
+
+inline uint32_t wide_isqrt(uint32_t x)
+{
+    uint32_t r = 0;
+    for (uint32_t bit = 1u << 15; bit; bit >>= 1)
+        if ((uint64_t)(r | bit) * (r | bit) <= x)
+            r |= bit;
+    return r;
+}
+
 }    // namespace
+
+uint32_t wide_block_override = 0;
+
+namespace {
+
+// Pivots per block, about c sqrt(d) for the smaller dimension d, a
+// multiple of 4: c = 2 for the echelon form, 2.5 for the inverse, whose
+// blocks update all rows. Fitted on Apple M1 (clang).
+inline uint32_t wide_block_rule(uint32_t d, bool inverse)
+{
+    if (wide_block_override)
+        return wide_block_override < WIDE_KB_MAX ? wide_block_override
+                                                 : WIDE_KB_MAX;
+    const uint32_t q = inverse ? 10 : 8;    // c in quarters
+    const uint32_t kb = (q * wide_isqrt(d) + 8) / 16 * 4;
+    return kb < 8 ? 8 : kb > WIDE_KB_MAX ? WIDE_KB_MAX : kb;
+}
+
+// Rows and columns from which blocks beat the generic code: the echelon
+// forms, the inverse. Apple M1 (clang) and Zen 4 (gcc 14, clang 19) agree
+// within a few percent near both.
+const uint32_t WIDE_ECHELON_MIN = 40;
+const uint32_t WIDE_INVERT_MIN = 20;
+
+inline bool wide_takes(uint32_t nrows, uint32_t ncols, bool inverse)
+{
+    const uint32_t d = nrows < ncols ? nrows : ncols;
+    return d >= (inverse ? WIDE_INVERT_MIN : WIDE_ECHELON_MIN);
+}
+
+// Sums of products in the window, by panel: one word on a residue up to
+// 2^28, the sum and its high halves up to 2^32, three words above
+template <class P>
+struct WindowSum {
+    typedef Acc3 A;
+};
+
+template <>
+struct WindowSum<Panel1> {
+    typedef Acc1 A;
+};
+
+template <>
+struct WindowSum<Panel1h> {
+    typedef Acc1h A;
+};
+
+inline size_t round8(size_t x)
+{
+    return (x + 7) & ~(size_t)7;
+}
+
+// The scratch of the wide elimination of an nr x nc matrix with blocks of
+// up to kb pivots, in cells of the panel: Q, U and G, kb x kb each; the
+// coefficients of a chunk of `rows` rows; the panel, kb x ncp; for SUMS
+// the column pair sums
+template <class P>
+struct WideLayout {
+    uint32_t kb, rows, ncp;
+    size_t   coef, panel, eta, bytes;
+
+    WideLayout(uint32_t nr, uint32_t nc, uint32_t k) : kb(k)
+    {
+        typedef typename P::T PT;
+        const size_t          r = WIDE_COEF_BYTES / ((size_t)kb * sizeof(PT));
+        rows = r < WIDE_ROWS_MAX ? (uint32_t)r : WIDE_ROWS_MAX;
+        rows = rows < nr ? rows : nr;
+        ncp = round_up(nc < NC ? nc : NC, P::NR);
+        coef = round8(3 * (size_t)kb * kb * sizeof(PT));
+        panel = coef + round8((size_t)rows * kb * sizeof(PT));
+        eta = panel + round8((size_t)kb * ncp * sizeof(PT));
+        bytes = eta + (P::SUMS ? (size_t)ncp * sizeof(uint64_t) : 0);
+    }
+};
+
+// x s mod n for a fixed s, by Shoup's method if n < 2^63
+struct MulBy {
+    uint64_t s, sp;
+    bool     shoup;
+
+    MulBy(const packmat_field & f, uint64_t x)
+        : s(x), sp(0), shoup(f.n >> 63 == 0)
+    {
+        if (shoup)
+            sp = mod_shoup(f, s);
+    }
+    uint64_t operator()(const packmat_field & f, uint64_t x) const
+    {
+        return shoup ? mod_mul_shoup(f, x, s, sp) : mod_mul(f, x, s);
+    }
+};
+
+// R rows of cells of T by their first elements
+template <class T, int R>
+struct CellRows {
+    uint64_t * w;
+    size_t     off[R];
+
+    uint64_t get(uint32_t i, uint32_t j) const
+    {
+        return lane_load<T>(w, (off[i] + j) ^ lane_flip<T>());
+    }
+    void set(uint32_t i, uint32_t j, uint64_t x) const
+    {
+        lane_store<T>(w, (off[i] + j) ^ lane_flip<T>(), (T)x);
+    }
+};
+
+// Rows rows[t] of cells of T, ld elements apart, from column c on, as
+// pack() reads them
+template <class T>
+struct SrcRows {
+    const uint64_t * w;
+    size_t           ld;
+    const uint32_t * rows;
+    uint32_t         c;
+
+    uint64_t get(uint32_t t, uint32_t j) const
+    {
+        return lane_load<T>(w, (rows[t] * ld + c + j) ^ lane_flip<T>());
+    }
+};
+
+// Elements per row of a matrix of cells of T: rows start at words, or
+// share one in the order of the cells
+template <class T>
+inline size_t row_elements(packmat_mat m)
+{
+    const uint32_t CPW = 64 / (8 * sizeof(T));
+    return layout_rpw(CPW, m.ncols) > 1
+               ? m.ncols
+               : (size_t)layout_stride(CPW, m.ncols) * CPW;
+}
+
+template <class T, class P>
+struct Wide {
+    typedef typename P::T PT;    // window, coefficients and panels
+    static const uint32_t CPW = 64 / (8 * sizeof(T));
+    enum { MR = P::MR, NR = P::NR };
+
+    const packmat_field   f;
+    const uint32_t        K;
+    packmat_mat           m;
+    packmat_mat *         t;
+    const uint32_t        nr, nc, tc;
+    const size_t          ldm, ldt;
+    Poll                  p;
+    bool                  anywhere, stop;
+    const WideLayout<P> & lay;
+    PT *                  Q;
+    PT *                  U;
+    PT *                  G;
+    PT *                  coef;
+    PT *                  panel;
+    uint64_t *            eta;
+
+    // the block: window [c0, c0 + W), b pivots so far, up to kb
+    uint32_t c0, W, b, kb;
+
+    Wide(packmat_mat           mm,
+         packmat_mat *         tt,
+         const WideLayout<P> & l,
+         void *                scratch,
+         packmat_poll          poll,
+         void *                data)
+        : f(*mm.f), K(mul_plan(f).K), m(mm), t(tt), nr(mm.nrows),
+          nc(mm.ncols), tc(tt ? tt->ncols : 0), ldm(row_elements<T>(mm)),
+          ldt(tt ? row_elements<T>(*tt) : 0), p(poll, data), anywhere(false),
+          stop(false), lay(l), c0(0), W(0), b(0), kb(0)
+    {
+        char *       s = static_cast<char *>(scratch);
+        const size_t kk = (size_t)lay.kb * lay.kb;
+        Q = reinterpret_cast<PT *>(s);
+        U = Q + kk;
+        G = U + kk;
+        coef = reinterpret_cast<PT *>(s + lay.coef);
+        panel = reinterpret_cast<PT *>(s + lay.panel);
+        eta = P::SUMS ? reinterpret_cast<uint64_t *>(s + lay.eta) : 0;
+    }
+
+    uint64_t cell(uint32_t i, uint32_t j) const
+    {
+        return lane_load<T>(m.w, ((size_t)i * ldm + j) ^ lane_flip<T>());
+    }
+
+    void set_cell(uint32_t i, uint32_t j, uint64_t x)
+    {
+        lane_store<T>(m.w, ((size_t)i * ldm + j) ^ lane_flip<T>(), (T)x);
+    }
+
+    PT & at(PT * X, uint32_t i, uint32_t j) const
+    {
+        return X[(size_t)i * lay.kb + j];
+    }
+    PT at(const PT * X, uint32_t i, uint32_t j) const
+    {
+        return X[(size_t)i * lay.kb + j];
+    }
+
+    // Count w word operations; true if the caller must stop now. Without
+    // `anywhere` a stop waits for the caller's next whole row operation,
+    // without further polls.
+    bool tick(uint64_t w)
+    {
+        if (!stop && p.tick(w))
+            stop = true;
+        return stop && anywhere;
+    }
+
+    void swap(uint32_t i, uint32_t j)
+    {
+        const Ops & op = ops(m.f);
+        op.swap_rows(m, i, j);
+        if (t)
+            op.swap_rows(*t, i, j);
+    }
+
+    // The entry of row i at window column b, reduced by the b pivots
+    uint64_t reduced_entry(uint32_t i) const
+    {
+        const uint64_t raw = cell(i, c0 + b);
+        if (b == 0)
+            return raw;
+        typename WindowSum<P>::A acc;
+        acc.init(0);
+        for (uint32_t x = 0; x < b; x++) {
+            const uint64_t z = cell(i, c0 + x);
+            if (z)
+                acc.add(z, at(Q, x, b));
+        }
+        return mod_sub(f, raw, acc.reduce(f));
+    }
+
+    // Row r + b, with entry v at column c0 + b reduced, becomes pivot b
+    void add_pivot(uint32_t r, uint64_t v)
+    {
+        const uint32_t j = b;
+        uint64_t       raw[WIDE_KB_MAX], q[WIDE_KB_MAX], g[WIDE_KB_MAX];
+        typename WindowSum<P>::A acc[WIDE_KB_MAX];
+        uint64_t                 inv = 0;
+        const int                unit = mod_inv(f, v, &inv);
+        PACKMAT_ASSERT(unit == PACKMAT_OK);
+        (void)unit;
+        for (uint32_t x = 0; x < W; x++) {
+            raw[x] = cell(r + j, c0 + x);
+            acc[x].init(0);
+        }
+
+        // q = (raw - raw[0..j) Q) / v from column j on, g = (e_j - raw[0..j)
+        // G) / v
+        for (uint32_t y = 0; y < j; y++) {
+            const uint64_t s = raw[y];
+            if (s == 0)
+                continue;
+            for (uint32_t x = j; x < W; x++)
+                acc[x].add(s, at(Q, y, x));
+            for (uint32_t x = 0; x < j; x++)
+                acc[x].add(s, at(G, y, x));
+        }
+        const MulBy by_inv(f, inv);
+        for (uint32_t x = 0; x < W; x++) {
+            const uint64_t s = acc[x].reduce(f);
+            const uint64_t y =
+                by_inv(f, x < j ? mod_neg(f, s) : mod_sub(f, raw[x], s));
+            q[x] = x < j ? 0 : y;
+            g[x] = y;
+        }
+        g[j] = inv;
+
+        // the earlier rows of Q and G lose their entries at column j
+        for (uint32_t y = 0; y < j; y++) {
+            const uint64_t s = mod_neg(f, at(Q, y, j));
+            at(G, y, j) = 0;
+            if (s == 0)
+                continue;
+            const MulBy by(f, s);
+            for (uint32_t x = j; x < W; x++)
+                at(Q, y, x) = (PT)mod_add(f, at(Q, y, x), by(f, q[x]));
+            for (uint32_t x = 0; x <= j; x++)
+                at(G, y, x) = (PT)mod_add(f, at(G, y, x), by(f, g[x]));
+        }
+        for (uint32_t x = 0; x < W; x++)
+            at(Q, j, x) = at(U, j, x) = (PT)q[x];
+        for (uint32_t x = 0; x <= j; x++)
+            at(G, j, x) = (PT)g[x];
+        b++;
+    }
+
+    // Rows dst[0..cnt) of the matrix at w, ld elements apart, at columns
+    // [cs, ce): (themselves if load, else 0) + a times the b rows src[] at
+    // those columns, a with cnt rows of b coefficients, lda apart; the
+    // rows src[] are read before any row dst[] at the same columns is
+    // written. True if the caller must stop at once.
+    bool product(uint64_t *       w,
+                 size_t           ld,
+                 const uint32_t * dst,
+                 uint32_t         cnt,
+                 const PT *       a,
+                 size_t           lda,
+                 const uint32_t * src,
+                 uint32_t         cs,
+                 uint32_t         ce,
+                 bool             load)
+    {
+        const uint32_t NRU = NR;
+        const uint64_t ktick = (uint64_t)(b + 1) * NR / CPW;
+        uint64_t       xi[MR];
+        // steps by the panel just done: jc + ncp may pass 2^32
+        for (uint32_t jc = cs, ncj = 0; jc < ce; jc += ncj) {
+            ncj = ce - jc < lay.ncp ? ce - jc : lay.ncp;
+            const uint32_t   ncpj = round_up(ncj, NR);
+            const SrcRows<T> sr = { w, ld, src, jc };
+            pack<PT, NR>(panel, sr, b, ncj);
+            P::col_sums(f, panel, b, ncpj, eta);
+            if (tick((uint64_t)b * ncpj / CPW + 1))
+                return true;
+            uint32_t i = 0;
+            for (; cnt - i >= (uint32_t)MR; i += MR) {
+                const PanelRows<PT, 0> ar = { a + i * lda, lda };
+                P::row_sums(f, ar, b, MR, xi);
+                CellRows<T, MR> d;
+                d.w = w;
+                for (uint32_t jr = 0; jr < ncj; jr += NR) {
+                    const uint32_t nj = ncj - jr < NRU ? ncj - jr : NRU;
+                    for (int k = 0; k < MR; k++)
+                        d.off[k] = dst[i + k] * ld + jc + jr;
+                    P::template run<MR>(f, K, ar, panel + (size_t)jr * b, b,
+                                        d, nj, load, xi,
+                                        P::SUMS ? eta + jr : 0);
+                    if (tick(MR * ktick))
+                        return true;
+                }
+            }
+            for (; i < cnt; i++) {
+                const PanelRows<PT, 0> ar = { a + i * lda, lda };
+                P::row_sums(f, ar, b, 1, xi);
+                CellRows<T, 1> d;
+                d.w = w;
+                for (uint32_t jr = 0; jr < ncj; jr += NR) {
+                    const uint32_t nj = ncj - jr < NRU ? ncj - jr : NRU;
+                    d.off[0] = dst[i] * ld + jc + jr;
+                    P::template run<1>(f, K, ar, panel + (size_t)jr * b, b, d,
+                                       nj, load, xi, P::SUMS ? eta + jr : 0);
+                    if (tick(ktick))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Pivot rows r.. r + b - 1 = X times themselves, X = G or U, in m from
+    // column cs on and in all of t. True if the caller must stop at once.
+    bool transform(uint32_t r, const PT * X, uint32_t cs)
+    {
+        uint32_t rows[WIDE_KB_MAX];
+        for (uint32_t j = 0; j < b; j++)
+            rows[j] = r + j;
+        return product(m.w, ldm, rows, b, X, lay.kb, rows, cs, nc, false) ||
+               (t &&
+                product(t->w, ldt, rows, b, X, lay.kb, rows, 0, tc, false));
+    }
+
+    // Every row in [lo, hi) but the pivot rows [r, r + b), z its raw
+    // entries at the pivot columns, becomes row - z Q: its pivot columns
+    // zero, then m from column cs on and all of t. True if the caller must
+    // stop now.
+    bool bulk(uint32_t lo, uint32_t hi, uint32_t r, uint32_t cs)
+    {
+        uint32_t src[WIDE_KB_MAX], rows[WIDE_ROWS_MAX];
+        for (uint32_t j = 0; j < b; j++)
+            src[j] = r + j;
+        const uint64_t ztick = 1 + b / CPW;
+        for (uint32_t i = lo; i < hi;) {
+            uint32_t cnt = 0;
+            for (; i < hi && cnt < lay.rows && !stop; i++) {
+                if (i >= r && i - r < b)
+                    continue;
+                PT * z = coef + (size_t)cnt * lay.kb;
+                bool any = false;
+                for (uint32_t x = 0; x < b; x++) {
+                    const uint64_t v = cell(i, c0 + x);
+                    z[x] = (PT)(v ? f.n - v : 0);
+                    any |= v != 0;
+                }
+                if (tick(ztick))
+                    return true;
+                if (!any)
+                    continue;
+                for (uint32_t x = 0; x < b; x++)
+                    set_cell(i, c0 + x, 0);
+                rows[cnt++] = i;
+            }
+            if (cnt && (product(m.w, ldm, rows, cnt, coef, lay.kb, src, cs,
+                                nc, true) ||
+                        (t && product(t->w, ldt, rows, cnt, coef, lay.kb, src,
+                                      0, tc, true))))
+                return true;
+            if (stop)
+                return true;
+        }
+        return false;
+    }
+
+    // The pivot rows at the pivot columns: row j of X, or the identity
+    void set_pivot_columns(uint32_t r, const PT * X)
+    {
+        for (uint32_t j = 0; j < b; j++)
+            for (uint32_t y = 0; y < b; y++)
+                set_cell(r + j, c0 + y, X ? at(X, j, y) : j == y);
+    }
+
+    int echelon(unsigned   flags,
+                uint32_t * pivots,
+                uint32_t * rank,
+                uint64_t * det)
+    {
+        const bool reduced = flags & PACKMAT_ECHELON_REDUCED;
+        anywhere = flags & ECHELON_STOP_ANYWHERE;
+        kb = wide_block_rule(nr < nc ? nr : nc, reduced);
+        PACKMAT_ASSERT(kb <= lay.kb);
+        // rank and determinant need neither R nor Q of the pivot rows
+        const bool keep = !anywhere || t || pivots;
+        uint32_t   r = 0;
+        uint64_t   d = 1;
+        bool       odd = false;
+        for (uint32_t c = 0; c < nc && r < nr;) {
+            c0 = c;
+            W = nc - c0 < kb ? nc - c0 : kb;
+            b = 0;
+            bool gap = false;    // a column without pivot ends the block
+            while (b < W && r + b < nr) {
+                uint32_t i = r + b;
+                uint64_t v = 0;
+                for (; i < nr; i++) {
+                    v = reduced_entry(i);
+                    if (tick(1 + b / CPW))
+                        return PACKMAT_INTERRUPTED;
+                    if (v)
+                        break;
+                }
+                if (stop)
+                    return PACKMAT_INTERRUPTED;
+                if (i == nr) {
+                    if (flags & ECHELON_STOP_SINGULAR)
+                        return PACKMAT_SINGULAR;
+                    gap = true;
+                    break;
+                }
+                if (i != r + b) {
+                    swap(i, r + b);
+                    odd = !odd;
+                }
+                d = mod_mul(f, d, v);
+                if (pivots)
+                    pivots[r + b] = c0 + b;
+                add_pivot(r, v);
+            }
+            if (b > 0) {
+                set_pivot_columns(r, 0);
+                if (transform(r, G, c0 + b) || stop)
+                    return PACKMAT_INTERRUPTED;
+                if (bulk(reduced ? 0 : r + b, nr, r, c0 + b))
+                    return PACKMAT_INTERRUPTED;
+                if (!reduced && keep) {
+                    set_pivot_columns(r, U);
+                    if (transform(r, U, c0 + b) || stop)
+                        return PACKMAT_INTERRUPTED;
+                }
+            }
+            r += b;
+            c = c0 + b + (gap ? 1 : 0);
+        }
+        if (rank)
+            *rank = r;
+        if (det)
+            *det = r < nr ? 0 : odd ? mod_neg(f, d) : d;
+        return PACKMAT_OK;
+    }
+
+    // In-place Gauss-Jordan as generic_invert: pivot rows become A^-1 at
+    // the pivot columns and A^-1 times themselves elsewhere, i.e. G P'
+    // with P' the pivot rows with the identity at the pivot columns;
+    // every other row i, z its raw entries there, becomes -z A^-1 there
+    // and row i - z G P' elsewhere.
+    int invert(uint32_t * perm)
+    {
+        anywhere = true;
+        const uint32_t n = nr;
+        kb = wide_block_rule(n, true);
+        PACKMAT_ASSERT(kb <= lay.kb);
+        for (uint32_t k = 0; k < n; k += b) {
+            c0 = k;
+            W = n - k < kb ? n - k : kb;
+            b = 0;
+            while (b < W) {
+                uint32_t i = k + b;
+                uint64_t v = 0;
+                for (; i < n; i++) {
+                    v = reduced_entry(i);
+                    if (tick(1 + b / CPW))
+                        return PACKMAT_INTERRUPTED;
+                    if (v)
+                        break;
+                }
+                if (i == n)
+                    return PACKMAT_SINGULAR;
+                perm[k + b] = i;
+                if (i != k + b)
+                    swap(i, k + b);
+                add_pivot(k, v);
+            }
+            set_pivot_columns(k, 0);
+            if (transform(k, G, 0) || bulk(0, n, k, 0))
+                return PACKMAT_INTERRUPTED;
+        }
+        const Ops & op = ops(m.f);
+        for (uint32_t k = n; k-- > 0;)
+            op.swap_cols(m, k, perm[k]);
+        return PACKMAT_OK;
+    }
+};
+
+template <class T, class P>
+const uint32_t Wide<T, P>::CPW;
+
+// Blocks of the echelon form: the larger of the two rules, so that the
+// scratch does not depend on the flags
+inline uint32_t wide_echelon_kb(uint32_t nrows, uint32_t ncols)
+{
+    const uint32_t d = nrows < ncols ? nrows : ncols;
+    const uint32_t a = wide_block_rule(d, false),
+                   b = wide_block_rule(d, true);
+    return a > b ? a : b;
+}
+
+template <class P>
+size_t wide_echelon_bytes(uint32_t nrows, uint32_t ncols)
+{
+    return WideLayout<P>(nrows, ncols, wide_echelon_kb(nrows, ncols)).bytes;
+}
+
+template <class P>
+size_t wide_invert_bytes(uint32_t n)
+{
+    return WideLayout<P>(n, n, wide_block_rule(n, true)).bytes;
+}
+
+template <class T, class P>
+int wide_echelon_with(packmat_mat   m,
+                      packmat_mat * t,
+                      unsigned      flags,
+                      uint32_t *    pivots,
+                      uint32_t *    rank,
+                      uint64_t *    det,
+                      void *        scratch,
+                      packmat_poll  poll,
+                      void *        data)
+{
+    const WideLayout<P> lay(m.nrows, m.ncols,
+                            wide_echelon_kb(m.nrows, m.ncols));
+    Wide<T, P>          e(m, t, lay, scratch, poll, data);
+    return e.echelon(flags, pivots, rank, det);
+}
+
+template <class T, class P>
+int wide_invert_with(packmat_mat  m,
+                     uint32_t *   perm,
+                     void *       scratch,
+                     packmat_poll poll,
+                     void *       data)
+{
+    const WideLayout<P> lay(m.nrows, m.nrows, wide_block_rule(m.nrows, true));
+    Wide<T, P>          e(m, 0, lay, scratch, poll, data);
+    return e.invert(perm);
+}
+
+}    // namespace
+
+template <class T>
+size_t
+wide_echelon_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    if (!wide_takes(nrows, ncols, false))
+        return generic_echelon_scratch(f, nrows, ncols);
+    switch (panel_kind(*f, mul_plan(*f))) {
+    case PANEL1:
+        return wide_echelon_bytes<Panel1>(nrows, ncols);
+    case PANEL1H:
+        return wide_echelon_bytes<Panel1h>(nrows, ncols);
+    case PANELW:
+        return wide_echelon_bytes<PanelW>(nrows, ncols);
+    default:
+        return wide_echelon_bytes<Panel3>(nrows, ncols);
+    }
+}
+
+template <class T>
+int wide_echelon(packmat_mat   m,
+                 packmat_mat * t,
+                 unsigned      flags,
+                 uint32_t *    pivots,
+                 uint32_t *    rank,
+                 uint64_t *    det,
+                 void *        scratch,
+                 packmat_poll  poll,
+                 void *        data)
+{
+    PACKMAT_ASSERT(m.f->prime);
+    PACKMAT_ASSERT(!t ||
+                   (t->f == m.f && t->nrows == m.nrows && disjoint(*t, m)));
+    PACKMAT_ASSERT(!det || m.nrows == m.ncols);
+    if (!wide_takes(m.nrows, m.ncols, false))
+        return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
+                               data);
+    switch (panel_kind(*m.f, mul_plan(*m.f))) {
+    case PANEL1:
+        return wide_echelon_with<T, Panel1>(m, t, flags, pivots, rank, det,
+                                            scratch, poll, data);
+    case PANEL1H:
+        return wide_echelon_with<T, Panel1h>(m, t, flags, pivots, rank, det,
+                                             scratch, poll, data);
+    case PANELW:
+        return wide_echelon_with<T, PanelW>(m, t, flags, pivots, rank, det,
+                                            scratch, poll, data);
+    default:
+        return wide_echelon_with<T, Panel3>(m, t, flags, pivots, rank, det,
+                                            scratch, poll, data);
+    }
+}
+
+template <class T>
+size_t wide_invert_scratch(const packmat_field * f, uint32_t n)
+{
+    if (!wide_takes(n, n, true))
+        return generic_invert_scratch(f, n);
+    switch (panel_kind(*f, mul_plan(*f))) {
+    case PANEL1:
+        return wide_invert_bytes<Panel1>(n);
+    case PANEL1H:
+        return wide_invert_bytes<Panel1h>(n);
+    case PANELW:
+        return wide_invert_bytes<PanelW>(n);
+    default:
+        return wide_invert_bytes<Panel3>(n);
+    }
+}
+
+template <class T>
+int wide_invert(packmat_mat  m,
+                uint32_t *   perm,
+                void *       scratch,
+                packmat_poll poll,
+                void *       data)
+{
+    PACKMAT_ASSERT(m.f->prime);
+    PACKMAT_ASSERT(m.nrows == m.ncols);
+    if (!wide_takes(m.nrows, m.nrows, true))
+        return generic_invert(m, perm, scratch, poll, data);
+    switch (panel_kind(*m.f, mul_plan(*m.f))) {
+    case PANEL1:
+        return wide_invert_with<T, Panel1>(m, perm, scratch, poll, data);
+    case PANEL1H:
+        return wide_invert_with<T, Panel1h>(m, perm, scratch, poll, data);
+    case PANELW:
+        return wide_invert_with<T, PanelW>(m, perm, scratch, poll, data);
+    default:
+        return wide_invert_with<T, Panel3>(m, perm, scratch, poll, data);
+    }
+}
+
+template <class T>
+uint32_t wide_block_width(const packmat_field &, uint32_t d, bool inverse)
+{
+    return wide_block_rule(d, inverse);
+}
+
+template uint32_t
+wide_block_width<uint32_t>(const packmat_field &, uint32_t, bool);
+template uint32_t
+wide_block_width<uint64_t>(const packmat_field &, uint32_t, bool);
 
 // Word arithmetic for ops.h: a word is one residue. A scalar multiplies by
 // Shoup's method if n < 2^63, else through the preinverse.
@@ -1014,7 +1743,10 @@ struct M64 : WordPasses<M64> {
     }
 };
 
-const Ops m64_ops = make_ops<M64>();
+const Ops m64_ops = make_ops<M64>(wide_echelon_scratch<uint64_t>,
+                                  wide_echelon<uint64_t>,
+                                  wide_invert_scratch<uint64_t>,
+                                  wide_invert<uint64_t>);
 
 /****************************************************************************
 **
@@ -1480,7 +2212,11 @@ const Ops m16_ops =
                                                    lane_echelon<uint16_t>,
                                                    generic_invert_scratch,
                                                    lane_invert<uint16_t>);
-const Ops m32_ops = make_ops<Narrow<uint32_t, uint64_t, uint32_t>>();
+const Ops m32_ops = make_ops<Narrow<uint32_t, uint64_t, uint32_t>>(
+    wide_echelon_scratch<uint32_t>,
+    wide_echelon<uint32_t>,
+    wide_invert_scratch<uint32_t>,
+    wide_invert<uint32_t>);
 
 }    // namespace packmat
 
