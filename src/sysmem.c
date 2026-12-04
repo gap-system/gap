@@ -497,9 +497,12 @@ static void * SyAnonMMap(size_t size)
 {
     void * result;
     size = SyRoundUpToGranularity(size);
+    result = NULL;
+#ifdef SYS_IS_64_BIT
     // try the same fixed address as the mmap based pool, at 16 terabyte
     result = VirtualAlloc((void *)((UInt)16 * 1024 * 1024 * 1024 * 1024),
                           size, MEM_RESERVE, PAGE_NOACCESS);
+#endif
     if (result == NULL) {
         result = VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_NOACCESS);
     }

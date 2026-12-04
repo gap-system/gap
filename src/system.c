@@ -709,6 +709,20 @@ void SyWinConvertBackslashes(char * path)
 }
 #endif
 
+#ifdef SYS_IS_MINGW
+// console modes of stdout and stderr (indexed by file descriptor) at startup
+static DWORD syWinOldOutputMode[3];
+static BOOL  syWinIsConsole[3];
+
+static void syWinRestoreOutputMode(void)
+{
+    for (int fd = 1; fd <= 2; fd++)
+        if (syWinIsConsole[fd])
+            SetConsoleMode((HANDLE)_get_osfhandle(fd),
+                           syWinOldOutputMode[fd]);
+}
+#endif
+
 void InitSystem(int argc, const char * argv[], BOOL handleSignals)
 {
 #ifdef SYS_IS_MINGW
@@ -719,13 +733,16 @@ void InitSystem(int argc, const char * argv[], BOOL handleSignals)
     _setmode(fileno(stdout), _O_BINARY);
     _setmode(fileno(stderr), _O_BINARY);
 
-    // have the console interpret ANSI escape sequences like other terminals
+    // have the console interpret ANSI escape sequences like other terminals;
+    // the classic console keeps the mode after GAP exits, so restore it then
     for (int fd = 1; fd <= 2; fd++) {
         HANDLE h = (HANDLE)_get_osfhandle(fd);
-        DWORD  mode;
-        if (GetConsoleMode(h, &mode))
-            SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        syWinIsConsole[fd] = GetConsoleMode(h, &syWinOldOutputMode[fd]);
+        if (syWinIsConsole[fd])
+            SetConsoleMode(h, syWinOldOutputMode[fd] |
+                                  ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
+    atexit(syWinRestoreOutputMode);
 
     // GAP relies on HOME (tilde expansion, ~/.gap, history): derive it from
     // USERPROFILE when unset

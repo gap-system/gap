@@ -55,6 +55,7 @@
 #endif
 
 #include <stdio.h>      // for fprintf, stderr
+#include <string.h>     // for strchr, strlen
 
 
 /****************************************************************************
@@ -242,10 +243,18 @@ static const char * SyLoadModule(const Char * name, InitInfoFunc * func)
 {
     HMODULE handle = LoadLibraryA(name);
     if (handle == NULL) {
-        static char errbuf[48];
+        static char errbuf[256];
+        DWORD       err = GetLastError();
         *func = 0;
-        snprintf(errbuf, sizeof(errbuf), "LoadLibrary error %lu",
-                 (unsigned long)GetLastError());
+        int len = snprintf(errbuf, sizeof(errbuf),
+                           "LoadLibrary error %lu: ", (unsigned long)err);
+        FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+            err, 0, errbuf + len, sizeof(errbuf) - len, NULL);
+        // the message ends in "\r\n"; without one, drop the ": "
+        len = strlen(errbuf);
+        while (len > 0 && strchr(" :\r\n", errbuf[len - 1]))
+            errbuf[--len] = '\0';
         return errbuf;
     }
 

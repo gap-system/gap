@@ -1085,7 +1085,8 @@ UInt syStartraw(Int fid)
 void syStopraw(Int fid)
 {
     HANDLE h = (HANDLE)_get_osfhandle(SyBufFileno(fid));
-    SetConsoleMode(h, syOldMode);
+    if (!SetConsoleMode(h, syOldMode))
+        fputs("gap: 'SetConsoleMode' could not turn off raw mode!\n", stderr);
 }
 
 #else
