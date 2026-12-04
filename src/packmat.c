@@ -63,6 +63,7 @@
 #include "opers.h"
 #include "plist.h"
 #include "range.h"
+#include "records.h"
 #include "stats.h"
 #include "vec8bit.h"
 #include "vecgf2.h"
@@ -124,6 +125,10 @@ static Obj IsPackedVectorRepFilt;
 
 // PACKMAT_EntryResidue( R, x ): residue of x in R, or fail
 static Obj PackmatEntryResidueFunc;
+
+// typeOfZmodnZObj, the component of an element family holding the type of
+// its new ZmodnZObj
+static UInt RNamTypeOfZmodnZObj;
 
 
 /****************************************************************************
@@ -298,18 +303,16 @@ static BOOL RequireCompatible(const char * funcname, Obj a, Obj b)
     return mat;
 }
 
-// 1 if etype may be the entry type for one: fail for an FFE, else a type
-// of one's family with no filter that one lacks
+// 1 if etype is the entry type for one: fail for an FFE, else the type of
+// new elements of one's family. Any other type, such as that of One( R )
+// with IsOne, would give entries properties they lack.
 static BOOL IsEntryType(Obj one, Obj etype)
 {
     if (IS_FFE(one))
         return etype == Fail;
-    Obj otype = TYPE_POSOBJ(one);
-    return TNUM_OBJ(etype) == T_POSOBJ &&
-           TYPE_POSOBJ(etype) == TYPE_POSOBJ(otype) &&
-           FAMILY_TYPE(etype) == FAMILY_TYPE(otype) &&
-           TNUM_OBJ(FLAGS_TYPE(etype)) == T_FLAGS &&
-           IS_SUBSET_FLAGS(FLAGS_TYPE(otype), FLAGS_TYPE(etype));
+    Obj fam = FAMILY_TYPE(TYPE_POSOBJ(one));
+    return IsbComObj(fam, RNamTypeOfZmodnZObj) &&
+           ElmComObj(fam, RNamTypeOfZmodnZObj) == etype;
 }
 
 // 1 if tdata has the shape of packed type data; CheckField does the rest
@@ -2485,6 +2488,7 @@ static Int InitLibrary(StructInitInfo * module)
     InitGVarFuncsFromTable(GVarFuncs);
     GenerationObj = INTOBJ_INT(1);
     Stamp = STAMP_MAGIC ^ 1;
+    RNamTypeOfZmodnZObj = RNamName("typeOfZmodnZObj");
     return 0;
 }
 
@@ -2495,6 +2499,7 @@ static Int PostRestore(StructInitInfo * module)
         IS_INTOBJ(GenerationObj) ? INT_INTOBJ(GenerationObj) + 1 : 2;
     GenerationObj = INTOBJ_INT(g);
     Stamp = STAMP_MAGIC ^ (uint64_t)g;
+    RNamTypeOfZmodnZObj = RNamName("typeOfZmodnZObj");
     return 0;
 }
 
