@@ -361,7 +361,16 @@ struct Acc3 {
         lo = r;
         hi = top = 0;
     }
-#ifdef PACKMAT_HAVE_INT128
+#if defined(PACKMAT_HAVE_INT128) && defined(PACKMAT_GCC)
+    // gcc branches on the carry of a 128-bit sum, which random residues
+    // mispredict, but adds the carries of words
+    void add(uint64_t x, uint64_t y)
+    {
+        const u128 p = (u128)x * y;
+        const bool c = __builtin_add_overflow(lo, (uint64_t)p, &lo);
+        top += __builtin_add_overflow(hi, (uint64_t)(p >> 64) + c, &hi);
+    }
+#elif defined(PACKMAT_HAVE_INT128)
     // an add-with-carry chain
     void add(uint64_t x, uint64_t y)
     {
@@ -406,7 +415,9 @@ void kernel(const packmat_field & f,
             bool                  load)
 {
     A acc[MR][NR];
+    PACKMAT_UNROLL
     for (int i = 0; i < MR; i++)
+        PACKMAT_UNROLL
         for (int j = 0; j < NR; j++)
             acc[i][j].init(load && (uint32_t)j < nr ? d.get(i, j) : 0);
     uint32_t t = 0;
@@ -414,11 +425,15 @@ void kernel(const packmat_field & f,
         const uint32_t end = kc - t > K ? t + K : kc;
         for (; t < end; t++) {
             uint64_t x[MR], y[NR];
+            PACKMAT_UNROLL
             for (int i = 0; i < MR; i++)
                 x[i] = a.get(i, t);
+            PACKMAT_UNROLL
             for (int j = 0; j < NR; j++)
                 y[j] = b.get(t, j);
+            PACKMAT_UNROLL
             for (int i = 0; i < MR; i++)
+                PACKMAT_UNROLL
                 for (int j = 0; j < NR; j++)
                     acc[i][j].add(x[i], y[j]);
         }
