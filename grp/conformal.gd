@@ -41,8 +41,11 @@ DeclareAttribute( "InvariantBilinearFormUpToScalars", IsMatrixGroup );
 ##
 ##  <Description>
 ##  This property tests whether the matrix group <A>matgrp</A> is the full
-##  subgroup of GL respecting, up to scalars, the form stored as the value of
-##  <Ref Attr="InvariantBilinearFormUpToScalars"/> for <A>matgrp</A>.
+##  subgroup of <C>GL</C><M>(d, F)</M> respecting, up to scalars, the form
+##  stored as the value of <Ref Attr="InvariantBilinearFormUpToScalars"/>
+##  for <A>matgrp</A>,
+##  where <M>d</M> is the dimension and <M>F</M> is the
+##  <Ref Attr="FieldOfMatrixGroup"/> value of <A>matgrp</A>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -92,8 +95,11 @@ DeclareAttribute( "InvariantQuadraticFormUpToScalars", IsMatrixGroup );
 ##
 ##  <Description>
 ##  This property tests whether the matrix group <A>matgrp</A> is the full
-##  subgroup of GL respecting, up to scalars, the form stored as the value of
-##  <Ref Attr="InvariantQuadraticFormUpToScalars"/> for <A>matgrp</A>.
+##  subgroup of <C>GL</C><M>(d, F)</M> respecting, up to scalars, the form
+##  stored as the value of <Ref Attr="InvariantQuadraticFormUpToScalars"/>
+##  for <A>matgrp</A>,
+##  where <M>d</M> is the dimension and <M>F</M> is the
+##  <Ref Attr="FieldOfMatrixGroup"/> value of <A>matgrp</A>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -142,8 +148,11 @@ DeclareAttribute( "InvariantSesquilinearFormUpToScalars", IsMatrixGroup );
 ##
 ##  <Description>
 ##  This property tests whether the matrix group <A>matgrp</A> is the full
-##  subgroup of GL respecting, up to scalars, the form stored as the value of
-##  <Ref Attr="InvariantSesquilinearFormUpToScalars"/> for <A>matgrp</A>.
+##  subgroup of <C>GL</C><M>(d, F)</M> respecting, up to scalars, the form
+##  stored as the value of <Ref Attr="InvariantSesquilinearFormUpToScalars"/>
+##  for <A>matgrp</A>,
+##  where <M>d</M> is the dimension and <M>F</M> is the
+##  <Ref Attr="FieldOfMatrixGroup"/> value of <A>matgrp</A>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
