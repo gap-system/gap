@@ -201,26 +201,29 @@ true
 # new list show.
 #
 #@if GAPInfo.KernelInfo.GC = "GASMAN"
-gap> GcInside := function( f, n )
+gap> GcInside := function( f, n, F )
 >      local junk, M, gcs, res, l, s;
->      s := MemoryUsage( IdentityMatrix( IsPackedMatrixRep, GF(7), n ) );
+>      s := MemoryUsage( IdentityMatrix( IsPackedMatrixRep, F, n ) );
 >      GASMAN( "collect" );
 >      junk := EmptyString( GasmanStatistics().full.freekb * 1024
 >                           - QuoInt( 3 * s, 2 ) );
->      M := IdentityMatrix( IsPackedMatrixRep, GF(7), n );
+>      M := IdentityMatrix( IsPackedMatrixRep, F, n );
 >      junk := 0;
 >      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial;
 >      res := f( M );
 >      l := [ ];
 >      l[100000] := 1;
 >      gcs := GasmanStatistics().nfull + GasmanStatistics().npartial - gcs;
->      if IsMatrixObj( res ) then
+>      if not IsInt( res ) then
 >        res := IsOne( res );
 >      fi;
 >      return [ gcs > 0, Number( l ), res ];
 >    end;;
-gap> List( [ RankMat, DeterminantMat, InverseMutable ], f -> GcInside( f, 300 ) );
-[ [ true, 1, 300 ], [ true, 1, Z(7)^0 ], [ true, 1, true ] ]
+gap> ForAll( [ GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59) ],
+>      F -> List( [ RankMat, DeterminantMat, InverseMutable ],
+>                 f -> GcInside( f, 300, F ) )
+>           = [ [ true, 1, 300 ], [ true, 1, true ], [ true, 1, true ] ] );
+true
 #@fi
 
 #
