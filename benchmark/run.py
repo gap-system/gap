@@ -8,11 +8,11 @@
 ##
 ##  SPDX-License-Identifier: GPL-2.0-or-later
 ##
-"""Time the benchmark cases for the partition backtrack, see README.md.
+"""Time the cases of a benchmark suite, such as pbt; see its README.md.
 
-Runs every case of cases.g in a GAP process of its own, once per seed and
-with a time limit, and writes the times and results to a JSON file for
-compare.py.
+Runs every case of the cases.g of the suite in a GAP process of its own,
+once per seed and with a time limit, and writes the times and results to a
+JSON file for compare.py.
 """
 
 import argparse
@@ -25,17 +25,16 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-EXPECTED = os.path.join(HERE, "expected.json")
+ROOT = os.path.dirname(HERE)
 
 
 def runcase(args, variables, timeout=None):
-    """Read runcase.g in a new GAP with these variables set."""
+    """Read runcase.g of the suite in a new GAP with these variables set."""
     out = subprocess.run(
         [args.gap, "-q", "-A", "--quitonbreak", "-l", args.gaproot + ";",
          "-c", variables, "runcase.g"],
-        cwd=HERE, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-        timeout=timeout, check=False)
+        cwd=args.suite, capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=timeout, check=False)
     return out.stdout + out.stderr
 
 
@@ -43,7 +42,8 @@ def time_case(args, name):
     """Run a case once per seed; return its status, times in ms and result."""
     case = {"status": "ok", "ms": []}
     for seed in range(1, args.seeds + 1):
-        variables = f'PBT_CASE := "{name}";; PBT_SEED := {seed};;'
+        variables = (f'BENCHMARK_CASE := "{name}";; '
+                     f'BENCHMARK_SEED := {seed};;')
         try:
             out = runcase(args, variables, args.timeout)
         except subprocess.TimeoutExpired:
@@ -62,27 +62,29 @@ def time_case(args, name):
     return case
 
 
-def load_expected():
-    with open(EXPECTED, encoding="utf-8") as f:
+def load_expected(args):
+    path = os.path.join(args.suite, "expected.json")
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
-def update_expected(cases, names):
+def update_expected(args, cases, names):
     """Record the results of the cases that finished in expected.json."""
-    expected = load_expected()
+    expected = load_expected(args)
     for name, case in cases.items():
         if case["status"] == "ok":
             expected[name] = case["result"]
     # in the order of cases.g, without cases that no longer exist
     expected = {name: expected[name] for name in names if name in expected}
-    with open(EXPECTED, "w", encoding="utf-8") as f:
+    with open(os.path.join(args.suite, "expected.json"), "w",
+              encoding="utf-8") as f:
         json.dump(expected, f, indent=1)
         f.write("\n")
 
 
-def check_expected(cases):
+def check_expected(args, cases):
     """Print and count the cases whose outcome is not as in expected.json."""
-    expected = load_expected()
+    expected = load_expected(args)
     wrong = 0
     for name, case in cases.items():
         got = case["result"] if case["status"] == "ok" else case["status"]
@@ -94,6 +96,9 @@ def check_expected(cases):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("suite",
+                   help="directory of the suite, such as pbt or meataxe, "
+                        "relative to %s or the working directory" % HERE)
     p.add_argument("--gap", default=os.path.join(ROOT, "gap"),
                    help="GAP executable (default: %(default)s)")
     p.add_argument("--gaproot", default=ROOT,
@@ -109,8 +114,8 @@ def main():
                    help="time limit for each run (default: 120)")
     p.add_argument("--jobs", type=int, default=1, metavar="N",
                    help="number of GAP processes to run at once (default: 1)")
-    p.add_argument("-o", "--output", default="pbt.json", metavar="FILE",
-                   help="where to write the results (default: %(default)s)")
+    p.add_argument("-o", "--output", metavar="FILE",
+                   help="where to write the results (default: SUITE.json)")
     p.add_argument("--check", action="store_true",
                    help="fail unless every case finishes with its result in "
                         "expected.json")
@@ -119,12 +124,19 @@ def main():
     args = p.parse_args()
     args.gap = os.path.abspath(args.gap)
     args.gaproot = os.path.abspath(args.gaproot)
+    if not os.path.isdir(args.suite):
+        args.suite = os.path.join(HERE, args.suite)
+    args.suite = os.path.abspath(args.suite)
+    if args.output is None:
+        args.output = os.path.basename(args.suite) + ".json"
 
-    out = runcase(args, "PBT_CASE := fail;;")
+    out = runcase(args, "BENCHMARK_CASE := fail;;")
     allnames = re.findall(r"^@CASE\t(.*)$", out, re.MULTILINE)
     if not allnames:
         sys.exit("cannot list the cases:\n" + out)
     names = [name for name in allnames if re.search(args.filter, name)]
+    if not names:
+        sys.exit(f"no case matches {args.filter}")
     if args.list:
         print("\n".join(names))
         return
@@ -153,9 +165,9 @@ def main():
     print(f"\n{len(cases)} cases, {notok} not ok; written to {args.output}")
 
     if args.update:
-        update_expected(cases, allnames)
+        update_expected(args, cases, allnames)
     if args.check:
-        wrong = check_expected(cases)
+        wrong = check_expected(args, cases)
         if wrong:
             sys.exit(f"differences from expected.json: {wrong}")
 
