@@ -183,6 +183,17 @@ inline uint64_t preinvert(uint64_t d)
     return q;
 }
 
+// A condition that random data makes unpredictable: clang for x86 would
+// otherwise branch on it
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_unpredictable)
+#define PACKMAT_UNPREDICTABLE(x) __builtin_unpredictable(x)
+#endif
+#endif
+#ifndef PACKMAT_UNPREDICTABLE
+#define PACKMAT_UNPREDICTABLE(x) (x)
+#endif
+
 // Quotient of (u1 * 2^64 + u0) / d, remainder in *r; needs u1 < d.
 inline uint64_t
 divrem_preinv(uint64_t u1, uint64_t u0, uint64_t d, uint64_t v, uint64_t * r)
@@ -194,7 +205,7 @@ divrem_preinv(uint64_t u1, uint64_t u0, uint64_t d, uint64_t v, uint64_t * r)
     q1 += u1 + (q0 < u0);
     q1 += 1;
     uint64_t rr = u0 - q1 * d;
-    if (rr > q0) {
+    if (PACKMAT_UNPREDICTABLE(rr > q0)) {
         q1 -= 1;
         rr += d;
     }
