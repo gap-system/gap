@@ -173,6 +173,10 @@ gap> P := NewMatrix( IsPackedMatrixRep, R, 2, [ [ 1, 2 ], [ 3, 5 ] ] * One( R ) 
 gap> PACKMAT_DETERMINANT( P ) = TRY_NEXT_METHOD and
 >    DeterminantMat( P ) = DeterminantMat( Unpack( P ) );
 true
+gap> ForAll( [ Integers mod 6, R ], R ->
+>      ForAll( [ DeterminantMat, DeterminantMatrix, DeterminantMatDestructive ],
+>              f -> f( ZeroMatrix( IsPackedMatrixRep, R, 0, 0 ) ) = One( R ) ) );
+true
 
 #
 # Collections between the calls move every bag; entries of the determinant

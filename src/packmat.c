@@ -2239,8 +2239,12 @@ static Obj FuncPACKMAT_RANK(Obj self, Obj M)
 static Obj FuncPACKMAT_DETERMINANT(Obj self, Obj M)
 {
     RequirePackedMat("DeterminantMatrix", M);
-    if (!OverField(M))
+    if (!OverField(M)) {
+        // the next method unpacks M, and [] has no determinant method
+        if (CONST_DIMS(M)[0] == 0 && CONST_DIMS(M)[1] == 0)
+            return EntryObj(TDATA(M), 1);
         return TRY_NEXT_METHOD;
+    }
     if (CONST_DIMS(M)[0] != CONST_DIMS(M)[1])
         ErrorMayQuit("DeterminantMat: <mat> must be a square matrix", 0, 0);
     Obj      buf = NewScratch(ELIM_DET, M);
