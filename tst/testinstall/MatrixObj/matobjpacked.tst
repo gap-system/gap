@@ -1,4 +1,4 @@
-#@local F, F3, M, N, P, Q, R, v, w, u, l, d, h, x, L, fam, v2, p, t, z
+#@local F, F3, M, N, P, Q, R, v, w, u, l, d, h, x, y, L, fam, v2, p, t, z
 gap> START_TEST( "matobjpacked.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 
@@ -139,6 +139,24 @@ gap> ForAll( [ Integers mod 10, GF( 65537 ) ], function( R )
 >             DeterminantMat( M ) = -5 * One( R );
 >    end );
 true
+
+#
+# Objects of an entry type without a residue raise GAP's error
+#
+gap> R := Integers mod 6;;
+gap> v := NewVector( IsPackedVectorRep, R, [ 1, 2, 3 ] * One( R ) );;
+gap> x := Objectify( TypeObj( One( R ) ), [ , 5 ] );;
+gap> v[1] := x;
+Error, PosObj Element: <PosObj>![1] must have an assigned value
+gap> v * x;
+Error, PosObj Element: <PosObj>![1] must have an assigned value
+gap> NewVector( IsPackedVectorRep, R, [ x ] );
+Error, PosObj Element: <PosObj>![1] must have an assigned value
+gap> F := GF( 65537 );;
+gap> x := Objectify( FamilyObj( One( F ) )!.typeOfZmodnZObj, [ ] );;
+gap> y := rec( a := 1 );;
+gap> NewVector( IsPackedVectorRep, F, [ x ] );
+Error, PosObj Element: <PosObj>![1] must have an assigned value
 
 #
 # Dimensions: empty objects need no special case; the largest dimension

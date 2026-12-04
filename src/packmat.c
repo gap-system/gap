@@ -472,10 +472,12 @@ static uint64_t ResidueOfInt(Obj tdata, Obj r)
 }
 
 // 1 if x is a ZmodnZObj of the base domain whose residue may be read
-// directly: of the entry type or of the type of One( R )
+// directly: of the entry type or of the type of One( R ), with slot 1
+// bound. Objectify accepts lists without it.
 static BOOL IsEntryPosObj(Obj tdata, Obj x)
 {
-    if (TNUM_OBJ(x) != T_POSOBJ)
+    if (TNUM_OBJ(x) != T_POSOBJ || SIZE_OBJ(x) < 2 * sizeof(Obj) ||
+        !CONST_ADDR_OBJ(x)[1])
         return FALSE;
     Obj type = TYPE_POSOBJ(x);
     return type == ELM_PLIST(tdata, TDATA_ENTRYTYPE) ||
