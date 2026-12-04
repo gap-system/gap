@@ -229,7 +229,8 @@ PackedZnZOps := function()
   [ "MultVector(v,s)", ip( cv, MultVector, o -> [ o.sc ] ), true ],
   [ "MultVectorLeft(v,s,i,j)", ip( cv, MultVectorLeft, o -> [ o.sc, 1, o.k ] ),
     true ],
-  [ "ProductCoeffs", o -> ProductCoeffs( o.v, o.w ), true ],
+  [ "ProductCoeffs", o -> [ ProductCoeffs( o.v, o.w ),
+        ProductCoeffs( o.v, o.u ) ], true ],
   # row and column operations
   [ "MultMatrixRowLeft", ip( cm, MultMatrixRowLeft, o -> [ o.m, o.sc ] ),
     o -> o.m > 0 ],
@@ -286,7 +287,7 @@ PackedZnZOps := function()
   [ "KroneckerProduct", o -> KroneckerProduct( o.S, o.A ), o -> o.m > 0 ],
   [ "DirectSumMat", o -> DirectSumMat( o.S, o.A ), o -> o.s + o.m > 0 ],
   [ "TraceMat", o -> [ TraceMatrix( o.S ), TraceMat( o.S ), Trace( o.S ) ],
-    o -> o.s > 0 ],
+    true ],
   [ "IsDiagonalMat", o -> List( [ IsDiagonalMat, IsUpperTriangularMat,
         IsLowerTriangularMat, IsSymmetricMat, IsAntisymmetricMat ],
         f -> [ f( o.S ), f( One( o.S ) ) ] ), true ],
@@ -461,5 +462,11 @@ PackedZnZNotField := function( R )
       ok := PackedTestFail( e[1], " over ", R, ": ", err );
     fi;
   od;
+  # lists without packed matrices
+  if not field and not ForAll( [ Unpack( M ),
+           NewMatrix( IsZmodnZMatrixRep, R, 3, Unpack( M ) ) ],
+           N -> PackedZnZCall( SemiEchelonMats, [ [ N ] ] )[1] ) then
+    ok := PackedTestFail( "SemiEchelonMats of other matrices over ", R );
+  fi;
   return ok;
 end;
