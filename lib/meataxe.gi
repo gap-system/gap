@@ -3036,19 +3036,11 @@ local a,u,i,nb;
   return u;
 end;
 
-#############################################################################
-##
-#F SMTX.SpanOfMinimalSubGModules(module1, module2) . .
-## span of the minimal submodules of module2 isomorphic to module1
-##
-## It is assumed that module1 is a module that has been proved irreducible
-##  (using IsIrreducible), and module2 is an arbitrary module for the same group.
-## SpanOfMinimalSubGModules computes a normed bases for the span of
-## the minimal submodules of module2 that are isomorphic to module1,
-## First HomGModule is called.
-##
-SMTX.SpanOfMinimalSubGModules:=function(module1, module2)
-   local  homs, e, mat, i;
+# Homomorphisms from the irreducible <module1> to <module2> whose images
+# are simple submodules forming a direct sum, the homogeneous component of
+# the socle of <module2> for <module1>.
+SMTX.SimpleSubmoduleHoms:=function(module1, module2)
+   local  homs, e;
    Info(InfoMeatAxe,2,"Calculating homomorphisms from module1 to module2.");
    homs:=SMTX.Homomorphisms(module1, module2);
    if homs=[] then
@@ -3062,6 +3054,26 @@ SMTX.SpanOfMinimalSubGModules:=function(module1, module2)
    # We only want one from each block.
    if e > 1 then
      homs:=homs{Filtered([1..Length(homs)],i->(i mod e) = 1)};
+   fi;
+   return homs;
+end;
+
+#############################################################################
+##
+#F SMTX.SpanOfMinimalSubGModules(module1, module2) . .
+## span of the minimal submodules of module2 isomorphic to module1
+##
+## It is assumed that module1 is a module that has been proved irreducible
+##  (using IsIrreducible), and module2 is an arbitrary module for the same group.
+## SpanOfMinimalSubGModules computes a normed bases for the span of
+## the minimal submodules of module2 that are isomorphic to module1,
+## First HomGModule is called.
+##
+SMTX.SpanOfMinimalSubGModules:=function(module1, module2)
+   local  homs, mat;
+   homs:=SMTX.SimpleSubmoduleHoms(module1, module2);
+   if homs=[] then
+     return [];
    fi;
    if Length(homs) = 1 then
      return homs[1];
