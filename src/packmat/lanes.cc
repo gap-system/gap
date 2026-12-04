@@ -1163,7 +1163,8 @@ template <class T, LaneBits BITS>
 LaneShape shape_of()
 {
     typedef Panels<T, BITS> Pn;
-    const LaneShape         sh = { Pn::Ln::MR, Pn::NR, Pn::KC, Pn::NC };
+    const LaneShape         sh = { Pn::Ln::MR, Pn::NR, Pn::KC, Pn::NC,
+                                   sizeof(typename Pn::Ln::P) };
     return sh;
 }
 
@@ -1178,6 +1179,12 @@ LaneShape lane_shape(const packmat_field & f)
     default:
         return shape_of<uint16_t, LANES64>();
     }
+}
+
+template <class T>
+uint32_t lane_block_width(const packmat_field & f, uint32_t d, bool inverse)
+{
+    return block_width(d, lane_plan<T>(f).bits, inverse);
 }
 
 // v * M by the plan
@@ -1300,6 +1307,10 @@ template size_t lane_mul_scratch<uint16_t>(const packmat_field &,
                                            uint32_t);
 template LaneShape lane_shape<uint8_t>(const packmat_field &);
 template LaneShape lane_shape<uint16_t>(const packmat_field &);
+template uint32_t
+lane_block_width<uint8_t>(const packmat_field &, uint32_t, bool);
+template uint32_t
+lane_block_width<uint16_t>(const packmat_field &, uint32_t, bool);
 template int    lane_product<uint8_t>(const packmat_field &,
                                       packmat_mat,
                                       packmat_mat,

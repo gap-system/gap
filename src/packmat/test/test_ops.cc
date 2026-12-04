@@ -802,9 +802,9 @@ static void test_interrupt(const packmat_field * f,
 }
 
 // Polls of a blocked product of M8 or M16 matrices in lanes, m x k times k
-// x n with rows of b and d at words: over columns by memory order, kc *
-// ncp / cpw + 1 per panel (ncp: nc rounded up to NR), R * NR / cpw * (kc
-// + 1) per R x NR entries of d, R = MR or 1
+// x n with rows of b and d at words: the words of d, then over columns by
+// memory order, kc * ncp / cpw + 1 per panel (ncp: nc rounded up to NR),
+// R * NR / cpw * (kc + 1) per R x NR entries of d, R = MR or 1
 static unsigned
 lane_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
 {
@@ -826,6 +826,7 @@ lane_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
             }
         }
     } tick = { &work, &polls };
+    tick(packmat_matrix_words(f, m, n));
     for (uint32_t j = 0; j < cols; j += sh.nc) {
         const uint32_t nc = cols - j < sh.nc ? cols - j : sh.nc;
         const uint32_t ncp = (nc + sh.nr - 1) / sh.nr * sh.nr;
@@ -841,6 +842,45 @@ lane_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
         }
     }
     return polls;
+}
+
+// The polls of blocked M8 and M16 products at this build's panel and tile
+// edges, against lane_mul_polls
+static void test_lane_polls()
+{
+    const KindModulus plans[] = { { PACKMAT_M8, 7 },
+                                  { PACKMAT_M8, 251 },
+                                  { PACKMAT_M16, 4093 },
+                                  { PACKMAT_M16, 65521 } };
+    for (const KindModulus & q : plans) {
+        Field                    F(q.kind, q.n, 0);
+        const packmat_field *    f = F.f;
+        const packmat::LaneShape sh = q.kind == PACKMAT_M8
+                                          ? packmat::lane_shape<uint8_t>(*f)
+                                          : packmat::lane_shape<uint16_t>(*f);
+        const uint32_t           ms[] = { 4, 5, 7, 11 };
+        const uint32_t ks[] = { sh.kc - 1, sh.kc, sh.kc + 1, 2 * sh.kc + 3 };
+        const uint32_t ns[] = { sh.nr - 1, sh.nr + 1, sh.nc, sh.nc + 1,
+                                2 * sh.nc + sh.nr + 3 };
+        for (uint32_t m : ms)
+            for (uint32_t k : ks)
+                for (uint32_t nc : ns) {
+                    if (!packmat::blocked(m, k, nc))
+                        continue;
+                    snprintf(where, sizeof(where),
+                             "lane polls: kind %u, n = %llu, %u x %u x %u",
+                             f->kind, (unsigned long long)f->n, m, k, nc);
+                    const ref::Mat A = random_mat(q.n, m, k),
+                                   B = random_mat(q.n, k, nc);
+                    Buf a(words(f, m, k)), b(words(f, k, nc)),
+                        d(words(f, m, nc));
+                    Poller p = { 0, 0 };
+                    CHECK(mul_checked(d.view(f, m, nc), load(f, a, A),
+                                      load(f, b, B), count_poll,
+                                      &p) == PACKMAT_OK);
+                    CHECK(p.calls == lane_mul_polls(f, m, k, nc));
+                }
+    }
 }
 
 static void test_interrupts()
@@ -890,8 +930,8 @@ static void test_interrupts()
     }
     // narrow kinds; rows of b, d and the vectors share words. M32 takes
     // the M64 kernels and ticks, so the same counts. M8 and M16 take the
-    // lanes of lanes.cc: blocked, as lane_mul_polls simulates them (with
-    // the shapes of the arm64 build 4 and 8 polls); three columns of b, the
+    // lanes of lanes.cc: blocked, as lane_mul_polls simulates them (4 and 8
+    // polls with every build's shapes); three columns of b, the
     // words of d, then kc / cpw + 1 per row and column. v * M polls about
     // every 2^16 words of d times nonzero entries of v (test_lanes.cc pins
     // that), and so does each row of a 2-row a, here as observed.
@@ -905,10 +945,8 @@ static void test_interrupts()
     const unsigned rowpins[] = { 6, 6, 12, 12 };
     for (size_t k = 0; k < 6; k++) {
         Field F(narrow[k].kind, narrow[k].n, 0);
-#ifndef PACKMAT_LANES_X86
         if (k < 4)
             CHECK(lane_mul_polls(F.f, 7, 2000, 130) == (k < 2 ? 4u : 8u));
-#endif
         test_interrupt(F.f, MUL, 7, 2000, 2000, 130,
                        k < 4 ? lane_mul_polls(F.f, 7, 2000, 130)
                              : m32pins[k - 4]);
@@ -1396,6 +1434,7 @@ static void test_mul_scratch()
     // NR from lane_shape; on arm64 KC = 1024, 512, 512, 256, NR = 32, 16,
     // 16, 8, NC = 128); M32 takes the M64 panels of its n. Blocked shapes
     // as for M64.
+    size_t most = 0;
     for (size_t q = 0; q < NUM_NARROW; q++) {
         Field N(NARROW[q].kind, NARROW[q].n, 0),
             W64(PACKMAT_M64, NARROW[q].n, 0);
@@ -1416,14 +1455,17 @@ static void test_mul_scratch()
                            n = random_dim();
             const size_t   m64 = packmat_mul_scratch(W64.f, m, k, n);
             const uint32_t nc = n < ncmax ? n : ncmax;
-            CHECK(packmat_mul_scratch(N.f, m, k, n) ==
-                  (kc == 0 || m64 == 0
-                       ? m64
-                       : (size_t)(k < kc ? k : kc) *
-                             ((nc + nr - 1) / nr * nr) * cell));
+            const size_t   bytes = packmat_mul_scratch(N.f, m, k, n);
+            most = bytes > most ? bytes : most;
+            CHECK(bytes == (kc == 0 || m64 == 0
+                                ? m64
+                                : (size_t)(k < kc ? k : kc) *
+                                      ((nc + nr - 1) / nr * nr) * cell));
         }
         if (kc == 0)
             continue;
+        const size_t bytes = packmat_mul_scratch(N.f, 4, 1u << 20, 1u << 20);
+        most = bytes > most ? bytes : most;
         CHECK(packmat_mul_scratch(N.f, 1000, 1000, 1000) ==
               (size_t)(1000 < kc ? 1000 : kc) * 128 * cell);
         CHECK(packmat_mul_scratch(N.f, 1000, 3, 1000) == 3 * 128 * cell);
@@ -1432,7 +1474,6 @@ static void test_mul_scratch()
         CHECK(packmat_mul_scratch(N.f, 1, 4000, 4000) == 0);
     }
 
-    size_t most = 0;
     for (int t = 0; t < 20000; t++) {
         const uint32_t m = random_dim(), k = random_dim(), n = random_dim();
         const size_t s = packmat_mul_scratch(G.f, m, k, n);
@@ -1933,6 +1974,7 @@ void test_ops()
     test_m64_scratch_used();
     test_m64_huge_k();
     test_interrupts();
+    test_lane_polls();
     test_m4rm_interrupts();
     test_poll_spacing();
     test_huge_vector();

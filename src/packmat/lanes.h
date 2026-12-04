@@ -655,13 +655,19 @@ inline uint64_t lane_panel_cols(uint32_t cpw, uint32_t ncols)
 extern uint32_t lane_block_override;
 
 // The shape of the blocked products of f's lane plan, for tests: kernels
-// of MR rows of a by NR columns of b, panels of KC rows by NC columns of b
+// of MR rows of a by NR columns of b, panels of KC rows by NC columns of b,
+// products formed in lanes of p bytes
 struct LaneShape {
-    uint32_t mr, nr, kc, nc;
+    uint32_t mr, nr, kc, nc, p;
 };
 
 template <class T>
 LaneShape lane_shape(const packmat_field & f);
+
+// Pivots per block of the lane elimination over f of a matrix whose
+// smaller dimension is d, for tests
+template <class T>
+uint32_t lane_block_width(const packmat_field & f, uint32_t d, bool inverse);
 
 template <class T>
 size_t

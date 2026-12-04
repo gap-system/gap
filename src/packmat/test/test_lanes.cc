@@ -69,8 +69,11 @@ const size_t NUM_MODULI = sizeof(MODULI) / sizeof(MODULI[0]);
 
 // The product shapes of lanes.cc (MR, NR, KC, NC) per plan: on arm64 and
 // elsewhere, on x86 with clang, on x86 with gcc. Each build tests the edges
-// of all of them, and that its own is among them.
-const packmat::LaneShape SHAPES[4][3] = {
+// of all of them.
+struct Kernel {
+    uint32_t mr, nr, kc, nc;
+};
+const Kernel SHAPES[4][3] = {
     // M8 in 16-bit lanes
     { { 4, 32, 1024, 128 }, { 2, 32, 1024, 128 }, { 4, 32, 1024, 128 } },
     // M8 in 32-bit lanes
@@ -80,6 +83,37 @@ const packmat::LaneShape SHAPES[4][3] = {
     // M16 in 64-bit lanes
     { { 4, 8, 256, 128 }, { 2, 8, 512, 128 }, { 2, 8, 512, 128 } },
 };
+
+// What lanes.cc selects, by x86, then gcc (other compilers select as
+// clang): the column of SHAPES, the rule of KB_QUARTERS, and the bytes of
+// the product lanes per plan. The portable build forms the products in
+// the lanes of PORTABLE_P, so that its tests cover MulAdd everywhere.
+struct Selection {
+    uint32_t shapes, rule, p[4];
+};
+const Selection SELECTIONS[2][2] = {
+    { { 0, 0, { 2, 4, 4, 8 } }, { 0, 0, { 2, 2, 4, 4 } } },
+    { { 1, 0, { 2, 2, 4, 8 } }, { 2, 1, { 2, 2, 4, 4 } } },
+};
+const uint32_t PORTABLE_P[4] = { 2, 2, 4, 4 };
+
+#ifdef PACKMAT_LANES_X86
+const int X86 = 1;
+#else
+const int X86 = 0;
+#endif
+#ifdef PACKMAT_GCC
+const int GCC = 1;
+#else
+const int GCC = 0;
+#endif
+#ifdef PACKMAT_PORTABLE
+const int PORTABLE = 1;
+#else
+const int PORTABLE = 0;
+#endif
+const Selection &      OWN = SELECTIONS[X86][GCC];
+const uint32_t * const OWN_P = PORTABLE ? PORTABLE_P : OWN.p;
 
 // The plan of lanes.h for f: lane capacities and the index into SHAPES
 struct Shape {
@@ -113,7 +147,7 @@ packmat::LaneShape own_shape(const packmat_field * f)
                                  : packmat::lane_shape<uint16_t>(*f);
 }
 
-bool same_shape(const packmat::LaneShape & a, const packmat::LaneShape & b)
+bool same_shape(const packmat::LaneShape & a, const Kernel & b)
 {
     return a.mr == b.mr && a.nr == b.nr && a.kc == b.kc && a.nc == b.nc;
 }
@@ -214,9 +248,8 @@ void test_products()
         const packmat::LaneShape own = own_shape(f);
         snprintf(where, sizeof(where), "lane shape: kind %u, n = %llu",
                  f->kind, (unsigned long long)f->n);
-        CHECK(same_shape(own, SHAPES[sh.plan][0]) ||
-              same_shape(own, SHAPES[sh.plan][1]) ||
-              same_shape(own, SHAPES[sh.plan][2]));
+        CHECK(same_shape(own, SHAPES[sh.plan][OWN.shapes]));
+        CHECK(own.p == OWN_P[sh.plan]);
 
         // panel and tile edges of this build: k around KC, n around NR and
         // NC, m at and past whole tiles of MR = 2 or 4 rows; d's rows share
@@ -231,8 +264,8 @@ void test_products()
                 for (uint32_t m : ms)
                     product_case(f, m, k, nc, (int)((k + nc + m) % 3));
         // and those of the other builds' shapes
-        for (const packmat::LaneShape & o : SHAPES[sh.plan]) {
-            if (same_shape(o, own))
+        for (const Kernel & o : SHAPES[sh.plan]) {
+            if (same_shape(own, o))
                 continue;
             const uint32_t oks[] = { o.kc - 1, o.kc + 1 };
             for (uint32_t k : oks) {
@@ -534,10 +567,22 @@ void test_elimination()
             elim_case(F.f, 130, 300, kind, (uint32_t)((kind + 1) % 4));
             elim_case(F.f, 300, 130, kind, (uint32_t)((kind + 2) % 4));
         }
-        // the block widths of every build's rule at 200 and 130
+        // this build's block widths, and those of every build's rule at 200
+        // and 130
         const uint32_t bits = shape_of(F.f).plan == 0  ? 0
                               : shape_of(F.f).plan < 3 ? 1
                                                        : 2;
+        snprintf(where, sizeof(where), "block width: kind %u, n = %llu",
+                 F.f->kind, (unsigned long long)F.f->n);
+        const uint32_t ds[] = { 12, 200, 1000 };
+        for (uint32_t d : ds)
+            for (int inv = 0; inv < 2; inv++) {
+                const uint32_t kb =
+                    q.kind == PACKMAT_M8
+                        ? packmat::lane_block_width<uint8_t>(*F.f, d, inv)
+                        : packmat::lane_block_width<uint16_t>(*F.f, d, inv);
+                CHECK(kb == rule_kb(KB_QUARTERS[OWN.rule][inv][bits], d));
+            }
         for (const uint32_t(*quarters)[3] : KB_QUARTERS)
             for (int inv = 0; inv < 2; inv++) {
                 const uint32_t c = quarters[inv][bits];
