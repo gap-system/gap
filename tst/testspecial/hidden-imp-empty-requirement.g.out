@@ -1,0 +1,22 @@
+gap> # A hidden implication with an empty requirement applies to all flags.
+gap> # It changes every later closure, so it needs a session of its own.
+gap> any := NewFilter("EmptyRequirementAny");;
+gap> next := NewFilter("EmptyRequirementNext");;
+gap> has := filt -> IS_SUBSET_FLAGS(WITH_HIDDEN_IMPS_FLAGS(FLAGS_FILTER(IsGroup)),
+>                                FLAGS_FILTER(filt));;
+gap> has(any);
+false
+gap> TRUES_FLAGS(FLAGS_FILTER(IsObject));
+[  ]
+gap> InstallHiddenTrueMethod(any, IsObject);
+gap> CLEAR_HIDDEN_IMP_CACHE(IsObject);
+gap> has(any);
+true
+gap> IS_SUBSET_FLAGS(WITH_HIDDEN_IMPS_FLAGS(FLAGS_FILTER(IsObject)), FLAGS_FILTER(any));
+true
+gap> # an implication found that way triggers further ones
+gap> InstallHiddenTrueMethod(next, any);
+gap> CLEAR_HIDDEN_IMP_CACHE(any);
+gap> has(next);
+true
+gap> QUIT;
