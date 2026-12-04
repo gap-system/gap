@@ -208,8 +208,8 @@ PackedZnZOps := function()
         ZeroSameMutability( Immutable( o.v ) ), Zero( o.v ) ], true ],
   [ "IsZero(v)", o -> [ IsZero( o.v ), IsZero( Zero( o.v ) ) ], true ],
   [ "v*s", o -> [ o.v * o.sc, o.sc * o.v, o.v * 2, -1 * o.v,
-        Immutable( o.v ) * o.sc, o.sc * Immutable( o.v ), o.v / o.unit ],
-    true ],
+        Immutable( o.v ) * o.sc, o.sc * Immutable( o.v ), o.v / o.unit,
+        o.v / -1 ], true ],
   [ "v*w", o -> [ o.v * o.w, ScalarProduct( o.v, o.w ) ], true ],
   [ "AddRowVector(v,w)", ip( cv, AddRowVector, o -> [ o.w ] ), true ],
   [ "AddRowVector(v,w,s)", ip( cv, AddRowVector, o -> [ o.w, o.sc ] ), true ],
@@ -349,21 +349,46 @@ PackedZnZRing := function( R, seed )
 end;
 
 # Where packed objects differ from Z/nZ on purpose: results of immutable
-# operands are immutable, < is that of Unpack, and the destructive
-# determinant exists; DegreeFFE needs a prime field
+# operands are immutable, division by a non-unit raises an error, < is
+# that of Unpack, and the destructive determinant exists; DegreeFFE needs
+# a prime field
 PackedZnZOwn := function( R, seed )
-  local rs, d, oz, op, ok, X, Y, c;
+  local rs, d, oz, op, ok, X, Y, c, q, s;
   rs := RandomSource( IsMersenneTwister, seed );
   d := PackedZnZData( rs, R, 3, 4, 2, 3 );
   oz := PackedZnZObjects( "z", R, d );
   op := PackedZnZObjects( "p", R, d );
   ok := true;
+  # x / q = x * unit
+  q := 1 / ( Int( op.unit ) + Size( R ) );
   for c in [ [ Immutable( op.A ) * op.sc, Immutable( oz.A ) * oz.sc ],
-             [ op.sc * Immutable( op.A ), oz.sc * Immutable( oz.A ) ] ] do
+             [ op.sc * Immutable( op.A ), oz.sc * Immutable( oz.A ) ],
+             [ Immutable( op.A ) / op.unit, oz.A / oz.unit ],
+             [ Immutable( op.v ) / op.unit, oz.v / oz.unit ],
+             [ Immutable( op.v ) / -1, -oz.v ],
+             [ Immutable( op.A ) / q, oz.A * oz.unit ],
+             [ Immutable( op.v ) / q, oz.v * oz.unit ] ] do
     if IsMutable( c[1] ) or Unpack( c[1] ) <> Unpack( c[2] ) then
-      ok := PackedTestFail( "scalar times immutable matrix over ", R );
+      ok := PackedTestFail( "scalar product or quotient of immutable ",
+                            "object over ", R, ": ", c[1] );
     fi;
   od;
+  if not IsMutable( op.v / q ) or Unpack( op.v / q ) <> Unpack( oz.v * oz.unit )
+  then
+    ok := PackedTestFail( "quotient of mutable vector over ", R );
+  fi;
+  if not IsPrimeInt( Size( R ) ) then
+    for s in [ Zero( R ), 0, Size( R ), FactorsInt( Size( R ) )[1],
+               FactorsInt( Size( R ) )[1] * One( R ) ] do
+      for X in [ op.v, Immutable( op.A ), Zero( op.x ) ] do
+        if PackedZnZCall( \/, [ X, s ] ) <>
+           [ false, "Error, /: <s> must be invertible in the base domain" ]
+        then
+          ok := PackedTestFail( X, " / ", s, " over ", R );
+        fi;
+      od;
+    od;
+  fi;
   if ( op.A < op.B ) <> ( Unpack( op.A ) < Unpack( op.B ) ) or
      ( op.v < op.w ) <> ( Unpack( op.v ) < Unpack( op.w ) ) then
     ok := PackedTestFail( "< over ", R );

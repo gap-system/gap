@@ -353,6 +353,11 @@ InstallMethod( \*, [ IsScalar, IsPackedVectorRep ], PACKMAT_PROD_SCALAR_LEFT );
 # entries of Unpack( x ), and [] / s has no method
 BindGlobal( "PACKMAT_Quotient", function( x, s )
     local t;
+    # x / ( a / b ) = ( x * b ) / a
+    if IsRat( s ) and not IsInt( s ) then
+      x := x * DenominatorRat( s );
+      s := NumeratorRat( s );
+    fi;
     if IsInt( s ) then
       s := s * OneOfBaseDomain( x );
     elif not s in BaseDomain( x ) then
