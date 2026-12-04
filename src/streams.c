@@ -449,6 +449,81 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
 }
 
 
+/****************************************************************************
+**
+*F  FuncCHECK_ALL_COMMANDS( <self>, <instream> )  . . . . classify some input
+**
+**  FuncCHECK_ALL_COMMANDS parses all statements from the stream <instream>
+**  without executing anything and without printing anything, and classifies
+**  the input. It returns a record with these components:
+**
+**  - 'status' is one of 'INPUT_COMPLETE' (the input consists of zero or
+**    more complete statements), 'INPUT_INCOMPLETE' (the input ends in the
+**    middle of a statement, i.e., it is a truncated prefix of potentially
+**    valid input, and a frontend should request more input), or
+**    'INPUT_ERROR' (the input contains a syntax error before its end).
+**
+**  - 'statements' is the number of complete statements parsed before the
+**    end of the input or the first erroneous statement.
+**
+**  - 'diagnostics' is a list of records describing the syntax errors and
+**    warnings raised for the first erroneous statement, each with
+**    components 'message', 'isError', 'line', 'pos', 'endLine' and 'endPos'.
+**
+**  This is the primitive alternative frontends (Jupyter kernels, REPLs with
+**  multi-line editing) need to decide whether input is ready for evaluation.
+**
+**  The classification is best-effort: a genuine syntax error whose first
+**  diagnostic coincides with the end of the input is reported as
+**  'INPUT_INCOMPLETE'; it surfaces as an error once the completed input is
+**  evaluated.
+*/
+static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
+{
+    RequireInputStream(SELF_NAME, instream);
+
+    TypInputFile input;
+    if (!OpenInputStream(&input, instream, FALSE)) {
+        return Fail;
+    }
+
+    Obj           diagnostics = NEW_PLIST(T_PLIST, 0);
+    volatile UInt nrStatements = 0;
+    volatile Int  status = INPUT_COMPLETE;
+    BOOL rethrow = FALSE;
+
+    GAP_TRY
+    {
+        while (1) {
+            BOOL       errorAtEOF = FALSE;
+            ExecStatus st =
+                ReadCheckCommand(&input, diagnostics, &errorAtEOF);
+            if (st == STATUS_EOF)
+                break;
+            if (st == STATUS_ERROR) {
+                status = errorAtEOF ? INPUT_INCOMPLETE : INPUT_ERROR;
+                break;
+            }
+            nrStatements++;
+        }
+    }
+    GAP_CATCH
+    {
+        rethrow = TRUE;
+    }
+
+    CloseInput(&input);
+    if (rethrow)
+        GAP_THROW();
+
+    Obj result = NEW_PREC(3);
+    AssPRec(result, RNamName("status"), INTOBJ_INT(status));
+    AssPRec(result, RNamName("statements"), INTOBJ_INT(nrStatements));
+    AssPRec(result, RNamName("diagnostics"), diagnostics);
+    return result;
+}
+
+
 /*
  Returns a list with one or two entries. The first
  entry is set to "false" if there was any error
@@ -2070,6 +2145,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_4ARGS(
         READ_ALL_COMMANDS, instream, echo, capture, resultCallback),
     GVAR_FUNC_3ARGS(READ_EVAL_COMMANDS, instream, options, callback),
+    GVAR_FUNC_1ARGS(CHECK_ALL_COMMANDS, instream),
     GVAR_FUNC_2ARGS(READ_COMMAND_REAL, stream, echo),
     GVAR_FUNC_3ARGS(READ_STREAM_LOOP, stream, catchstderrout, context),
     GVAR_FUNC_1ARGS(READ_AS_FUNC, input),
@@ -2175,6 +2251,9 @@ static Int InitLibrary (
     // init filters and functions
     InitGVarFuncsFromTable( GVarFuncs );
 
+    ExportAsConstantGVar(INPUT_COMPLETE);
+    ExportAsConstantGVar(INPUT_INCOMPLETE);
+    ExportAsConstantGVar(INPUT_ERROR);
 
     return PostRestore( module );
 }
