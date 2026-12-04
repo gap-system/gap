@@ -567,17 +567,16 @@ InstallMethod( RankMatrixDestructive, [ IsPackedMatrixRep and IsMutable ],
     return PACKMAT_RANK( M );
   end );
 
-# Over fields the generic methods follow; they need row access.
-BindGlobal( "PACKMAT_FieldOnly", function( name, nargs )
+# Over Integers mod n, n composite, the echelon operations raise the error
+# of PACKMAT_RANK. Over fields they have no packed method yet.
+BindGlobal( "PACKMAT_NotField", function( name, nargs )
     if nargs = 1 then
       return function( M )
-        PACKMAT_RequireField( name, M );
-        TryNextMethod();
+        ErrorNoReturn( name, ": the base domain must be a field" );
       end;
     fi;
     return function( M, x )
-      PACKMAT_RequireField( name, M );
-      TryNextMethod();
+      ErrorNoReturn( name, ": the base domain must be a field" );
     end;
   end );
 
@@ -603,14 +602,27 @@ Perform( [ [ SemiEchelonMat, [ IsPackedMatrixRep ] ],
            [ SolutionMatNoCo, [ IsPackedMatrixRep, IsVectorObj ] ],
            [ SumIntersectionMat, [ IsPackedMatrixRep, IsMatrixOrMatrixObj ] ] ],
   function( e )
-    InstallMethod( e[1], e[2],
-                   PACKMAT_FieldOnly( NameFunction( e[1] ), Length( e[2] ) ) );
+    local filt;
+    filt := ShallowCopy( e[2] );
+    filt[1] := filt[1] and IsZmodnZObjNonprimeCollColl;
+    InstallMethod( e[1], filt,
+                   PACKMAT_NotField( NameFunction( e[1] ), Length( filt ) ) );
   end );
 
-InstallMethod( SumIntersectionMat, [ IsMatrixOrMatrixObj, IsPackedMatrixRep ],
-  function( M, N )
-    PACKMAT_RequireField( "SumIntersectionMat", N );
-    TryNextMethod();
+InstallMethod( SumIntersectionMat,
+  [ IsMatrixOrMatrixObj, IsPackedMatrixRep and IsZmodnZObjNonprimeCollColl ],
+  PACKMAT_NotField( "SumIntersectionMat", 2 ) );
+
+# lists of matrices, if any is packed
+Perform( [ SemiEchelonMats, SemiEchelonMatsDestructive ], function( op )
+    InstallMethod( op, [ IsList and IsZmodnZObjNonprimeCollCollColl ],
+      function( mats )
+        if not ForAny( mats, IsPackedMatrixRep ) then
+          TryNextMethod();
+        fi;
+        ErrorNoReturn( NameFunction( op ),
+                       ": the base domain must be a field" );
+      end );
   end );
 
 

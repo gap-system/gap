@@ -380,10 +380,11 @@ PackedZnZOwn := function( R, seed )
   return ok;
 end;
 
-# Elimination over Integers mod n, n composite: each echelon operation
-# raises the same error
+# Elimination: over Integers mod n, n composite, each echelon operation
+# raises the same error; over GF(p) none raises it, and none fails after
+# a method that only checks the base domain
 PackedZnZNotField := function( R )
-  local M, v, ops, e, err, ok;
+  local M, v, ops, e, err, field, ok;
   M := NewMatrix( IsPackedMatrixRep, R, 3,
                   [ [ 1, 2, 3 ], [ 0, 1, 4 ], [ 5, 0, 1 ] ] * One( R ) );
   v := NewVector( IsPackedVectorRep, R, [ 1, 0, 1 ] * One( R ) );
@@ -395,6 +396,9 @@ PackedZnZNotField := function( R )
     [ "SemiEchelonMat", SemiEchelonMat, [ M ] ],
     [ "SemiEchelonMatDestructive", SemiEchelonMatDestructive,
       [ MutableCopyMatrix( M ) ] ],
+    [ "SemiEchelonMats", SemiEchelonMats, [ [ M ] ] ],
+    [ "SemiEchelonMatsDestructive", SemiEchelonMatsDestructive,
+      [ [ MutableCopyMatrix( M ) ] ] ],
     [ "SemiEchelonMatTransformation", SemiEchelonMatTransformation, [ M ] ],
     [ "SemiEchelonMatTransformationDestructive",
       SemiEchelonMatTransformationDestructive, [ MutableCopyMatrix( M ) ] ],
@@ -417,11 +421,18 @@ PackedZnZNotField := function( R )
     [ "SumIntersectionMat", SumIntersectionMat, [ M, M ] ],
     [ "SumIntersectionMat", SumIntersectionMat, [ Unpack( M ), M ] ],
   ];
+  field := IsPrimeInt( Size( R ) );
   ok := true;
   for e in ops do
     err := PackedZnZCall( e[2], e[3] );
-    if err <> [ false, Concatenation( "Error, ", e[1],
-                         ": the base domain must be a field" ) ] then
+    if field then
+      if not err[1] and
+         ( EndsWith( err[2], "must be a field" ) or
+           PositionSublist( err[2], "2nd choice" ) <> fail ) then
+        ok := PackedTestFail( e[1], " over ", R, ": ", err );
+      fi;
+    elif err <> [ false, Concatenation( "Error, ", e[1],
+                            ": the base domain must be a field" ) ] then
       ok := PackedTestFail( e[1], " over ", R, ": ", err );
     fi;
   od;
