@@ -171,6 +171,7 @@ CO(0,1,5)
 #
 gap> CO(3);
 Error, usage: ConformalOrthogonalGroup( [<filt>, ][<e>, ]<d>, <q>[, <form>] )
+or ConformalOrthogonalGroup( [<filt>, ][<e>, ]<d>, <R>[, <form>] )
 or ConformalOrthogonalGroup( [<filt>, ]<form> )
 gap> CO(3,6);
 Error, <subfield> must be a prime or a finite field
@@ -180,6 +181,9 @@ gap> CO(2,3,5);
 Error, sign <e> must be -1, 0, +1
 gap> CO(4,9);
 Error, sign <e> = 0 but dimension <d> is even
+gap> CO(1,4,AlgebraicExtension(GF(3),
+>        UnivariatePolynomial(GF(3),Z(3)^0*[1,0,1],1)));
+Error, <F> must consist of internal finite field elements
 
 #
 gap> CU(3,5);

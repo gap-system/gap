@@ -256,16 +256,21 @@ DeclareConstructor( "ConformalOrthogonalGroupCons",
 #############################################################################
 ##
 #F  ConformalOrthogonalGroup( [<filt>, ][<e>, ]<d>, <q>[, <form>] )
+#F  ConformalOrthogonalGroup( [<filt>, ][<e>, ]<d>, <R>[, <form>] )
 #F  ConformalOrthogonalGroup( [<filt>, ]<form> )
 #F  CO( [<filt>, ][<e>, ]<d>, <q>[, <form>] )
+#F  CO( [<filt>, ][<e>, ]<d>, <R>[, <form>] )
 #F  CO( [<filt>, ]<form> )
 ##
 ##  <#GAPDoc Label="ConformalOrthogonalGroup">
 ##  <ManSection>
 ##  <Func Name="ConformalOrthogonalGroup" Arg='[filt, ][e, ]d, q[, form]'/>
+##  <Func Name="ConformalOrthogonalGroup" Arg='[filt, ][e, ]d, R[, form]'
+##   Label="for a field"/>
 ##  <Func Name="ConformalOrthogonalGroup" Arg='[filt, ]form'
 ##   Label="for a form"/>
 ##  <Func Name="CO" Arg='[filt, ][e, ]d, q[, form]'/>
+##  <Func Name="CO" Arg='[filt, ][e, ]d, R[, form]' Label="for a field"/>
 ##  <Func Name="CO" Arg='[filt, ]form' Label="for a form"/>
 ##
 ##  <Description>
@@ -285,6 +290,11 @@ DeclareConstructor( "ConformalOrthogonalGroupCons",
 ##  Without <A>form</A>, the matrix group
 ##  CO( <A>e</A>, <A>d</A>, <A>q</A> ) contains
 ##  GO( <A>e</A>, <A>d</A>, <A>q</A> ).
+##  <P/>
+##  Instead of <A>q</A>, a finite field <A>R</A> can be given;
+##  the matrix entries then lie in <A>R</A>.
+##  Currently <A>R</A> must consist of internal finite field elements
+##  (see <Ref Filt="IsFFE"/>).
 ##  <P/>
 ##  In&nbsp;<Cite Key="KleidmanLiebeck90"/>, this group is called
 ##  <M>\Delta(V, F, \kappa)</M>.
