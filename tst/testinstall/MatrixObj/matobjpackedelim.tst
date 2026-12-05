@@ -1,4 +1,5 @@
 #@local Inputs, Check, CheckRing, R, P, Q, L, rs, i, junk, want, M, GcInside
+#@local f, res
 gap> START_TEST( "matobjpackedelim.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
@@ -219,11 +220,16 @@ gap> GcInside := function( f, n, F )
 >      fi;
 >      return [ gcs > 0, Number( l ), res ];
 >    end;;
-gap> ForAll( [ GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59) ],
->      F -> List( [ RankMat, DeterminantMat, InverseMutable ],
->                 f -> GcInside( f, 300, F ) )
->           = [ [ true, 1, 300 ], [ true, 1, true ], [ true, 1, true ] ] );
-true
+gap> want := [ [ true, 1, 300 ], [ true, 1, true ], [ true, 1, true ] ];;
+gap> for R in [ GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59) ] do
+>      for i in [ 1 .. 3 ] do
+>        f := [ RankMat, DeterminantMat, InverseMutable ][i];
+>        res := GcInside( f, 300, R );
+>        if res <> want[i] then
+>          Print( NameFunction( f ), " over ", R, ": ", res, "\n" );
+>        fi;
+>      od;
+>    od;
 #@fi
 
 #
