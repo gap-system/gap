@@ -1564,6 +1564,19 @@ int wide_invert_with(packmat_mat  m,
     return e.invert(perm);
 }
 
+// The panel P for cells of type T. 32-bit cells hold n <= 2^32, whose
+// products take Panel1 or Panel1h; mapping the wider panels to Panel1h
+// keeps them out of the 32-bit code.
+template <class T, class P>
+struct WidePanel {
+    typedef P type;
+};
+
+template <class P>
+struct WidePanel<uint32_t, P> {
+    typedef Panel1h type;
+};
+
 }    // namespace
 
 template <class T>
@@ -1602,7 +1615,9 @@ int wide_echelon(packmat_mat   m,
     if (!wide_takes(m.nrows, m.ncols, false))
         return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
                                data);
-    switch (panel_kind(*m.f, mul_plan(*m.f))) {
+    const PanelKind k = panel_kind(*m.f, mul_plan(*m.f));
+    PACKMAT_ASSERT(sizeof(T) == 8 || k == PANEL1 || k == PANEL1H);
+    switch (k) {
     case PANEL1:
         return wide_echelon_with<T, Panel1>(m, t, flags, pivots, rank, det,
                                             scratch, poll, data);
@@ -1610,11 +1625,11 @@ int wide_echelon(packmat_mat   m,
         return wide_echelon_with<T, Panel1h>(m, t, flags, pivots, rank, det,
                                              scratch, poll, data);
     case PANELW:
-        return wide_echelon_with<T, PanelW>(m, t, flags, pivots, rank, det,
-                                            scratch, poll, data);
+        return wide_echelon_with<T, typename WidePanel<T, PanelW>::type>(
+            m, t, flags, pivots, rank, det, scratch, poll, data);
     default:
-        return wide_echelon_with<T, Panel3>(m, t, flags, pivots, rank, det,
-                                            scratch, poll, data);
+        return wide_echelon_with<T, typename WidePanel<T, Panel3>::type>(
+            m, t, flags, pivots, rank, det, scratch, poll, data);
     }
 }
 
@@ -1646,15 +1661,19 @@ int wide_invert(packmat_mat  m,
     PACKMAT_ASSERT(m.nrows == m.ncols);
     if (!wide_takes(m.nrows, m.nrows, true))
         return generic_invert(m, perm, scratch, poll, data);
-    switch (panel_kind(*m.f, mul_plan(*m.f))) {
+    const PanelKind k = panel_kind(*m.f, mul_plan(*m.f));
+    PACKMAT_ASSERT(sizeof(T) == 8 || k == PANEL1 || k == PANEL1H);
+    switch (k) {
     case PANEL1:
         return wide_invert_with<T, Panel1>(m, perm, scratch, poll, data);
     case PANEL1H:
         return wide_invert_with<T, Panel1h>(m, perm, scratch, poll, data);
     case PANELW:
-        return wide_invert_with<T, PanelW>(m, perm, scratch, poll, data);
+        return wide_invert_with<T, typename WidePanel<T, PanelW>::type>(
+            m, perm, scratch, poll, data);
     default:
-        return wide_invert_with<T, Panel3>(m, perm, scratch, poll, data);
+        return wide_invert_with<T, typename WidePanel<T, Panel3>::type>(
+            m, perm, scratch, poll, data);
     }
 }
 
