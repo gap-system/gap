@@ -47,7 +47,8 @@ namespace packmat {
 static const unsigned ECHELON_STOP_SINGULAR = 1u << 31;
 
 // m is a copy that the caller drops after an interrupt: stop at once, not
-// after a whole row operation
+// after a whole row operation. Without t and pivots the caller wants only
+// rank and det: the pivot rows of the non-reduced form may stay unfinished.
 static const unsigned ECHELON_STOP_ANYWHERE = 1u << 30;
 
 typedef size_t
