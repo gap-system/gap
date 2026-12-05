@@ -351,6 +351,20 @@ struct Acc2 {
 __extension__ typedef unsigned __int128 u128;
 #endif
 
+// __builtin_add_overflow: gcc 5 on, icc 19 on, which claims gcc 5 from
+// version 18 (as src/intobj.h)
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_add_overflow)
+#define PACKMAT_HAVE_ADD_OVERFLOW
+#endif
+#elif defined(__INTEL_COMPILER)
+#if __INTEL_COMPILER >= 1900
+#define PACKMAT_HAVE_ADD_OVERFLOW
+#endif
+#elif defined(__GNUC__) && __GNUC__ >= 5
+#define PACKMAT_HAVE_ADD_OVERFLOW
+#endif
+
 // Three words; top counts carries, fewer than 2^32 <= n. In words rather
 // than an __int128 sum, which compilers keep in fewer registers.
 struct Acc3 {
@@ -361,7 +375,8 @@ struct Acc3 {
         lo = r;
         hi = top = 0;
     }
-#if defined(PACKMAT_HAVE_INT128) && defined(PACKMAT_GCC)
+#if defined(PACKMAT_HAVE_INT128) && defined(PACKMAT_GCC) &&                  \
+    defined(PACKMAT_HAVE_ADD_OVERFLOW)
     // gcc branches on the carry of a 128-bit sum, which random residues
     // mispredict, but adds the carries of words
     void add(uint64_t x, uint64_t y)
