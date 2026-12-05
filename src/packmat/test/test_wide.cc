@@ -11,7 +11,8 @@
 **  the generic code of echelon.cc word for word, at the moduli of each
 **  panel plan and the kind edges, around the block, chunk and panel edges;
 **  the block-width rule, the scratch, poll counts against a model of the
-**  ticks, and stops at every poll.
+**  ticks, on fixed inputs and on a reference elimination, and stops at
+**  every poll.
 */
 
 #include "common.h"
@@ -417,22 +418,26 @@ struct Model {
         }
     }
 
-    // the bulk of `cleared` rows, `with` of them with a nonzero coefficient
-    // (all or none), m from column cs to nc, t of width tc
-    void bulk(uint32_t cleared,
-              bool     nonzero,
-              uint32_t b,
-              uint32_t cs,
-              uint32_t nc,
-              uint32_t tc)
+    // the bulk, a row per flag in order, set if the row has a nonzero
+    // coefficient: chunks of such rows multiply m from column cs to nc,
+    // then t of width tc
+    void bulk(const vector<bool> & nonzero,
+              uint32_t             b,
+              uint32_t             cs,
+              uint32_t             nc,
+              uint32_t             tc)
     {
-        if (!nonzero) {
-            ticks.insert(ticks.end(), cleared, 1 + b / cpw);
-            return;
+        uint32_t cnt = 0;
+        for (size_t i = 0; i < nonzero.size(); i++) {
+            ticks.push_back(1 + b / cpw);
+            if (nonzero[i] && ++cnt == rows) {
+                product(cnt, b, cs, nc);
+                if (tc)
+                    product(cnt, b, 0, tc);
+                cnt = 0;
+            }
         }
-        for (uint32_t i = 0; i < cleared; i += rows) {
-            const uint32_t cnt = cleared - i < rows ? cleared - i : rows;
-            ticks.insert(ticks.end(), cnt, 1 + b / cpw);
+        if (cnt) {
             product(cnt, b, cs, nc);
             if (tc)
                 product(cnt, b, 0, tc);
@@ -500,9 +505,9 @@ void test_polls()
                     mi.search(j, 1);
                 }
                 mr.product(b, b, c0 + b, n);
-                mr.bulk(n - c0 - b, false, b, 0, 0, 0);
+                mr.bulk(vector<bool>(n - c0 - b, false), b, 0, 0, 0);
                 mi.product(b, b, 0, n);
-                mi.bulk(n - b, false, b, 0, 0, 0);
+                mi.bulk(vector<bool>(n - b, false), b, 0, 0, 0);
             }
             p.calls = 0;
             CHECK(packmat_rank(load(f, a, ref::identity(n, n)), &rank,
@@ -531,17 +536,17 @@ void test_polls()
                 for (uint32_t j = 0; j < b; j++)
                     m->search(j, 1);
             mk.product(b, b, c0 + b, n);
-            mk.bulk(n - c0 - b, true, b, c0 + b, n, 0);
+            mk.bulk(vector<bool>(n - c0 - b, true), b, c0 + b, n, 0);
             for (Model * m : { &me, &mp }) {
                 m->product(b, b, c0 + b, n);
                 m->product(b, b, 0, tc);
             }
-            me.bulk(n - b, true, b, c0 + b, n, tc);
-            mp.bulk(n - c0 - b, true, b, c0 + b, n, tc);
+            me.bulk(vector<bool>(n - b, true), b, c0 + b, n, tc);
+            mp.bulk(vector<bool>(n - c0 - b, true), b, c0 + b, n, tc);
             mp.product(b, b, c0 + b, n);
             mp.product(b, b, 0, tc);
             mv.product(b, b, 0, n);
-            mv.bulk(n - b, true, b, 0, n, 0);
+            mv.bulk(vector<bool>(n - b, true), b, 0, n, 0);
         }
         uint32_t piv[n];
         p.calls = 0;
@@ -565,6 +570,276 @@ void test_polls()
         CHECK(p.calls == polls_of(mv.ticks) && p.calls > 0);
     }
     packmat::wide_block_override = 0;
+}
+
+/****************************************************************************
+**
+**  Poll counts on inputs whose searches and bulk depend on the data: late
+**  pivots, columns without pivot inside blocks, rows without coefficients.
+**  A reference elimination finds the rows that modn.cc reads; Model ticks
+**  them.
+*/
+
+enum { P_ECHELON, P_PIVOTS, P_REDUCED, P_RANK, P_DET, P_INVERSE, NUM_P };
+
+struct Run {
+    int      op;
+    uint32_t tc;    // columns of T
+    uint32_t kb;    // pivots per block
+    Model    md;
+    bool     done;    // stopped at a column without pivot
+};
+
+#ifdef __SIZEOF_INT128__
+__extension__ typedef unsigned __int128 u128;
+#endif
+
+// a b mod n, faster than ref::mul for n > 2^32
+uint64_t mul_mod(uint64_t n, uint64_t a, uint64_t b)
+{
+#ifdef __SIZEOF_INT128__
+    return (uint64_t)((u128)a * b % n);
+#else
+    return ref::mul(n, a, b);
+#endif
+}
+
+uint64_t inverse_mod(uint64_t n, uint64_t a)
+{
+    uint64_t r = 1;
+    for (uint64_t e = n - 2; e; e >>= 1) {
+        if (e & 1)
+            r = mul_mod(n, r, a);
+        a = mul_mod(n, a, a);
+    }
+    return r;
+}
+
+// Gauss-Jordan elimination of M in reference arithmetic by blocks of kb
+// pivots, as modn.cc's: a block ends after kb pivots or at a column without
+// pivot, which the next block skips. Ticks the runs of block width kb. The
+// rows below the pivots do not depend on whether those above are reduced,
+// so one elimination serves all of them. Returns the rank.
+uint32_t
+model_elimination(uint64_t n, ref::Mat M, uint32_t kb, vector<Run> & runs)
+{
+    const uint32_t nr = M.nrows, nc = M.ncols;
+    uint32_t       r = 0;
+    for (uint32_t c = 0; c < nc && r < nr;) {
+        const uint32_t c0 = c, W = nc - c0 < kb ? nc - c0 : kb;
+        ref::Mat       Z(nr, W);    // the coefficients of the bulk
+        for (uint32_t i = 0; i < nr; i++)
+            for (uint32_t x = 0; x < W; x++)
+                Z.at(i, x) = M.at(i, c0 + x);
+
+        uint32_t b = 0;
+        bool     gap = false;
+        while (b < W && r + b < nr) {
+            const uint32_t p = r + b, col = c0 + b;
+            uint32_t       i = p;
+            while (i < nr && M.at(i, col) == 0)
+                i++;
+            for (Run & u : runs)
+                if (u.kb == kb && !u.done)
+                    u.md.search(b, (i < nr ? i + 1 : nr) - p);
+            if (i == nr) {
+                for (Run & u : runs)
+                    u.done |=
+                        u.kb == kb && (u.op == P_DET || u.op == P_INVERSE);
+                gap = true;
+                break;
+            }
+            ref::swap_rows(M, i, p);
+            ref::swap_rows(Z, i, p);
+            const uint64_t s = inverse_mod(n, M.at(p, col));
+            for (uint32_t j = col; j < nc; j++)
+                M.at(p, j) = mul_mod(n, M.at(p, j), s);
+            for (uint32_t k = 0; k < nr; k++) {
+                const uint64_t y = M.at(k, col);
+                if (k == p || y == 0)
+                    continue;
+                for (uint32_t j = col; j < nc; j++)
+                    M.at(k, j) =
+                        ref::sub(n, M.at(k, j), mul_mod(n, y, M.at(p, j)));
+            }
+            b++;
+        }
+
+        // G P, the bulk, U Q for the non-reduced form unless only rank or
+        // determinant are wanted
+        for (Run & u : runs) {
+            if (u.kb != kb || u.done || b == 0)
+                continue;
+            const bool     inverse = u.op == P_INVERSE;
+            const bool     reduced = inverse || u.op == P_REDUCED;
+            const uint32_t cs = inverse ? 0 : c0 + b;
+            u.md.product(b, b, cs, nc);
+            if (u.tc)
+                u.md.product(b, b, 0, u.tc);
+            vector<bool> nonzero;
+            for (uint32_t i = reduced ? 0 : r + b; i < nr; i++) {
+                if (i >= r && i < r + b)
+                    continue;
+                bool z = false;
+                for (uint32_t x = 0; x < b; x++)
+                    z |= Z.at(i, x) != 0;
+                nonzero.push_back(z);
+            }
+            u.md.bulk(nonzero, b, cs, nc, u.tc);
+            if (u.op == P_ECHELON || u.op == P_PIVOTS) {
+                u.md.product(b, b, c0 + b, nc);
+                if (u.tc)
+                    u.md.product(b, b, 0, u.tc);
+            }
+        }
+        r += b;
+        c = c0 + b + (gap ? 1 : 0);
+    }
+    return r;
+}
+
+// Inputs whose searches and bulk depend on the data
+enum {
+    D_LATE_PAIRS,    // all but the last 48 rows zero, every other column a
+                     // copy of the one before: a column without pivot
+                     // inside each block, long searches, rows without
+                     // coefficients
+    D_LATE_QUADS,    // the same, every fourth column a copy
+    D_REVERSED,      // row nr - 1 - i starts at column i: pivots from below
+    D_ZERO_COEF,     // E_ZERO_COEF
+    D_GAPS,          // E_GAPS
+    NUM_D_INPUTS
+};
+
+ref::Mat data_input(uint64_t n, int kind, uint32_t nr, uint32_t nc)
+{
+    if (kind == D_ZERO_COEF)
+        return elim_input(n, E_ZERO_COEF, nr, nc);
+    if (kind == D_GAPS)
+        return elim_input(n, E_GAPS, nr, nc);
+    ref::Mat m(nr, nc);
+    if (kind == D_REVERSED) {
+        for (uint32_t i = 0; i < nr; i++)
+            for (uint32_t c = i; c < nc; c++)
+                m.at(nr - 1 - i, c) =
+                    c == i ? 1 + rnd() % (n - 1) : rnd_residue(n);
+        return m;
+    }
+    const uint32_t every = kind == D_LATE_PAIRS ? 2 : 4;
+    for (uint32_t i = nr - 48; i < nr; i++)
+        for (uint32_t c = 0; c < nc; c++)
+            m.at(i, c) =
+                c % every == every - 1 ? m.at(i, c - 1) : rnd_residue(n);
+    return m;
+}
+
+void data_polls(const Wmod &          q,
+                const packmat_field * f,
+                const ref::Mat &      A,
+                int                   kind,
+                uint32_t              blk)
+{
+    const uint32_t nr = A.nrows, nc = A.ncols, d = nr < nc ? nr : nc;
+    const bool     square = nr == nc;
+    packmat::wide_block_override = blk;
+
+    // block widths of the echelon form and of the reduced form and the
+    // inverse; the scratch of the echelon forms is laid out for the larger
+    uint32_t kb[2];
+    for (int red = 0; red < 2; red++)
+        kb[red] = blk ? (blk < KB_MAX ? blk : KB_MAX)
+                      : rule_kb(KB_QUARTERS[red], d);
+    const uint32_t lay = kb[0] > kb[1] ? kb[0] : kb[1];
+
+    vector<Run> runs;
+    for (int op = P_ECHELON; op < NUM_P; op++) {
+        if (!square && (op == P_DET || op == P_INVERSE))
+            continue;
+        const bool     red = op == P_REDUCED || op == P_INVERSE;
+        const uint32_t tc = op == P_ECHELON || op == P_REDUCED
+                                ? 1 + (uint32_t)(rnd() % 150)
+                                : 0;
+        const Run      u = { op, tc, kb[red],
+                             Model(q, f, nr, nc, op == P_INVERSE ? kb[1] : lay),
+                             false };
+        runs.push_back(u);
+    }
+    const uint32_t rank0 = model_elimination(f->n, A, kb[0], runs);
+    if (kb[1] != kb[0])
+        model_elimination(f->n, A, kb[1], runs);
+
+    Buf    a(words(f, nr, nc)), m(words(f, nr, nc)), t(words(f, nr, 150));
+    Buf    dst(words(f, nr, nr));
+    size_t bytes = packmat_rank_scratch(f, nr, nc);
+    if (square && bytes < packmat_inverse_scratch(f, nr))
+        bytes = packmat_inverse_scratch(f, nr);
+    Scratch s(bytes);
+    for (const Run & u : runs) {
+        snprintf(where, sizeof(where),
+                 "wide data poll counts: kind %u, n = %llu, %u x %u, input "
+                 "%d, block %u, op %d",
+                 f->kind, (unsigned long long)f->n, nr, nc, kind, blk, u.op);
+        const packmat_mat va = load(f, a, A);
+        packmat_mat       vm = m.view(f, nr, nc);
+        packmat_copy(vm, va);
+        packmat_mat      vt = load(f, t, random_mat(f->n, nr, u.tc));
+        Poller           p = { 0, 0 };
+        uint32_t         rank = ~0u;
+        uint64_t         det = 0;
+        vector<uint32_t> piv(d + 1);
+        int              st;
+        switch (u.op) {
+        case P_ECHELON:
+        case P_REDUCED:
+            st = packmat_echelon(
+                vm, &vt, u.op == P_REDUCED ? PACKMAT_ECHELON_REDUCED : 0, 0,
+                &rank, 0, s.data(), count_poll, &p);
+            break;
+        case P_PIVOTS:
+            st = packmat_echelon(vm, 0, 0, &piv[0], &rank, 0, s.data(),
+                                 count_poll, &p);
+            break;
+        case P_RANK:
+            st = packmat_rank(va, &rank, s.data(), count_poll, &p);
+            break;
+        case P_DET:
+            st = packmat_determinant(va, &det, s.data(), count_poll, &p);
+            break;
+        default:
+            st = packmat_inverse(dst.view(f, nr, nr), va, s.data(),
+                                 count_poll, &p);
+        }
+        CHECK(st == (u.op == P_INVERSE && rank0 < nr ? PACKMAT_SINGULAR
+                                                     : PACKMAT_OK));
+        CHECK(u.op >= P_DET || rank == rank0);
+        CHECK(u.op != P_DET || (det == 0) == (rank0 < nr));
+        CHECK(p.calls == polls_of(u.md.ticks));
+        CHECK(s.ok());
+    }
+    packmat::wide_block_override = 0;
+}
+
+void test_data_polls()
+{
+    // the panels of 32-bit cells over M32 and M64, Winograd's and three
+    // words
+    for (size_t k : { 0, 3, 7, 9, 12 }) {
+        const Wmod & q = WIDE[k];
+        Field        F(q.kind, q.n, 0);
+        const struct {
+            int      kind;
+            uint32_t nr, nc;
+        } cases[] = {
+            { D_LATE_PAIRS, 2000, 96 }, { D_LATE_QUADS, 2000, 96 },
+            { D_REVERSED, 90, 90 },     { D_ZERO_COEF, 90, 90 },
+            { D_ZERO_COEF, 300, 50 },   { D_GAPS, 90, 90 },
+        };
+        for (const auto & c : cases) {
+            const ref::Mat A = data_input(q.n, c.kind, c.nr, c.nc);
+            for (uint32_t blk : { 0u, 1u, 7u, KB_MAX })
+                data_polls(q, F.f, A, c.kind, blk);
+        }
+    }
 }
 
 /****************************************************************************
@@ -661,5 +936,6 @@ void test_wide()
     test_elimination();
     test_scratch();
     test_polls();
+    test_data_polls();
     test_interrupts();
 }
