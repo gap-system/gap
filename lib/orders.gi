@@ -266,6 +266,56 @@ end);
 
 #############################################################################
 ##
+#M  MaximumList( <list>, <seed>, <ord> )  . . . . . . . . . . . . . . . . .
+##
+InstallMethod( MaximumList,
+    "for a list, a seed, and a total ordering",
+    [ IsList, IsObject, IsTotalOrdering ],
+    function( list, seed, ord )
+    return MaximumList( list, seed, LessThanFunction( ord ) );
+    end );
+
+InstallMethod( MaximumList,
+    "for a list, a seed, and a comparison function",
+    [ IsList, IsObject, IsFunction ],
+    function( list, max, lt )
+    local elm;
+    for elm in list do
+        if lt( max, elm ) then
+            max := elm;
+        fi;
+    od;
+    return max;
+    end );
+
+
+#############################################################################
+##
+#M  MinimumList( <list>, <seed>, <ord> )  . . . . . . . . . . . . . . . . .
+##
+InstallMethod( MinimumList,
+    "for a list, a seed, and a total ordering",
+    [ IsList, IsObject, IsTotalOrdering ],
+    function( list, seed, ord )
+    return MinimumList( list, seed, LessThanFunction( ord ) );
+    end );
+
+InstallMethod( MinimumList,
+    "for a list, a seed, and a comparison function",
+    [ IsList, IsObject, IsFunction ],
+    function( list, min, lt )
+    local elm;
+    for elm in list do
+        if lt( elm, min ) then
+            min := elm;
+        fi;
+    od;
+    return min;
+    end );
+
+
+#############################################################################
+##
 ##  Orderings on families of associative words
 ##
 

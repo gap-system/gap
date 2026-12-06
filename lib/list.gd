@@ -1886,8 +1886,8 @@ DeclareGlobalFunction( "Minimum" );
 ##  <#GAPDoc Label="MaximumList">
 ##  <ManSection>
 ##  <Heading>MaximumList and MinimumList</Heading>
-##  <Oper Name="MaximumList" Arg='list[, seed]'/>
-##  <Oper Name="MinimumList" Arg='list[, seed]'/>
+##  <Oper Name="MaximumList" Arg='list[, seed[, ord]]'/>
+##  <Oper Name="MinimumList" Arg='list[, seed[, ord]]'/>
 ##
 ##  <Description>
 ##  return the maximum resp.&nbsp;the minimum of the elements in the list
@@ -1902,6 +1902,15 @@ DeclareGlobalFunction( "Minimum" );
 ##  If a second argument <A>seed</A> is supplied, then the result is the
 ##  maximum resp.&nbsp;minimum of the entries of <A>list</A> and <A>seed</A>.
 ##  In this manner, the operations may be applied to empty lists.
+##  <P/>
+##  If a third argument <A>ord</A> is supplied, then the elements are
+##  compared w.r.t.&nbsp;the ordering <A>ord</A>, which is either a total
+##  ordering object (see <Ref Prop="IsTotalOrdering"/>) or a function that
+##  returns <K>true</K> if and only if its first argument is strictly
+##  smaller than its second argument.
+##  The entries of <A>list</A> are compared with <A>seed</A>, so <A>seed</A>
+##  must be comparable with them.
+##  Holes in <A>list</A> are ignored.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

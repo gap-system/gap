@@ -312,6 +312,22 @@ DeclareOperation( "OrderingByLessThanOrEqualFunctionNC" ,
 
 #############################################################################
 ##
+#O  MaximumList( <list>, <seed>, <ord> )  . . . . . . . . . . . . . . . . .
+#O  MinimumList( <list>, <seed>, <ord> )  . . . . . . . . . . . . . . . . .
+##
+##  These are methods for the operations declared and documented in
+##  `list.gd'.  The third argument is either a total ordering or a
+##  comparison function.
+##
+DeclareOperation( "MaximumList", [ IsList, IsObject, IsTotalOrdering ] );
+DeclareOperation( "MaximumList", [ IsList, IsObject, IsFunction ] );
+
+DeclareOperation( "MinimumList", [ IsList, IsObject, IsTotalOrdering ] );
+DeclareOperation( "MinimumList", [ IsList, IsObject, IsFunction ] );
+
+
+#############################################################################
+##
 ##  Orderings on families of associative words
 ##
 ##  <#GAPDoc Label="[2]{orders}">
