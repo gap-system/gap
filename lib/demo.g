@@ -17,6 +17,31 @@
 ##
 #F  Demonstration( <file> ) . . . . . . . . . . run a demonstration from file
 ##
+##  <#GAPDoc Label="Demonstration">
+##  <ManSection>
+##  <Func Name="Demonstration" Arg='file'/>
+##
+##  <Description>
+##  runs the demonstration stored in the file <A>file</A>, which is a
+##  &GAP; script whose statements are executed one at a time.
+##  Before each statement, the prompt <C>demo&gt;</C> is printed and the
+##  execution waits for a key press; pressing <C>q</C> instead ends the
+##  demonstration early. The statement and its result are printed, so the
+##  output resembles an interactive &GAP; session. This is useful for
+##  presentations.
+##  <P/>
+##  The function is defined in the library file <F>demo.g</F>, which is not
+##  read when &GAP; starts; enter <C>ReadLib("demo.g");</C> first.
+##  <P/>
+##  The <Package>Browse</Package> package provides the more sophisticated
+##  <Ref Func="NCurses.Demo" BookName="browse"/>, which also offers a menu
+##  of demonstrations and title, footer, and cleanup text, but requires
+##  the <C>ncurses</C> library. <Ref Func="Demonstration"/> is a fallback
+##  for when <Package>Browse</Package> is unavailable.
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
 if not IsBound(last) then
     UPDATE_STAT("last", fail);
 fi;

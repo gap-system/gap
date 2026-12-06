@@ -654,6 +654,15 @@ It is available only if the <C>GASMAN</C> garbage collector is used.
 
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
+<Section Label="Running Demonstrations">
+<Heading>Running Demonstrations</Heading>
+
+<#Include Label="Demonstration"/>
+
+</Section>
+
+
+<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
 <Section Label="Testing for the System Architecture">
 <Heading>Testing for the System Architecture</Heading>
 
