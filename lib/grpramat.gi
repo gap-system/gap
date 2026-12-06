@@ -16,7 +16,8 @@
 #M  IsRationalMatrixGroup( G )
 ##
 InstallMethod( IsRationalMatrixGroup, [ IsCyclotomicMatrixGroup ],
-    G -> ForAll( Flat( GeneratorsOfGroup( G ) ), IsRat ) );
+    G -> ForAll( GeneratorsOfGroup( G ),
+                 mat -> ForAll( Unpack( mat ), row -> ForAll( row, IsRat ) ) ) );
 
 InstallTrueMethod( IsRationalMatrixGroup, IsIntegerMatrixGroup );
 
