@@ -271,4 +271,7 @@ void test_lanes();
 // Defined in test_wide.cc
 void test_wide();
 
+// Defined in test_pk.cc
+void test_pk();
+
 #endif    // PACKMAT_TEST_COMMON_H
