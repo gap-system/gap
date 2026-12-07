@@ -765,27 +765,27 @@ static void AddToHiddenImpsCacheUnion(Obj flags)
 */
 static Obj FuncCLEAR_HIDDEN_IMP_CACHE(Obj self, Obj filter)
 {
-  Int i;
-  Obj flags = FuncFLAGS_FILTER(0, filter);
+    Int i;
+    Obj flags = FuncFLAGS_FILTER(0, filter);
 #ifdef HPCGAP
-  RegionWriteLock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
+    RegionWriteLock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
 #endif
-  // most calls are for filters that occur in no cached value
-  if (IS_SUBSET_FLAGS(HIDDEN_IMPS_CACHE_UNION, flags)) {
-    for(i = 0; i < HIDDEN_IMPS_CACHE_LENGTH; i++)
-    {
-      if(ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 1) &&
-         IS_SUBSET_FLAGS(ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 2), flags))
-      {
-          SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 1, 0);
-          SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 2, 0);
-      }
+    // most calls are for filters that occur in no cached value
+    if (IS_SUBSET_FLAGS(HIDDEN_IMPS_CACHE_UNION, flags)) {
+        for (i = 0; i < HIDDEN_IMPS_CACHE_LENGTH; i++) {
+            if (ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 1) &&
+                IS_SUBSET_FLAGS(
+                    ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 2),
+                    flags)) {
+                SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 1, 0);
+                SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 2, 0);
+            }
+        }
     }
-  }
 #ifdef HPCGAP
-  RegionWriteUnlock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
+    RegionWriteUnlock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
 #endif
-  return 0;
+    return 0;
 }
 
 /****************************************************************************
