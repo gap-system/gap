@@ -118,6 +118,21 @@ gap> CLEAR_HIDDEN_IMP_CACHE(P);
 gap> FLAG1_FILTER(Q) in TRUES_FLAGS(WITH_HIDDEN_IMPS_FLAGS(fl));
 true
 
+# CLEAR_HIDDEN_IMP_CACHE(Q) must also clear a closure which contains Q only
+# as an implied filter: the cached closure of P below lacks R until then
+gap> P := NewProperty("HiddenImpTestImpliedP", IsObject);;
+gap> Q := NewProperty("HiddenImpTestImpliedQ", IsObject);;
+gap> R := NewProperty("HiddenImpTestImpliedR", IsObject);;
+gap> InstallHiddenTrueMethod(Q, P);
+gap> CLEAR_HIDDEN_IMP_CACHE(P);
+gap> fl := FLAGS_FILTER(P);;
+gap> List([Q, R], x -> FLAG1_FILTER(x) in TRUES_FLAGS(WITH_HIDDEN_IMPS_FLAGS(fl)));
+[ true, false ]
+gap> InstallHiddenTrueMethod(R, Q);
+gap> CLEAR_HIDDEN_IMP_CACHE(Q);
+gap> FLAG1_FILTER(R) in TRUES_FLAGS(WITH_HIDDEN_IMPS_FLAGS(fl));
+true
+
 #
 gap> WITH_IMPS_FLAGS(fail);
 Error, WITH_IMPS_FLAGS: <flags> must be a flags list (not the value 'fail')
