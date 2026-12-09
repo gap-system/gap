@@ -31,6 +31,9 @@
 #
 #     git add CHANGES.md && ./release_notes.py 4.13.1 && git diff CHANGES.md
 #
+# Hand-written text is merged in from dev/releases/notes/4.13.1.md, if it
+# exists; see README.release_notes.md.
+#
 # PRs which still need attention are reported on stderr, not written to a file.
 
 import gzip
@@ -68,6 +71,10 @@ BODY_HEADING = re.compile(
 BODY_ITEM = re.compile(r"[-*]\s+(.*)")
 # labels for a single entry, e.g. "- Speed up `Foo` {topic: performance}"
 ENTRY_LABELS = re.compile(r"\s*\{([^{}]*)\}\s*$")
+
+# subsection of a release section, e.g. "### New features"
+SUBSECTION_HEADING = re.compile(r"^### (.+?)[ \t]*$", re.MULTILINE)
+PACKAGE_HEADING = "Package distribution"
 
 
 def usage(name: str) -> None:
@@ -179,7 +186,7 @@ def package_updates(relnotes_file: io.StringIO, new_gap_version: str) -> None:
     with gzip.open(new_json_file, "r") as f:
         new_json = json.load(f)
 
-    relnotes_file.write("### Package distribution\n\n")
+    relnotes_file.write(f"### {PACKAGE_HEADING}\n\n")
 
     #
     # Detect new packages
@@ -458,6 +465,66 @@ affect some users directly.
     return out.getvalue().rstrip("\n") + "\n"
 
 
+def notes_path(root: str, version: str) -> str:
+    """Returns the path of the hand-written notes for `version`, which its
+    pre-releases share."""
+
+    major, minor, patchlevel = parse_version(version)
+    return os.path.join(
+        root, "dev", "releases", "notes", f"{major}.{minor}.{patchlevel}.md"
+    )
+
+
+def split_subsections(text: str) -> Tuple[str, List[Tuple[str, str]]]:
+    """Splits Markdown into the text before its first `###` heading and a list
+    of (heading, body) pairs."""
+
+    headings = list(SUBSECTION_HEADING.finditer(text))
+    if not headings:
+        return text, []
+    bodies = [
+        text[m.end() : headings[i + 1].start() if i + 1 < len(headings) else len(text)]
+        for i, m in enumerate(headings)
+    ]
+    return text[: headings[0].start()], [
+        (m.group(1), body) for m, body in zip(headings, bodies)
+    ]
+
+
+def add_notes(section: str, notes: str) -> str:
+    """Adds hand-written `notes` to the generated `section`: their text before
+    the first `###` heading goes after the introduction, each of their `###`
+    subsections at the start of the generated one of the same name, or else as
+    a new subsection before the package distribution."""
+
+    if not notes.strip():
+        return section
+
+    intro, generated = split_subsections(section)
+    preamble, curated = split_subsections(notes)
+    curated_bodies = dict(curated)
+    generated_headings = {heading for heading, _ in generated}
+
+    out = intro.rstrip("\n") + "\n\n"
+    if preamble.strip():
+        out += preamble.strip("\n") + "\n\n"
+
+    def block(heading: str, body: str) -> str:
+        return f"### {heading}\n\n" + body.strip("\n") + "\n\n"
+
+    new = [(h, b) for h, b in curated if h not in generated_headings]
+    for heading, body in generated:
+        if heading == PACKAGE_HEADING:
+            out += "".join(block(h, b) for h, b in new)
+            new = []
+        if heading in curated_bodies:
+            body = curated_bodies[heading].strip("\n") + "\n\n" + body.strip("\n")
+        out += block(heading, body)
+    out += "".join(block(h, b) for h, b in new)
+
+    return out.rstrip("\n") + "\n"
+
+
 def update_changes_md(path: str, new_version: str, section: str) -> None:
     """Insert `section` into the CHANGES.md file at `path`, replacing any existing
     sections for the same version -- including those of its pre-releases, which
@@ -574,8 +641,15 @@ def main(new_version: str) -> None:
     prs = [pr for pr in prs if not is_dependabot_pr(pr)]
     # print(json.dumps(prs, sort_keys=True, indent=4))
 
+    section = release_notes_section(prs, new_version)
+    notes_file = notes_path(repo_root(), new_version)
+    if os.path.exists(notes_file):
+        notice(f"Adding the notes in {notes_file}")
+        with open(notes_file, "r", encoding="utf-8") as f:
+            section = add_notes(section, f.read())
+
     changes_md = os.path.join(repo_root(), "CHANGES.md")
-    update_changes_md(changes_md, new_version, release_notes_section(prs, new_version))
+    update_changes_md(changes_md, new_version, section)
     report_unsorted_prs(prs)
 
 

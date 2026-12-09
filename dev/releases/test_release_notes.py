@@ -1,3 +1,5 @@
+import os
+
 import release_notes
 
 CHANGES_MD = """# GAP - history of changes
@@ -357,3 +359,72 @@ def test_release_notes_section_merges_identical_entries(monkeypatch):
 
 - [#1](https://github.com/gap-system/gap/pull/1), [#3](https://github.com/gap-system/gap/pull/3) Fix `Foo`
 """)
+
+
+GENERATED = """## GAP 4.14.0 (May 2026)
+
+Intro.
+
+### New features
+
+- [#2](https://github.com/gap-system/gap/pull/2) Add `Qux`
+
+### Package distribution
+
+#### Updated packages redistributed with GAP
+
+- [**foo**](https://example.org): 1.0 -> 1.1
+"""
+
+
+def test_add_notes_without_notes_keeps_section():
+    assert release_notes.add_notes(GENERATED, "") == GENERATED
+
+
+def test_add_notes_puts_preamble_after_intro():
+    assert release_notes.add_notes(GENERATED, "Note that X.\n").startswith(
+        "## GAP 4.14.0 (May 2026)\n\nIntro.\n\nNote that X.\n\n### New features\n"
+    )
+
+
+def test_add_notes_prepends_to_matching_section():
+    notes = "### Package distribution\n\n#### Notable package updates\n\n- foo\n"
+    assert release_notes.add_notes(GENERATED, notes).endswith(
+        """### Package distribution
+
+#### Notable package updates
+
+- foo
+
+#### Updated packages redistributed with GAP
+
+- [**foo**](https://example.org): 1.0 -> 1.1
+"""
+    )
+
+
+def test_add_notes_puts_new_sections_before_packages():
+    notes = "### Removed functionality\n\n- `Bar`\n"
+    assert """- [#2](https://github.com/gap-system/gap/pull/2) Add `Qux`
+
+### Removed functionality
+
+- `Bar`
+
+### Package distribution
+""" in release_notes.add_notes(GENERATED, notes)
+
+
+def test_add_notes_is_idempotent_on_regeneration(tmp_path):
+    path = write_changes(tmp_path)
+    section = release_notes.add_notes(GENERATED, "Note that X.\n")
+    release_notes.update_changes_md(path, "4.14.0", section)
+    once = open(path, encoding="utf-8").read()
+    release_notes.update_changes_md(path, "4.14.0", section)
+    assert open(path, encoding="utf-8").read() == once
+
+
+def test_notes_path_ignores_prerelease_suffix():
+    assert release_notes.notes_path("/r", "4.17.0-beta1") == os.path.join(
+        "/r", "dev", "releases", "notes", "4.17.0.md"
+    )
