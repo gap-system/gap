@@ -7,9 +7,10 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Internal to the packed matrix core: PK, residues mod p = 5 or 7 in
-**  cells of B = 4 bits, CPW = 16 per word. Pk is the word arithmetic, and
-**  PkRows in pk.cc has passes over rows of words that poll.
+**  Internal to the packed matrix core: the kind PK, residues mod p = 5 or
+**  7 in cells of B = 4 bits, CPW = 16 per word. Pk is the kind for ops.h:
+**  word arithmetic, passes over words, dot product and products; PkRows
+**  in pk.cc has passes over rows of words that poll.
 **
 **  Cell j of a word occupies bits [4j, 4j + 4), and its top bit is the
 **  guard. Guards are zero and cells hold residues, at most p - 1 < 8. A
@@ -24,7 +25,7 @@
 
 namespace packmat {
 
-struct Pk {
+struct Pk : WordPasses<Pk> {
     static const unsigned B = 4;
     static const uint32_t CPW = 16;
     static const uint64_t MASK = 0xf;
@@ -140,6 +141,91 @@ struct Pk {
     {
         return mod_inv(f, x, inv);
     }
+
+    /************************************************************************
+    **
+    **  M8 words. The eight cells of bits [0, 32) of a word spread to the
+    **  eight bytes of an M8 word and back, in three steps: halves of four
+    **  cells, pairs, single cells. A PK word is two M8 words.
+    */
+
+    static uint64_t to_bytes(uint64_t x)
+    {
+        x = (x & 0xffffull) | (x & 0xffff0000ull) << 16;
+        x = (x & 0x000000ff000000ffull) | (x & 0x0000ff000000ff00ull) << 8;
+        return (x & 0x000f000f000f000full) | (x & 0x00f000f000f000f0ull) << 4;
+    }
+
+    static uint64_t from_bytes(uint64_t y)
+    {
+        y = (y & 0x00ff00ff00ff00ffull) | (y & 0x0f000f000f000f00ull) >> 4;
+        y = (y & 0x0000ffff0000ffffull) | (y & 0x00ff000000ff0000ull) >> 8;
+        return (y & 0xffffull) | (y & 0x0000ffff00000000ull) >> 16;
+    }
+
+    // Row i of m, whose rows share words (ncols <= 8), in the low cells of
+    // a word
+    static uint64_t shared_row(packmat_mat m, uint32_t i)
+    {
+        const uint32_t r = layout_rpw(CPW, m.ncols);
+        const uint64_t mask = ((uint64_t)1 << (m.ncols * B)) - 1;
+        return (m.w[i / r] >> (i % r * m.ncols * B)) & mask;
+    }
+
+    /************************************************************************
+    **
+    **  Passes over whole words, which hide those of WordPasses: loops that
+    **  compilers vectorise. d may be a or b.
+    */
+
+    static void add_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          const uint64_t *      b,
+                          size_t                words);
+    static void sub_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          const uint64_t *      b,
+                          size_t                words);
+    static void neg_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          size_t                words);
+    static void mul_words(const packmat_field & f,
+                          uint64_t *            d,
+                          const uint64_t *      a,
+                          size_t                words,
+                          const Scalar &        c);
+
+    // d += s a
+    static void addmul_words(const packmat_field & f,
+                             uint64_t *            d,
+                             const uint64_t *      a,
+                             size_t                words,
+                             const Scalar &        c);
+
+    /************************************************************************
+    **
+    **  Dot product and products, in pk.cc: v * M and M * v on PK words,
+    **  matrix products by M8 (scratch: the operands and the result in M8
+    **  cells, and M8's scratch)
+    */
+
+    static uint64_t dot(packmat_mat a, packmat_mat b);
+    static size_t
+    mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n);
+    static int product(packmat_mat  d,
+                       packmat_mat  a,
+                       packmat_mat  b,
+                       void *       scratch,
+                       packmat_poll poll,
+                       void *       data);
+    static int mat_mul_vec(packmat_mat  d,
+                           packmat_mat  m,
+                           packmat_mat  v,
+                           packmat_poll poll,
+                           void *       data);
 };
 
 /****************************************************************************

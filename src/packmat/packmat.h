@@ -78,7 +78,7 @@ extern "C" {
 
 // Kinds: the storage and arithmetic variants. GF2: n = 2, 1 bit per cell.
 // Mb: one residue mod n per cell of b bits, any 2 <= n <= 2^b (M64: n <
-// 2^64).
+// 2^64). PK: n = 5 or 7, cells of 4 bits whose top bit is zero.
 enum {
     PACKMAT_NO_KIND = -1,
     PACKMAT_GF2 = 0,
@@ -86,6 +86,7 @@ enum {
     PACKMAT_M8 = 2,
     PACKMAT_M16 = 3,
     PACKMAT_M32 = 4,
+    PACKMAT_PK = 5,
     PACKMAT_NUM_KINDS
 };
 
@@ -121,7 +122,8 @@ typedef struct packmat_field {
 */
 
 // Kind for Z/nZ (degree 1) or GF(n^degree), or PACKMAT_NO_KIND: GF2 for
-// n = 2, else the narrowest of M8, M16, M32 and M64 that holds n.
+// n = 2, PK for n = 5 and 7, else the narrowest of M8, M16, M32 and M64
+// that holds n.
 int packmat_choose_kind(uint64_t n, uint32_t degree);
 
 // Bytes needed for a context, including the rank table if `ranked`;
@@ -436,7 +438,11 @@ int packmat_kronecker(packmat_mat  dst,
 **
 **  Elimination, row by row, over prime n only: the caller checks f->prime,
 **  and debug builds assert it. The routines poll as the products do and
-**  return PACKMAT_INTERRUPTED if asked to stop.
+**  return PACKMAT_INTERRUPTED if asked to stop. The scratch of
+**  packmat_rank, packmat_determinant and packmat_inverse holds a working
+**  copy of the matrix: in its own cells, for PK from 12 rows and columns
+**  on in M8 cells (about twice the bytes), for the inverse only if it is
+**  in other cells than dst.
 */
 
 // Flags of packmat_echelon

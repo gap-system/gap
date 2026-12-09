@@ -117,7 +117,12 @@ static void test_contexts()
     snprintf(where, sizeof(where), "contexts");
     CHECK(packmat_choose_kind(2, 1) == PACKMAT_GF2);
     CHECK(packmat_choose_kind(3, 1) == PACKMAT_M8);
+    CHECK(packmat_choose_kind(5, 1) == PACKMAT_PK);
     CHECK(packmat_choose_kind(6, 1) == PACKMAT_M8);
+    CHECK(packmat_choose_kind(7, 1) == PACKMAT_PK);
+    CHECK(packmat_choose_kind(9, 1) == PACKMAT_M8);
+    CHECK(packmat_choose_kind(11, 1) == PACKMAT_M8);
+    CHECK(packmat_choose_kind(5, 2) == PACKMAT_NO_KIND);
     CHECK(packmat_choose_kind(256, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(257, 1) == PACKMAT_M16);
     CHECK(packmat_choose_kind(65536, 1) == PACKMAT_M16);
@@ -167,6 +172,22 @@ static void test_contexts()
           sizeof(packmat_field) + 2 * 65536);
     CHECK(packmat_field_size(PACKMAT_M32, 65537, 1) == 0);
 
+    // PK: p = 5 and 7 only
+    const uint64_t not_pk[] = { 2, 3, 4, 6, 8, 9, 11, 13, 16, 256 };
+    for (uint64_t n : not_pk)
+        CHECK(packmat_field_size(PACKMAT_PK, n, 0) == 0);
+    CHECK(packmat_field_size(PACKMAT_PK, 5, 0) == sizeof(packmat_field));
+    CHECK(packmat_field_size(PACKMAT_PK, 7, 1) == sizeof(packmat_field) + 16);
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field F(PACKMAT_PK, p, 1);
+        CHECK(F.f->kind == PACKMAT_PK && F.f->bits == 4 && F.f->cpw == 16 &&
+              F.f->n == p && F.f->prime == 1 && F.f->ranked == 1);
+        CHECK(packmat_field_check(F.f));
+    }
+    packmat_field pk;
+    CHECK(packmat_field_init(&pk, PACKMAT_PK, 11, 0) == PACKMAT_INVALID);
+    CHECK(packmat_field_init(&pk, PACKMAT_PK, 3, 0) == PACKMAT_INVALID);
+
     packmat_field g;
     CHECK(packmat_field_init(&g, PACKMAT_GF2, 3, 0) == PACKMAT_INVALID);
     CHECK(packmat_field_init(&g, PACKMAT_GF2, 2, 0) == PACKMAT_OK);
@@ -197,27 +218,31 @@ static void test_contexts()
     CHECK(packmat_field_check(f));
 
     // one corrupt member at a time, in copies of unranked contexts
-    packmat_field m, m8, m32;
+    packmat_field m, m8, m32, m4;
     packmat_field_init(&m, PACKMAT_M64, 70000, 0);
     packmat_field_init(&m8, PACKMAT_M8, 251, 0);
     packmat_field_init(&m32, PACKMAT_M32, 70000, 0);
-    const packmat_field good[4] = { g, m, m8, m32 };
-    for (int t = 0; t < 4; t++) {
+    packmat_field_init(&m4, PACKMAT_PK, 7, 0);
+    const packmat_field good[5] = { g, m, m8, m32, m4 };
+    for (int t = 0; t < 5; t++) {
         for (int c = 0; c < 11; c++) {
             snprintf(where, sizeof(where), "context %d, corruption %d", t, c);
             packmat_field h = good[t];
             switch (c) {
             case 0: h.kind = PACKMAT_NUM_KINDS; break;
             case 1:
-                h.kind =
-                    h.kind == PACKMAT_M8 ? (uint32_t)PACKMAT_M16 : 1 - h.kind;
+                h.kind = h.kind == PACKMAT_M8   ? (uint32_t)PACKMAT_M16
+                         : h.kind == PACKMAT_PK ? (uint32_t)PACKMAT_M8
+                                                : 1 - h.kind;
                 break;
             case 2: h.degree = 2; break;
             case 3: h.bits += 1; break;
             case 4: h.cpw += 1; break;
             case 5: h.n = 1; break;
             case 6:
-                h.n += h.kind == PACKMAT_M8 ? 6 : 1;
+                h.n += h.kind == PACKMAT_M8   ? 6
+                       : h.kind == PACKMAT_PK ? 4
+                                              : 1;
                 break;
             case 7: h.ninv ^= 1; break;
             case 8: h.norm += 1; break;
@@ -654,6 +679,27 @@ static void test_hash_values()
           w32[5] == 0xfffffff7ull);
     CHECK(packmat_hash(v32) == 0xe2324be96c4619ceull);
 
+    // PK, from bench/wp17/hashref17.py: 20 x 20 over GF(7), two words a
+    // row; 9 x 5 over GF(5), three rows a word at cells 0, 5 and 10
+    Field             P7(PACKMAT_PK, 7, 0), P5(PACKMAT_PK, 5, 0);
+    uint64_t          p20[40], p95[3];
+    const packmat_mat vp20 = packmat_mat_view(P7.f, p20, 20, 20);
+    const packmat_mat vp95 = packmat_mat_view(P5.f, p95, 9, 5);
+    packmat_zero(vp20);
+    packmat_zero(vp95);
+    for (uint32_t i = 0; i < 20; i++)
+        for (uint32_t j = 0; j < 20; j++)
+            packmat_mat_set(vp20, i, j, (i * j + 1) % 7);
+    for (uint32_t i = 0; i < 9; i++)
+        for (uint32_t j = 0; j < 5; j++)
+            packmat_mat_set(vp95, i, j, (3 * i + j + 1) % 5);
+    CHECK(packmat_matrix_words(P7.f, 20, 20) == 40);
+    CHECK(p20[0] == 0x1111111111111111ull && p20[1] == 0x1111ull &&
+          p20[2] == 0x2106543210654321ull && p20[39] == 0x5024ull);
+    CHECK(packmat_hash(vp20) == 0x621a2ba4de436235ull);
+    CHECK(p95[0] == 0x104323210404321ull && p95[2] == 0x432101043232104ull);
+    CHECK(packmat_hash(vp95) == 0x8c4bd9aab4e8a90full);
+
     // the hash depends on dimensions and words only, not on the kind
     uint64_t one = 0x0807060504030201ull;
     for (int kind = PACKMAT_M64; kind <= PACKMAT_M32; kind++) {
@@ -663,6 +709,11 @@ static void test_hash_values()
     }
     CHECK(packmat_hash(packmat_mat_view(N8.f, &one, 1, 8)) ==
           packmat_hash(packmat_mat_view(&g, &one, 1, 8)));
+    uint64_t cells = 0x0403020104030201ull;
+    CHECK(packmat_hash(packmat_mat_view(P5.f, &cells, 1, 16)) ==
+          packmat_hash(packmat_mat_view(&g, &cells, 1, 16)));
+    CHECK(packmat_hash(packmat_mat_view(P5.f, &cells, 1, 16)) ==
+          packmat_hash(packmat_mat_view(P7.f, &cells, 1, 16)));
 
     uint64_t r[11];
     for (size_t t = 0; t < sizeof(rows) / sizeof(rows[0]); t++) {
@@ -727,6 +778,16 @@ int main()
             for (size_t c = 0;
                  c < sizeof(narrow_cols) / sizeof(narrow_cols[0]); c++)
                 test_shape(F.f, narrow_rows[r], narrow_cols[c]);
+    }
+
+    // PK: rows per word change at ncols 8/9, and words at 16/17, 32/33
+    const uint32_t pk_cols[] = { 6, 15, 16, 31, 32, 33 };
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field F(PACKMAT_PK, p, 1);
+        for (size_t r = 0; r < sizeof(narrow_rows) / sizeof(narrow_rows[0]);
+             r++)
+            for (size_t c = 0; c < sizeof(pk_cols) / sizeof(pk_cols[0]); c++)
+                test_shape(F.f, narrow_rows[r], pk_cols[c]);
     }
 
     test_huge();

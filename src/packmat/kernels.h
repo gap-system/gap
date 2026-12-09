@@ -117,6 +117,7 @@ extern const Kernels m64_kernels;
 extern const Kernels m8_kernels;
 extern const Kernels m16_kernels;
 extern const Kernels m32_kernels;
+extern const Kernels pk_kernels;
 
 /****************************************************************************
 **

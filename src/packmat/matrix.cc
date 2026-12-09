@@ -19,7 +19,8 @@
 using namespace packmat;
 
 static const Kernels * const KERNEL_TABLE[PACKMAT_NUM_KINDS] = {
-    &gf2_kernels, &m64_kernels, &m8_kernels, &m16_kernels, &m32_kernels,
+    &gf2_kernels, &m64_kernels, &m8_kernels,
+    &m16_kernels, &m32_kernels, &pk_kernels,
 };
 
 static inline const Kernels & kernels(const packmat_field * f)

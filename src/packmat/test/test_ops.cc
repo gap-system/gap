@@ -968,6 +968,23 @@ static void test_interrupts()
         test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
     }
 
+    // PK: products by M8's lanes, with conversions that tick the words of a
+    // and b and the rows of d; v * M and M * v on PK words, also with rows
+    // that share words
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field F(PACKMAT_PK, p, 0);
+        test_interrupt(F.f, MUL, 200, 200, 200, 200);
+        test_interrupt(F.f, MUL, 30000, 40, 40, 3);
+        test_interrupt(F.f, MUL, 2, 50000, 50000, 37);
+        test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 2001);
+        test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 5000);
+        test_interrupt(F.f, VEC_MUL_MAT, 1, 200000, 200000, 5);
+        test_interrupt(F.f, MAT_MUL_VEC, 10000, 200, 1, 200);
+        test_interrupt(F.f, MAT_MUL_VEC, 200000, 5, 1, 5);
+        test_interrupt(F.f, MAT_MUL_VEC, 1, 1 << 22, 1, 1 << 22);
+        test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
+    }
+
     // ticks that the shapes above do not show: the pair sums of row blocks
     // (9 polls without them), and zeroing d (2 without it)
     Field P61(PACKMAT_M64, 2305843009213693967ull, 0), F7(PACKMAT_M64, 7, 0);
@@ -1440,6 +1457,32 @@ static void test_mul_scratch()
             W64(PACKMAT_M64, NARROW[q].n, 0);
         const uint64_t s = NARROW[q].n - 1;
         uint32_t       kc = 0, nr = 0, ncmax = 0, cell = 0;
+        if (NARROW[q].kind == PACKMAT_PK) {
+            // M8's panels of bytes, b's columns padded to PK words; others
+            // take none
+            Field                    M8(PACKMAT_M8, NARROW[q].n, 0);
+            const packmat::LaneShape sh = packmat::lane_shape<uint8_t>(*M8.f);
+            for (int t = 0; t < 200; t++) {
+                const uint32_t m = random_dim(), k = random_dim(),
+                               n = random_dim();
+                const uint64_t n16 = ((uint64_t)n + 15) / 16 * 16;
+                const uint64_t nc = n16 < sh.nc ? n16 : sh.nc;
+                const size_t   bytes = packmat_mul_scratch(N.f, m, k, n);
+                most = bytes > most ? bytes : most;
+                CHECK(bytes ==
+                      (packmat_mul_scratch(M8.f, m, k, n) == 0
+                           ? 0
+                           : (size_t)(k < sh.kc ? k : sh.kc) *
+                                 ((nc + sh.nr - 1) / sh.nr * sh.nr)));
+            }
+            CHECK(packmat_mul_scratch(N.f, 1000, 1000, 1000) ==
+                  (size_t)(1000 < sh.kc ? 1000 : sh.kc) * 128);
+            CHECK(packmat_mul_scratch(N.f, 1000, 40, 4) == 40 * sh.nr);
+            CHECK(packmat_mul_scratch(N.f, 4, 64, 127) == 0);
+            CHECK(packmat_mul_scratch(N.f, 1000, 40, 3) == 0);
+            CHECK(packmat_mul_scratch(N.f, 1, 4000, 4000) == 0);
+            continue;
+        }
         if (NARROW[q].kind == PACKMAT_M8 || NARROW[q].kind == PACKMAT_M16) {
             const packmat::LaneShape sh =
                 NARROW[q].kind == PACKMAT_M8
@@ -1806,8 +1849,9 @@ static void test_narrow_transposes()
     const size_t      nd = sizeof(dims) / sizeof(dims[0]);
     const KindModulus kinds[] = { { PACKMAT_M8, 251 },
                                   { PACKMAT_M16, 65521 },
-                                  { PACKMAT_M32, 4294967291ull } };
-    for (size_t q = 0; q < 3; q++) {
+                                  { PACKMAT_M32, 4294967291ull },
+                                  { PACKMAT_PK, 7 } };
+    for (size_t q = 0; q < 4; q++) {
         Field                 F(kinds[q].kind, kinds[q].n, 0);
         const packmat_field * f = F.f;
         for (size_t x = 0; x < nd; x++)
@@ -1961,6 +2005,31 @@ void test_ops()
                     for (size_t z = 0; z < 4; z++)
                         test_kronecker(F.f, ka[w], ka[x], ka[y], ka[z]);
         test_long_sums(F.f);
+    }
+
+    // PK: words change at 16/17 and 32/33 columns; products from 12 rows
+    // and columns on take M8's lanes
+    const uint32_t pk_cols[] = { 6, 15, 16, 31, 32, 33 };
+    const uint32_t pk_lens[] = { 15, 16, 31, 32, 33, 200, 1000 };
+    const uint32_t pk_dims[] = { 0, 1, 2, 9, 12, 16, 17, 33 };
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field F(PACKMAT_PK, p, 0);
+        for (uint32_t r : narrow_rows)
+            for (uint32_t c : pk_cols) {
+                snprintf(where, sizeof(where), "whole: PK, n = %llu, %u x %u",
+                         (unsigned long long)p, r, c);
+                test_whole(F.f, r, c);
+                test_rows(F.f, r, c);
+                test_cols(F.f, r, c);
+                test_copies(F.f, r, c);
+            }
+        for (uint32_t l : pk_lens)
+            test_vectors(F.f, l);
+        for (uint32_t x : pk_dims)
+            for (uint32_t y : pk_dims)
+                for (uint32_t z : pk_dims)
+                    test_product(F.f, x, y, z);
+        test_product(F.f, 200, 201, 202);
     }
 
     test_gf2_transposes();

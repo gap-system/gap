@@ -1475,6 +1475,22 @@ void test_echelon()
         test_poll_counts(F.f, 600, true);
     }
 
+    // PK: M8's lanes from 12 rows and columns on, without a transform; the
+    // generic code on PK words for smaller ones and with a transform
+    const uint32_t pk_dims[] = { 0, 1, 2, 3, 9, 11, 12, 13, 17, 33 };
+    const size_t   npk = sizeof(pk_dims) / sizeof(pk_dims[0]);
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field F(PACKMAT_PK, p, 1);
+        test_shapes(F.f, pk_dims, npk, pk_dims, npk);
+        const uint32_t big[] = { 40 };
+        test_shapes(F.f, big, 1, big, 1);
+        for (int op = ECHELON; op <= INVERSE; op++)
+            test_interrupt(F.f, op, 200, true);
+        test_interrupt(F.f, ECHELON, 600, true, 20);
+        test_interrupt(F.f, RANK, 600, true, 20);
+        test_poll_counts(F.f, 600, true);
+    }
+
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),
         N(PACKMAT_M64, ~0ull - 58, 0);
     for (int op = ECHELON; op <= INVERSE; op++) {

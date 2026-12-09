@@ -17,6 +17,7 @@
 */
 
 #include "lanes.h"
+#include "pk.h"
 
 namespace packmat {
 
@@ -394,17 +395,38 @@ struct Panels {
                      uint32_t            nc,
                      Poll &              p)
     {
-        typedef Vec<A>         VA;
-        typedef typename VA::V V;
-        const int              L = VA::L, NV = Ln::NV;
-        const Y *              x[R];
-        T *                    dr[R];
+        const Y * x[R];
+        T *       dr[R];
         for (int r = 0; r < R; r++) {
             Y * xr = abuf + (size_t)r * kc;
             copy_a(xr, a, i + r, pc, kc);
             x[r] = xr;
             dr[r] = reinterpret_cast<T *>(d.w) + d.row(i + r) + jc;
         }
+        return combine_rows<R>(ar, x, dr, d, slots, panel, i, pc, kc, jc, nc,
+                               p);
+    }
+
+    // The body of rows: the cells [pc, pc + kc) of row i + r of a in x[r],
+    // columns [jc, jc + nc) of that row of d at dr[r] if `slots`, else
+    // through dv
+    template <int R, class DV>
+    static bool combine_rows(const Arith<A, S> & ar,
+                             const Y * const *   x,
+                             T * const *         dr,
+                             const DV &          dv,
+                             bool                slots,
+                             const Y *           panel,
+                             uint32_t            i,
+                             uint32_t            pc,
+                             uint32_t            kc,
+                             uint32_t            jc,
+                             uint32_t            nc,
+                             Poll &              p)
+    {
+        typedef Vec<A>         VA;
+        typedef typename VA::V V;
+        const int              L = VA::L, NV = Ln::NV;
         const uint64_t tick = (uint64_t)R * (NR / CPW) * (kc + 1);
         const bool     fast = slots && kc <= ar.Kinit;
         S              out[R * NR];
@@ -436,8 +458,9 @@ struct Panels {
                 for (int r = 0; r < R; r++)
                     for (int e = 0; e < NR; e++)
                         out[r * NR + e] = pc == 0 || (uint32_t)e >= nr ? 0
-                                          : slots ? mem_load(dr[r] + jr + e)
-                                                  : d.get(i + r, jc + jr + e);
+                                          : slots
+                                              ? mem_load(dr[r] + jr + e)
+                                              : dv.get(i + r, jc + jr + e);
                 combine<A, P, S, R, Ln::NV>(x, rows, kc, ar.K, out);
                 for (int r = 0; r < R; r++)
                     for (uint32_t e = 0; e < nr; e++) {
@@ -445,7 +468,7 @@ struct Panels {
                         if (slots)
                             mem_store(dr[r] + jr + e, y);
                         else
-                            d.set(i + r, jc + jr + e, y);
+                            dv.set(i + r, jc + jr + e, y);
                     }
             }
             if (p.tick(tick))
@@ -494,6 +517,209 @@ struct Panels {
         return PACKMAT_OK;
     }
 };
+
+/****************************************************************************
+**
+**  PK products by M8's panels: the cells of b's panel and of a's rows come
+**  from PK words, and the entries of d for R rows of a stay in M8 words in
+**  a buffer while a panel lasts. The panel columns are b's columns padded
+**  to whole PK words, by memory order as with M8's slots, so that buffer
+**  and panel agree on any byte order. Ticks as M8's for the same cells.
+*/
+
+struct PkPanels {
+    typedef Panels<uint8_t, LANES16> Pn;
+    typedef Pn::Ln                   Ln;
+    typedef Pn::A                    A;
+    typedef Pn::S                    S;
+    typedef Pn::Y                    Y;
+    static const uint32_t            CPW = Pk::CPW;
+    static const int                 NR = Pn::NR;
+    static const uint32_t            KC = Pn::KC, NC = Pn::NC;
+    static_assert(NR % CPW == 0 && KC % CPW == 0 && NC % CPW == 0,
+                  "PK panels need whole PK words");
+
+    // d's entries are never read or written through a view
+    struct NoView {
+        uint8_t get(uint32_t, uint32_t) const
+        {
+            PACKMAT_ASSERT(0);
+            return 0;
+        }
+        void set(uint32_t, uint32_t, uint8_t) const
+        {
+            PACKMAT_ASSERT(0);
+        }
+    };
+
+    static uint64_t cols(uint32_t ncols)
+    {
+        return (uint64_t)pk_words(CPW, ncols) * CPW;
+    }
+
+    static size_t bytes(uint32_t k, uint32_t n)
+    {
+        const uint64_t c = cols(n);
+        return Pn::bytes(k, c < NC ? (uint32_t)c : NC);
+    }
+
+    // Cells [j, j + 16) of row i of m, as a PK word; j is a multiple of 16
+    static uint64_t word(packmat_mat m, uint32_t i, uint64_t j)
+    {
+        if (layout_rpw(CPW, m.ncols) > 1)
+            return j == 0 ? Pk::shared_row(m, i) : 0;
+        const size_t s = layout_stride(CPW, m.ncols);
+        return j / CPW < s ? m.w[(size_t)i * s + j / CPW] : 0;
+    }
+
+    // b[pc.., jc..] into the panel, NR columns at a time, as Panels::pack;
+    // the columns past nc are past b's rows
+    static void pack(Y *         panel,
+                     packmat_mat b,
+                     uint32_t    pc,
+                     uint32_t    kc,
+                     uint64_t    jc,
+                     uint32_t    nc)
+    {
+        for (uint32_t j0 = 0; j0 < nc; j0 += NR) {
+            Y * pq = panel + (size_t)j0 * kc;
+            for (uint32_t t = 0; t < kc; t++) {
+                uint64_t m8[NR / 8];
+                for (uint32_t h = 0; h < NR / CPW; h++) {
+                    const uint64_t w = word(b, pc + t, jc + j0 + h * CPW);
+                    m8[2 * h] = Pk::to_bytes(w);
+                    m8[2 * h + 1] = Pk::to_bytes(w >> 32);
+                }
+                Y * pt = pq + (size_t)t * NR;
+                for (int e = 0; e < NR; e++)
+                    pt[e] = lane_load<uint8_t>(m8, e);
+            }
+        }
+    }
+
+    // Cells [pc, pc + kc) of row i of a into x, in cell order
+    static void
+    copy_a(Y * x, packmat_mat a, uint32_t i, uint32_t pc, uint32_t kc)
+    {
+        const bool le = little_endian();
+        for (uint32_t t = 0; t < kc; t += CPW) {
+            const uint64_t w = word(a, i, pc + t);
+            const uint64_t y[2] = { Pk::to_bytes(w), Pk::to_bytes(w >> 32) };
+            if (le && kc - t >= CPW) {
+                memcpy(x + t, y, CPW);
+                continue;
+            }
+            for (uint32_t e = 0; e < CPW && t + e < kc; e++)
+                x[t + e] = (Y)(y[e / 8] >> (8 * (e % 8)));
+        }
+    }
+
+    // Columns [jc, jc + nc) of row i of d to M8 words and back
+    static void load_d(
+        uint64_t * buf, packmat_mat d, uint32_t i, uint64_t jc, uint32_t nc)
+    {
+        for (uint32_t h = 0; h < nc / CPW; h++) {
+            const uint64_t w = word(d, i, jc + h * CPW);
+            buf[2 * h] = Pk::to_bytes(w);
+            buf[2 * h + 1] = Pk::to_bytes(w >> 32);
+        }
+    }
+
+    // The padding columns of the panel are zero, so are those of buf; nc /
+    // 16 words of the row are from jc on
+    static void store_d(packmat_mat      d,
+                        uint32_t         i,
+                        uint64_t         jc,
+                        uint32_t         nc,
+                        const uint64_t * buf)
+    {
+        const uint32_t r = layout_rpw(CPW, d.ncols);
+        if (r > 1) {
+            const unsigned sh = i % r * d.ncols * Pk::B;
+            const uint64_t mask = (((uint64_t)1 << (d.ncols * Pk::B)) - 1)
+                                  << sh;
+            uint64_t & w = d.w[i / r];
+            w = (w & ~mask) | Pk::from_bytes(buf[0]) << sh;
+            return;
+        }
+        const size_t s = layout_stride(CPW, d.ncols);
+        uint64_t *   row = d.w + (size_t)i * s + jc / CPW;
+        for (uint32_t h = 0; h < nc / CPW; h++)
+            row[h] = Pk::from_bytes(buf[2 * h]) |
+                     Pk::from_bytes(buf[2 * h + 1]) << 32;
+    }
+
+    template <int R>
+    static bool rows(const Arith<A, S> & ar,
+                     packmat_mat         a,
+                     packmat_mat         d,
+                     const Y *           panel,
+                     Y *                 abuf,
+                     uint64_t (*dbuf)[NC / 8],
+                     uint32_t i,
+                     uint32_t pc,
+                     uint32_t kc,
+                     uint64_t jc,
+                     uint32_t nc,
+                     Poll &   p)
+    {
+        const Y * x[R];
+        uint8_t * dr[R];
+        for (int r = 0; r < R; r++) {
+            Y * xr = abuf + (size_t)r * kc;
+            copy_a(xr, a, i + r, pc, kc);
+            x[r] = xr;
+            if (pc > 0)
+                load_d(dbuf[r], d, i + r, jc, nc);
+            dr[r] = reinterpret_cast<uint8_t *>(dbuf[r]);
+        }
+        if (Pn::combine_rows<R>(ar, x, dr, NoView(), true, panel, i, pc, kc,
+                                (uint32_t)jc, nc, p))
+            return true;
+        for (int r = 0; r < R; r++)
+            store_d(d, i + r, jc, nc, dbuf[r]);
+        return false;
+    }
+
+    static int run(const packmat_field & f8,
+                   uint32_t              K,
+                   packmat_mat           d,
+                   packmat_mat           a,
+                   packmat_mat           b,
+                   void *                scratch,
+                   Poll &                p)
+    {
+        const uint32_t    m = a.nrows, k = a.ncols;
+        const uint64_t    n = cols(b.ncols);
+        const Arith<A, S> ar(f8, K);
+        Y * const         panel = static_cast<Y *>(scratch);
+        Y                 abuf[Ln::MR * KC];
+        uint64_t          dbuf[Ln::MR][NC / 8];
+        for (uint64_t jc = 0; jc < n; jc += NC) {
+            const uint32_t nc = n - jc < NC ? (uint32_t)(n - jc) : NC;
+            for (uint32_t pc = 0, kc = 0; pc < k; pc += kc) {
+                kc = k - pc < KC ? k - pc : KC;
+                pack(panel, b, pc, kc, jc, nc);
+                if (p.tick((uint64_t)kc * round_up(nc, NR) / CPW + 1))
+                    return PACKMAT_INTERRUPTED;
+                uint32_t i = 0;
+                for (; m - i >= (uint32_t)Ln::MR; i += Ln::MR)
+                    if (rows<Ln::MR>(ar, a, d, panel, abuf, dbuf, i, pc, kc,
+                                     jc, nc, p))
+                        return PACKMAT_INTERRUPTED;
+                for (; i < m; i++)
+                    if (rows<1>(ar, a, d, panel, abuf, dbuf, i, pc, kc, jc,
+                                nc, p))
+                        return PACKMAT_INTERRUPTED;
+            }
+        }
+        return PACKMAT_OK;
+    }
+};
+
+const uint32_t PkPanels::CPW;
+const uint32_t PkPanels::KC;
+const uint32_t PkPanels::NC;
 
 /****************************************************************************
 **
@@ -1093,9 +1319,6 @@ struct Elim {
 template <class T, LaneBits BITS>
 const uint32_t Elim<T, BITS>::CPW;
 
-// Below this many rows or columns the generic code is faster (Mac)
-const uint32_t LANE_ELIM_MIN = 12;
-
 // Rows of m (and t) start at words, and m is not small
 template <class T>
 bool lane_rows(packmat_mat m, const packmat_mat * t)
@@ -1295,6 +1518,24 @@ int lane_invert(packmat_mat  m,
     default:
         return invert_bits<uint16_t, LANES64>(m, perm, poll, data);
     }
+}
+
+size_t pk_lane_mul_scratch(uint32_t k, uint32_t n)
+{
+    return PkPanels::bytes(k, n);
+}
+
+int pk_lane_product(const packmat_field & f8,
+                    packmat_mat           d,
+                    packmat_mat           a,
+                    packmat_mat           b,
+                    void *                scratch,
+                    Poll &                p)
+{
+    const LanePlan plan = lane_plan<uint8_t>(f8);
+    PACKMAT_ASSERT(plan.bits == LANES16);
+    PACKMAT_ASSERT(blocked(a.nrows, a.ncols, b.ncols));
+    return PkPanels::run(f8, plan.K, d, a, b, scratch, p);
 }
 
 template size_t lane_mul_scratch<uint8_t>(const packmat_field &,

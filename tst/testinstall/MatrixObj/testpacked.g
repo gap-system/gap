@@ -38,6 +38,10 @@ PackedTestDims := function( R )
     Append( dims, [ [ 9, 1 ], [ 9, 2 ], [ 9, 3 ], [ 5, 4 ], [ 3, 8 ],
                     [ 3, 9 ], [ 2, 17 ] ] );
   fi;
+  if Size( R ) in [ 5, 7 ] then
+    # cells of 4 bits: rows share words up to 8 columns
+    Append( dims, [ [ 9, 5 ], [ 2, 16 ], [ 2, 32 ], [ 2, 33 ] ] );
+  fi;
   return dims;
 end;
 

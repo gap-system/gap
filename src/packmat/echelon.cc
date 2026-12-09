@@ -172,13 +172,29 @@ matrix_bytes(const packmat_field * f, uint32_t nrows, uint32_t ncols)
     return (size_t)layout_words(f->cpw, nrows, ncols) * sizeof(uint64_t);
 }
 
-// A copy of a at the start of scratch, which has matrix_bytes of a
-static packmat_mat copy_to_scratch(packmat_mat a, void * scratch)
+// The context of the working copy of rank, determinant and inverse of an
+// nrows x ncols matrix over f: f, or the one the kind writes to *w
+static const packmat_field * work_field(const packmat_field * f,
+                                        uint32_t              nrows,
+                                        uint32_t              ncols,
+                                        packmat_field *       w)
+{
+    const Ops & op = ops(f);
+    return op.work_field && op.work_field(f, nrows, ncols, w) ? w : f;
+}
+
+// The working copy of a in context wf at the start of scratch, which has
+// matrix_bytes of it
+static packmat_mat
+work_copy(packmat_mat a, const packmat_field * wf, void * scratch)
 {
     const packmat_mat s = packmat_mat_view(
-        a.f, static_cast<uint64_t *>(scratch), a.nrows, a.ncols);
+        wf, static_cast<uint64_t *>(scratch), a.nrows, a.ncols);
     PACKMAT_ASSERT(disjoint(s, a));
-    packmat_copy(s, a);
+    if (wf == a.f)
+        packmat_copy(s, a);
+    else
+        ops(a.f).to_work(s, a);
     return s;
 }
 
@@ -218,11 +234,15 @@ int packmat_echelon(packmat_mat   m,
                             data);
 }
 
+// Rank and determinant eliminate in the working copy of a, the inverse
+// in dst, or in the working copy if it is of another kind
 size_t
 packmat_rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
-    return matrix_bytes(f, nrows, ncols) +
-           ops(f).echelon_scratch(f, nrows, ncols);
+    packmat_field               w;
+    const packmat_field * const wf = work_field(f, nrows, ncols, &w);
+    return matrix_bytes(wf, nrows, ncols) +
+           ops(wf).echelon_scratch(wf, nrows, ncols);
 }
 
 int packmat_rank(packmat_mat  a,
@@ -231,15 +251,19 @@ int packmat_rank(packmat_mat  a,
                  packmat_poll poll,
                  void *       data)
 {
-    const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
-    return ops(a.f).echelon(copy_to_scratch(a, scratch), 0,
-                            ECHELON_STOP_ANYWHERE, 0, rank, 0,
-                            after(scratch, bytes), poll, data);
+    packmat_field               w;
+    const packmat_field * const wf = work_field(a.f, a.nrows, a.ncols, &w);
+    const size_t                bytes = matrix_bytes(wf, a.nrows, a.ncols);
+    return ops(wf).echelon(work_copy(a, wf, scratch), 0,
+                           ECHELON_STOP_ANYWHERE, 0, rank, 0,
+                           after(scratch, bytes), poll, data);
 }
 
 size_t packmat_determinant_scratch(const packmat_field * f, uint32_t n)
 {
-    return matrix_bytes(f, n, n) + ops(f).echelon_scratch(f, n, n);
+    packmat_field               w;
+    const packmat_field * const wf = work_field(f, n, n, &w);
+    return matrix_bytes(wf, n, n) + ops(wf).echelon_scratch(wf, n, n);
 }
 
 int packmat_determinant(packmat_mat  a,
@@ -249,11 +273,13 @@ int packmat_determinant(packmat_mat  a,
                         void *       data)
 {
     PACKMAT_ASSERT(a.nrows == a.ncols);
-    const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
-    const int    res =
-        ops(a.f).echelon(copy_to_scratch(a, scratch), 0,
-                         ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE, 0, 0,
-                         det, after(scratch, bytes), poll, data);
+    packmat_field               w;
+    const packmat_field * const wf = work_field(a.f, a.nrows, a.ncols, &w);
+    const size_t                bytes = matrix_bytes(wf, a.nrows, a.ncols);
+    const int                   res =
+        ops(wf).echelon(work_copy(a, wf, scratch), 0,
+                        ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE, 0, 0,
+                        det, after(scratch, bytes), poll, data);
     if (res != PACKMAT_SINGULAR)
         return res;
     *det = 0;
@@ -262,7 +288,10 @@ int packmat_determinant(packmat_mat  a,
 
 size_t packmat_inverse_scratch(const packmat_field * f, uint32_t n)
 {
-    return perm_bytes(n) + ops(f).invert_scratch(f, n);
+    packmat_field               w;
+    const packmat_field * const wf = work_field(f, n, n, &w);
+    return perm_bytes(n) + (wf == f ? 0 : matrix_bytes(wf, n, n)) +
+           ops(wf).invert_scratch(wf, n);
 }
 
 int packmat_inverse(packmat_mat  dst,
@@ -274,8 +303,18 @@ int packmat_inverse(packmat_mat  dst,
     PACKMAT_ASSERT(a.nrows == a.ncols && same_shape(dst, a));
     PACKMAT_ASSERT(disjoint(dst, a));
     packmat_copy(dst, a);
-    return ops(a.f).invert(dst, static_cast<uint32_t *>(scratch),
-                           after(scratch, perm_bytes(a.nrows)), poll, data);
+    uint32_t * const            perm = static_cast<uint32_t *>(scratch);
+    void * const                rest = after(scratch, perm_bytes(a.nrows));
+    packmat_field               w;
+    const packmat_field * const wf = work_field(a.f, a.nrows, a.ncols, &w);
+    if (wf == a.f)
+        return ops(a.f).invert(dst, perm, rest, poll, data);
+    const packmat_mat c = work_copy(a, wf, rest);
+    const int         st = ops(wf).invert(
+        c, perm, after(rest, matrix_bytes(wf, a.nrows, a.ncols)), poll, data);
+    if (st == PACKMAT_OK)
+        ops(a.f).from_work(dst, c);
+    return st;
 }
 
 }    // extern "C"

@@ -15,18 +15,21 @@
 using namespace packmat;
 
 // Bits per cell, by kind
-static const uint32_t KIND_BITS[PACKMAT_NUM_KINDS] = { 1, 64, 8, 16, 32 };
+static const uint32_t KIND_BITS[PACKMAT_NUM_KINDS] = { 1, 64, 8, 16, 32, 4 };
 
 // Rank entries are uint16_t
 static const uint64_t MAX_RANKED_N = (uint64_t)1 << 16;
 
-// A narrow kind holds residues up to 2^bits - 1, so n <= 2^bits
+// A narrow kind holds residues up to 2^bits - 1, so n <= 2^bits; PK holds
+// p = 5 and 7
 static int valid(int kind, uint64_t n, int ranked)
 {
     if (kind < 0 || kind >= PACKMAT_NUM_KINDS)
         return 0;
     if (n < 2 || (kind == PACKMAT_GF2 && n != 2))
         return 0;
+    if (kind == PACKMAT_PK)
+        return n == 5 || n == 7;
     const uint32_t bits = KIND_BITS[kind];
     if (kind != PACKMAT_GF2 && bits < 64 && n > (uint64_t)1 << bits)
         return 0;
@@ -88,6 +91,8 @@ int packmat_choose_kind(uint64_t n, uint32_t degree)
         return PACKMAT_NO_KIND;
     if (n == 2)
         return PACKMAT_GF2;
+    if (n == 5 || n == 7)
+        return PACKMAT_PK;
     if (n <= (uint64_t)1 << 8)
         return PACKMAT_M8;
     if (n <= (uint64_t)1 << 16)

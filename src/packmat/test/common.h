@@ -82,7 +82,7 @@ static const size_t NUM_MODULI = sizeof(MODULI) / sizeof(MODULI[0]);
 
 // Moduli of the narrow kinds: each power of two that a kind holds, the
 // next power below and the largest prime below it, primes and composites
-// in between, and small n in the wider kinds
+// in between, and small n in the wider kinds; PK's two primes
 struct KindModulus {
     int      kind;
     uint64_t n;
@@ -102,6 +102,7 @@ static const KindModulus NARROW[] = {
     { PACKMAT_M32, 1ull << 28 },    { PACKMAT_M32, (1ull << 28) + 1 },
     { PACKMAT_M32, 2147483659ull }, { PACKMAT_M32, 4294967291ull },
     { PACKMAT_M32, 4294967295ull }, { PACKMAT_M32, 1ull << 32 },
+    { PACKMAT_PK, 5 },              { PACKMAT_PK, 7 },
 };
 // clang-format on
 static const size_t NUM_NARROW = sizeof(NARROW) / sizeof(NARROW[0]);

@@ -464,6 +464,10 @@ PackedOpsDims := function( R )
     # rows share words up to 4, 2 or 1 columns
     Append( dims, [ [ 9, 1 ], [ 9, 2 ], [ 9, 3 ], [ 5, 4 ], [ 3, 9 ] ] );
   fi;
+  if Size( R ) in [ 5, 7 ] then
+    # cells of 4 bits: rows share words up to 8 columns
+    Append( dims, [ [ 5, 8 ], [ 2, 16 ], [ 2, 17 ], [ 2, 33 ] ] );
+  fi;
   return dims;
 end;
 
@@ -472,6 +476,8 @@ PackedOpsProductCols := function( R )
   if Size( R ) = 2 then
     # one row of the product per word, or rows of 2 or 3 words
     return [ 0, 1, 3, 33, 64, 65, 130 ];
+  elif Size( R ) in [ 5, 7 ] then
+    return [ 0, 1, 2, 3, 4, 8, 9, 16, 17 ];
   fi;
   return [ 0, 1, 2, 3, 4, 9 ];
 end;

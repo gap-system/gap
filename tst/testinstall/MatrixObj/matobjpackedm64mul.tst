@@ -13,7 +13,7 @@ gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpackedops.g" );
 # and 64 bits) at its top.
 #
 gap> rs := RandomSource( IsMersenneTwister, 1 );;
-gap> rings := [ GF(3), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^31)),
+gap> rings := [ GF(3), GF(5), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^31)),
 >    GF(NextPrimeInt(2^61)), GF(NextPrimeInt(2^63)), GF(2^64 - 59),
 >    Integers mod 6, Integers mod (2^64 - 1), Integers mod 2^28,
 >    Integers mod (2^28 + 1), Integers mod 2^32, Integers mod (2^32 + 1),
@@ -80,8 +80,8 @@ true
 #
 # Scratch: none for small products, few rows or columns, or vectors; a
 # panel of at most 256 x 124 entries otherwise, of 32-bit cells for
-# n <= 2^32, with a row of pair sums for 2^32 < n < 2^63. GF(7) (M8) takes
-# a panel of bytes, up to 1024 rows and 128 columns.
+# n <= 2^32, with a row of pair sums for 2^32 < n < 2^63. GF(7) (PK) takes
+# M8's panel of bytes, up to 1024 rows and 128 columns.
 #
 #@if GAPInfo.KernelInfo.GC = "GASMAN"
 gap> MulAlloc := function( A, B )
@@ -139,7 +139,7 @@ gap> GcInside := function( gap, scratch, want )
 >      l[100000] := 1;
 >      return [ gcs > 0, Number( l ), res = want ];
 >    end;;
-gap> ForAll( [ GF(7), GF(251), GF(4093), GF(65521), GF(NextPrimeInt(2^31)),
+gap> ForAll( [ GF(5), GF(7), GF(251), GF(4093), GF(65521), GF(NextPrimeInt(2^31)),
 >              GF(NextPrimeInt(2^61)), GF(2^64 - 59) ], function( R )
 >      P := RandomMatrix( IsPackedMatrixRep, R, 3000, 20 );
 >      Q := RandomMatrix( IsPackedMatrixRep, R, 20, 124 );

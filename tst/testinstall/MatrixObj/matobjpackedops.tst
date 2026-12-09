@@ -11,6 +11,10 @@ gap> PackedOpsRing( GF(2), 1 );
 true
 gap> PackedOpsRing( GF(3), 1 );
 true
+gap> PackedOpsRing( GF(5), 1 );
+true
+gap> PackedOpsRing( GF(5), 2 : uniform );
+true
 gap> PackedOpsRing( GF(7), 1 );
 true
 gap> PackedOpsRing( GF(7), 2 : uniform );

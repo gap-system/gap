@@ -80,19 +80,19 @@ static void gf2_matrix(void)
     free(f);
 }
 
-// Z/7Z: one residue per byte, 8 per word, row-major. Rows of 2 entries
-// share a word, so a 2 x 2 matrix is one word with row i in bytes 2i and
-// 2i + 1.
+// Z/7Z: one residue per 4 bits, whose top bit stays zero, 16 per word,
+// row-major. Rows of 2 entries share a word, so a 2 x 2 matrix is one word
+// with row i in cells 2i and 2i + 1.
 static void zmod7_matrices(void)
 {
     packmat_field * f = new_field(7, 0);
-    CHECK(f->kind == PACKMAT_M8 && f->bits == 8 && f->cpw == 8);
+    CHECK(f->kind == PACKMAT_PK && f->bits == 4 && f->cpw == 16);
 
     const packmat_mat a = new_matrix(f, 2, 2);
     const packmat_mat b = new_matrix(f, 2, 2);
     packmat_identity(a);
     CHECK(packmat_matrix_words(f, 2, 2) == 1);
-    CHECK(a.w[0] == 0x01000001);    // bytes 0 and 3
+    CHECK(a.w[0] == 0x1001);    // cells 0 and 3
     CHECK(packmat_is_identity(a));
 
     packmat_copy(b, a);
@@ -210,11 +210,11 @@ static void zmod7_rows(void)
     CHECK(packmat_mat_get(p, 1, 0) == 3 && packmat_mat_get(p, 1, 1) == 1);
 
     // scale a vector so that its first nonzero entry is 1: times 1/3 = 5.
-    // [0, 3, 6] is one word, entry i in byte i.
-    uint64_t          w = 0x060300;
+    // [0, 3, 6] is one word, entry i in cell i.
+    uint64_t          w = 0x630;
     const packmat_mat v = packmat_vec_view(f, &w, 3);
     CHECK(packmat_vec_normalize(v) == PACKMAT_OK);
-    CHECK(w == 0x020100);
+    CHECK(w == 0x210);
 
     free(m.w);
     free(c.w);

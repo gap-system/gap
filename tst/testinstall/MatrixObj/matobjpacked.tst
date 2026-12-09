@@ -13,6 +13,10 @@ gap> PackedTestRing( GF(2), 2 );
 true
 gap> PackedTestRing( GF(3), 1 );
 true
+gap> PackedTestRing( GF(5), 1 );
+true
+gap> PackedTestRing( GF(5), 2 );
+true
 gap> PackedTestRing( GF(7), 1 );
 true
 gap> PackedTestRing( GF(7), 2 );
@@ -44,6 +48,8 @@ true
 
 # Uniform entries, so that GAP's order of FFEs by log, not by residue,
 # decides many comparisons
+gap> PackedTestRing( GF(5), 3 : uniform );
+true
 gap> PackedTestRing( GF(7), 3 : uniform );
 true
 gap> PackedTestRing( GF(257), 3 : uniform );
@@ -51,8 +57,21 @@ true
 gap> PackedTestRing( GF(65521), 3 : uniform );
 true
 
+# GF(5) and GF(7) take cells of 4 bits (PK), 16 a word: a row of 20
+# entries takes 2 words, one of 16 entries 1. Integers mod 5, a domain
+# equal to GF(5), packs alike.
+gap> ForAll( [ GF(5), GF(7), Integers mod 5 ], R ->
+>      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, R, 20, 20 ) ) =
+>      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, R, 20, 16 ) ) + 20 * 8 );
+true
+gap> L := List( [ 1 .. 20 ], i -> List( [ 1 .. 20 ], j -> Z(5)^(i * j) ) );;
+gap> M := Matrix( IsPackedMatrixRep, Integers mod 5, L );;
+gap> N := Matrix( IsPackedMatrixRep, GF(5), L );;
+gap> Unpack( M ) = L and Unpack( N ) = L and Unpack( M * M ) = Unpack( N * N );
+true
+
 # Collections between entry conversions move the bags under construction
-gap> ForAll( [ GF(2), GF(7), GF(NextPrimeInt(2^63)), Integers mod 6 ],
+gap> ForAll( [ GF(2), GF(5), GF(7), GF(NextPrimeInt(2^63)), Integers mod 6 ],
 >            R -> PackedTestGC( R, 1 ) );
 true
 

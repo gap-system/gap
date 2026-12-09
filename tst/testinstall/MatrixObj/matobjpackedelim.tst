@@ -98,7 +98,7 @@ gap> CheckRing := function( R, seed )
 >   od;
 >   return true;
 > end;;
-gap> ForAll( [ GF(2), GF(3), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^61)),
+gap> ForAll( [ GF(2), GF(3), GF(5), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2^61)),
 >              GF(NextPrimeInt(2^63)), GF(2^64 - 59), Integers mod 7,
 >              Integers mod 65537, Integers mod NextPrimeInt(2^32),
 >              GF(251), GF(4294967291) ],
@@ -228,7 +228,7 @@ gap> GcInside := function( f, n, F )
 >      return [ gcs > 0, Number( l ), res ];
 >    end;;
 gap> want := [ [ true, 1, 300 ], [ true, 1, true ], [ true, 1, true ] ];;
-gap> for R in [ GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59) ] do
+gap> for R in [ GF(5), GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59) ] do
 >      for i in [ 1 .. 3 ] do
 >        f := [ RankMat, DeterminantMat, InverseMutable ][i];
 >        res := GcInside( f, 300, R );
