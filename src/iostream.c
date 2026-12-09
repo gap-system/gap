@@ -1215,6 +1215,63 @@ static WinPipeStream WinStreams[MAX_PIPE_STREAMS];
 
 static UInt syWinQuoteArg(char * dst, UInt pos, const char * arg);
 
+// Start <prg> with command line <cmdline> in directory <dir>, attached to
+// the inheritable handles <in>, <out> and <err>, and store its handles in
+// <pi>. Unlike plain CreateProcess, the child inherits only these three:
+// any other inheritable handle, such as a file GAP has open, would stay
+// open, hence undeletable, for as long as the child runs.
+static BOOL syWinCreateProcess(const char *          prg,
+                               char *                cmdline,
+                               const char *          dir,
+                               HANDLE                in,
+                               HANDLE                out,
+                               HANDLE                err,
+                               DWORD                 flags,
+                               PROCESS_INFORMATION * pi)
+{
+    // the list must not contain duplicates, nor a missing standard error
+    HANDLE list[3];
+    int    n = 0;
+    list[n++] = in;
+    if (out != in)
+        list[n++] = out;
+    if (err != NULL && err != INVALID_HANDLE_VALUE && err != in && err != out)
+        list[n++] = err;
+
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = malloc(size);
+    if (attrs == NULL)
+        return FALSE;
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) {
+        free(attrs);
+        return FALSE;
+    }
+
+    BOOL ok =
+        UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                  list, n * sizeof(HANDLE), NULL, NULL);
+    if (ok) {
+        STARTUPINFOEXA si;
+        memset(&si, 0, sizeof(si));
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = in;
+        si.StartupInfo.hStdOutput = out;
+        si.StartupInfo.hStdError = err;
+        si.lpAttributeList = attrs;
+        ok = CreateProcessA(prg, cmdline, NULL, NULL, TRUE,
+                            flags | EXTENDED_STARTUPINFO_PRESENT, NULL, dir,
+                            &si.StartupInfo, pi);
+    }
+    // callers report failure by GetLastError
+    DWORD error = GetLastError();
+    DeleteProcThreadAttributeList(attrs);
+    free(attrs);
+    SetLastError(error);
+    return ok;
+}
+
 static UInt WinStreamCheck(Obj stream)
 {
     Int i = GetSmallInt("IOSTREAM", stream);
@@ -1228,7 +1285,6 @@ static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
     UInt                slot, i, len, pos;
     char *              cmdline;
     HANDLE              hInRead, hInWrite, hOutRead, hOutWrite;
-    STARTUPINFOA        si;
     PROCESS_INFORMATION pi;
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
 
@@ -1291,18 +1347,11 @@ static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
         return Fail;
     }
 
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = hInRead;
-    si.hStdOutput = hOutWrite;
-    si.hStdError = hErrWrite;
-
     // a new process group keeps the <ctr>-C typed into GAP's console from
     // reaching the child, as its own pty does on POSIX
-    BOOL ok = CreateProcessA(CONST_CSTR_STRING(prog), cmdline, NULL, NULL,
-                             TRUE, CREATE_NEW_PROCESS_GROUP, NULL,
-                             CONST_CSTR_STRING(dir), &si, &pi);
+    BOOL ok = syWinCreateProcess(CONST_CSTR_STRING(prog), cmdline,
+                                 CONST_CSTR_STRING(dir), hInRead, hOutWrite,
+                                 hErrWrite, CREATE_NEW_PROCESS_GROUP, &pi);
     free(cmdline);
     CloseHandle(hInRead);
     CloseHandle(hOutWrite);
@@ -1685,18 +1734,9 @@ SyExecuteProcess(Char * dir, Char * prg, Int in, Int out, Char * args[])
     SetHandleInformation(herr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
 
     if (hin != INVALID_HANDLE_VALUE && hout != INVALID_HANDLE_VALUE) {
-        STARTUPINFOA si;
         PROCESS_INFORMATION pi;
 
-        memset(&si, 0, sizeof(si));
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = hin;
-        si.hStdOutput = hout;
-        si.hStdError = herr;
-
-        if (CreateProcessA(prg, cmdline, NULL, NULL, TRUE, 0, NULL, dir,
-                           &si, &pi)) {
+        if (syWinCreateProcess(prg, cmdline, dir, hin, hout, herr, 0, &pi)) {
             DWORD code;
 
             // stop reading our own standard input while the child runs, and
