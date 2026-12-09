@@ -1,4 +1,4 @@
-#@local F, e, M, v, N, G, p, hc, A
+#@local F, e, M, v, N, G, p, hc, A, mat, d
 gap> START_TEST("meatauto.tst");
 
 #
@@ -52,6 +52,32 @@ gap> SortedList(List(hc, x -> Length(x.indices)));
 [ 1, 1, 2, 2, 3 ]
 gap> Union(List(hc, x -> x.indices));
 [ 1 .. 9 ]
+
+#
+# MTX.Indecomposition splits off simple summands before computing the
+# endomorphism ring, which for this module has dimension 9802
+#
+gap> F := GF(2);;
+gap> mat := IdentityMat(100, F);;
+gap> mat{[1,2]}{[1,2]} := [[0,1],[1,0]] * One(F);;
+gap> M := GModuleByMats([ImmutableMatrix(F, mat)], F);;
+gap> d := MTX.Indecomposition(M);;
+gap> Collected(List(d, x -> x[2].dimension));
+[ [ 1, 98 ], [ 2, 1 ] ]
+gap> RankMat(Concatenation(List(d, x -> x[1])));
+100
+gap> ForAll(d, x -> RankMat(Concatenation(x[1], x[1] * mat)) = Length(x[1]));
+true
+gap> SortedList(List(MTX.HomogeneousComponents(M), x -> Length(x.indices)));
+[ 1, 98 ]
+
+# a semisimple module
+gap> M := RegularModule(SymmetricGroup(4), GF(5))[2];;
+gap> d := MTX.Indecomposition(M);;
+gap> Collected(List(d, x -> x[2].dimension));
+[ [ 1, 2 ], [ 2, 2 ], [ 3, 6 ] ]
+gap> SortedList(List(MTX.HomogeneousComponents(M), x -> Length(x.indices)));
+[ 1, 1, 2, 3, 3 ]
 
 #
 # test some random effects

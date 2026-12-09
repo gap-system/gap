@@ -1063,12 +1063,83 @@ local proveIndecomposability, addnilpotent, n, F, zero, basis, enddim,
 end);
 
 
+# Split off the simple direct summands of <m>. A simple submodule is a
+# summand if and only if it meets rad(m) trivially, so simple submodules
+# chosen greedily to meet rad(m) and each other trivially span a sum C of
+# simple summands that complements soc(m) meet rad(m) in soc(m). A
+# complement of C is the annihilator D of a complement X of the annihilator
+# of C in the socle of the dual module, chosen likewise; as X lies in the
+# socle, D contains rad(m), so it has no simple summands. Return the
+# summands as pairs of a basis and a module, or fail if there are none.
+BindGlobal("SMTX_SplitSimpleSummands", function(m)
+local F, dual, cf, homs, dhoms, rad, mb, simples, cperp, xdim, x, h, i;
+
+  F:=m.field;
+  dual:=SMTX.DualModule(m);
+  cf:=List(SMTX.CollectedFactors(m), x -> x[1]);
+  homs:=List(cf, T -> SMTX.SimpleSubmoduleHoms(T, m));
+  dhoms:=List(cf, T -> SMTX.SimpleSubmoduleHoms(SMTX.DualModule(T), dual));
+
+  # simple submodules meeting rad(m), which is the annihilator of the
+  # socle of the dual, and each other trivially
+  rad:=SMTX.DualizedBasis(dual, Concatenation(Concatenation(dhoms)));
+  mb:=MutableBasis(F, rad,
+          ImmutableVector(F, ListWithIdenticalEntries(m.dimension, Zero(F))));
+  simples:=[];
+  for i in [1..Length(cf)] do
+    for h in homs[i] do
+      if not IsContainedInSpan(mb, h[1]) then
+        Add(simples, [h, i]);
+        for x in h do
+          CloseMutableBasis(mb, x);
+        od;
+      fi;
+    od;
+  od;
+  if simples = [] then
+    return fail;
+  fi;
+
+  # the complement, from the socle of the dual
+  x:=Concatenation(List(simples, s -> s[1]));
+  xdim:=Length(x);
+  cperp:=SMTX.DualizedBasis(m, x);
+  if Length(cperp) > 0 then
+    mb:=MutableBasis(F, cperp);
+    x:=[];
+    for h in Concatenation(dhoms) do
+      if Length(x) = xdim then
+        break;
+      fi;
+      if not IsContainedInSpan(mb, h[1]) then
+        Append(x, h);
+        for i in h do
+          CloseMutableBasis(mb, i);
+        od;
+      fi;
+    od;
+  fi;
+
+  simples:=List(simples, s -> [s[1], ShallowCopy(cf[s[2]])]);
+  if Length(cperp) > 0 then
+    x:=SMTX.DualizedBasis(dual, x);
+    Add(simples, [x, SMTX.InducedActionSubmodule(m, x)]);
+  fi;
+  return simples;
+end);
+
 BindGlobal("SMTX_Indecomposition",function(m)
 local n, F, stack, i, d, d2, md, b, binv, endo, sel, e1, e2;
   if not IsBound(m.indecomposition) then
     n:=m.dimension;
     F:=m.field;
-    stack:=[[IdentityMat(n,F),m]];
+    stack:=fail;
+    if not SMTX.IsZeroGens(m) and not MTX.IsIrreducible(m) then
+      stack:=SMTX_SplitSimpleSummands(m);
+    fi;
+    if stack = fail then
+      stack:=[[IdentityMat(n,F),m]];
+    fi;
     i:=1;
     while i<=Length(stack) do
       d:=ProperModuleDecomp(stack[i][2]);
