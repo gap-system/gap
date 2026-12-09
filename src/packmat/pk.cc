@@ -232,8 +232,10 @@ int PkRows::first_nonzero(const uint64_t * a,
         const size_t e = words - k > POLL_WORK ? k + POLL_WORK : words;
         for (size_t t = k; t < e; t++) {
             if (a[t]) {
+                if (p.tick(t + 1 - k))
+                    return PACKMAT_INTERRUPTED;
                 *pos = (uint32_t)(t * CPW + ctz64(a[t]) / K::B);
-                return p.tick(t + 1 - k) ? PACKMAT_INTERRUPTED : PACKMAT_OK;
+                return PACKMAT_OK;
             }
         }
         if (p.tick(e - k))
@@ -251,7 +253,8 @@ int PkRows::weight(const uint64_t * a, uint32_t cells, uint64_t * n, Poll & p)
         for (size_t k = k0; k < k1; k++)
             w += popcount64(K::nonzero_guards(a[k]));
     });
-    *n = w;
+    if (st == PACKMAT_OK)
+        *n = w;
     return st;
 }
 

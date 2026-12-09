@@ -190,13 +190,13 @@ struct PkRows {
                       const Scalar &        c,
                       Poll &                p);
 
-    // *pos = the first nonzero cell, or cells
+    // *pos = the first nonzero cell, or cells; unchanged after a stop
     static int first_nonzero(const uint64_t * a,
                              uint32_t         cells,
                              uint32_t *       pos,
                              Poll &           p);
 
-    // *n = the number of nonzero cells
+    // *n = the number of nonzero cells; unchanged after a stop
     static int
     weight(const uint64_t * a, uint32_t cells, uint64_t * n, Poll & p);
 

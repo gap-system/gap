@@ -10,9 +10,9 @@
 **  Unit tests of the PK word arithmetic (pk.h, pk.cc) for p = 5 and 7:
 **  each pass word for word against M8 over the same p, with every cell
 **  value (and pair, and scalar) at every cell position, and random cells;
-**  rows ending inside a word; guard bits; the word primitives against
-**  cells; poll counts against 2^16 words per poll, and a stop at every
-**  poll.
+**  rows ending inside a word; operands aliased; guard bits; the word
+**  primitives against cells; polls against a model, with work carried in
+**  and a stop at every poll.
 */
 
 #include "common.h"
@@ -132,28 +132,26 @@ struct Prime {
     **  Passes against M8
     */
 
-    // a op b and a op= b for each binary pass, both operand orders aliased
+    // a op b for each binary pass, with d, a and b distinct, d = a, d = b,
+    // a = b and d = a = b
     void binary(const vector<uint64_t> & xa, const vector<uint64_t> & xb)
     {
         for (int op = 0; op < 2; op++) {
-            for (int alias = 0; alias < 3; alias++) {
-                Row              a(*this, xa), b(*this, xb), d(*this, xa);
-                Poll             q(0, 0);
-                uint64_t *       dw = alias == 1 ? a.w.data() : d.w.data();
-                const uint64_t * bw = b.w.data();
-                if (alias == 2)
-                    dw = b.w.data();
-                Row &       dm = alias == 1 ? a : alias == 2 ? b : d;
-                packmat_mat dv = dm.vec(*this);
+            for (int alias = 0; alias < 5; alias++) {
+                Row   a(*this, xa), b(*this, xb), d(*this, xa);
+                Row & dm = alias == 1 || alias == 4 ? a : alias == 2 ? b : d;
+                Row & bm = alias >= 3 ? a : b;
+                Poll  q(0, 0);
+                uint64_t * dw = dm.w.data();
                 if (op == 0) {
-                    CHECK(R::add(f, dw, a.w.data(), bw, a.len(), q) ==
-                          PACKMAT_OK);
-                    packmat_add(dv, a.vec(*this), b.vec(*this));
+                    CHECK(R::add(f, dw, a.w.data(), bm.w.data(), a.len(),
+                                 q) == PACKMAT_OK);
+                    packmat_add(dm.vec(*this), a.vec(*this), bm.vec(*this));
                 }
                 else {
-                    CHECK(R::sub(f, dw, a.w.data(), bw, a.len(), q) ==
-                          PACKMAT_OK);
-                    packmat_sub(dv, a.vec(*this), b.vec(*this));
+                    CHECK(R::sub(f, dw, a.w.data(), bm.w.data(), a.len(),
+                                 q) == PACKMAT_OK);
+                    packmat_sub(dm.vec(*this), a.vec(*this), bm.vec(*this));
                 }
                 CHECK(dm.agrees(*this));
             }
@@ -354,68 +352,146 @@ struct Prime {
 
     /************************************************************************
     **
-    **  Polls: a pass over W words polls after every 2^16 of them, not at
-    **  its end, so floor(W / 2^16) times; a stop at poll k leaves the words
-    **  from k 2^16 on unchanged
+    **  Polls, against a model of the contract: a pass over W words ticks
+    **  each run of 2^16 words, the last one shorter, after it (a row of no
+    **  words ticks 0 once); a scan ticks its runs up to the word it finds.
+    **  A Poll calls back once its work reaches 2^16, which drops the rest.
+    **  A stop leaves the words after the run that ticked unchanged.
     */
+
+    struct Model {
+        unsigned long calls;
+        uint64_t      work;       // left in the Poll
+        size_t        reached;    // words of the runs that ticked
+        bool          stopped;
+    };
+
+    static Model
+    simulate(const vector<size_t> & ticks, uint64_t work, unsigned long stop)
+    {
+        Model m = { 0, work, 0, false };
+        for (size_t t = 0; t < ticks.size() && !m.stopped; t++) {
+            m.reached += ticks[t];
+            m.work += ticks[t];
+            if (m.work >= POLL_WORK) {
+                m.work = 0;
+                m.stopped = ++m.calls == stop;
+            }
+        }
+        return m;
+    }
+
+    // The runs of a pass over W words, or of a scan that finds word hit
+    static vector<size_t> ticks_of(size_t W, size_t hit)
+    {
+        const size_t   P = POLL_WORK;
+        const size_t   end = hit < W ? hit + 1 : W;
+        vector<size_t> t(end / P, P);
+        if (end % P != 0 || end == 0)
+            t.push_back(end % P);
+        return t;
+    }
 
     void polls()
     {
         snprintf(where, sizeof(where), "PK polls, p = %llu",
                  (unsigned long long)p);
-        const size_t   P = POLL_WORK, words = 3 * P + 5;
-        const uint32_t cells = (uint32_t)(words * CPW - CPW / 2);
-        Buf            a(words), b(words), d(words), z(words);
-        Buf            u(pk_words(8, cells)), m(pk_words(8, cells));
-        for (size_t k = 0; k < words; k++) {
-            a.data()[k] = random_word();
-            b.data()[k] = random_word();
+        const size_t   P = POLL_WORK, MAXW = 3 * P + 5;
+        const size_t   Ws[] = { 0, 1, P - 1, P, P + 1, 2 * P, MAXW };
+        const uint64_t carried[] = { 0, 1, P - 1 };
+        const Scalar   c = K::scalar(f, p / 2);    // t = 2 for 5, 3 for 7
+        Buf            a(MAXW), b(MAXW), d(MAXW), z(MAXW);
+        Buf            u(2 * MAXW), m(2 * MAXW);
+        for (size_t k = 0; k < MAXW; k++)
             z.data()[k] = 0;
-        }
-        // the cells past `cells` are zero
-        const uint64_t last = ((uint64_t)1 << (B * (CPW - CPW / 2))) - 1;
-        a.data()[words - 1] &= last;
-        b.data()[words - 1] &= last;
-        Polls pc0 = { 0, 0 };
-        Poll  q0(count_poll, &pc0);
-        CHECK(R::unpack_m8(m.data(), a.data(), cells, q0) == PACKMAT_OK);
-        // t = 3 for p = 7, 2 for p = 5
-        const Scalar c = K::scalar(f, p / 2);
 
-        // the result word k of each pass
-        auto want = [&](int op, size_t k) -> uint64_t {
-            const uint64_t x = a.data()[k], y = b.data()[k];
-            switch (op) {
-            case 0:
-                return K::add(f, x, y);
-            case 1:
-                return K::sub(f, x, y);
-            case 2:
-                return K::neg(f, x);
-            case 3:
-                return K::mul(f, x, c);
-            case 4:
-                return K::addmul(f, y, x, c);
-            default:
-                return x;
+        for (size_t iw = 0; iw < sizeof(Ws) / sizeof(Ws[0]); iw++) {
+            for (int tail = 0; tail < 2; tail++) {
+                const size_t W = Ws[iw];
+                if (W == 0 && tail)
+                    continue;
+                // rows end a word, or one cell into it
+                const uint32_t cells =
+                    (uint32_t)(tail ? (W - 1) * CPW + 1 : W * CPW);
+                const size_t mwords = pk_words(8, cells);
+                for (size_t k = 0; k < W; k++) {
+                    a.data()[k] = random_word();
+                    b.data()[k] = random_word();
+                }
+                if (tail) {
+                    a.data()[W - 1] &= K::MASK;
+                    b.data()[W - 1] &= K::MASK;
+                }
+                Poll q0(0, 0);
+                CHECK(R::unpack_m8(m.data(), a.data(), cells, q0) ==
+                      PACKMAT_OK);
+                for (int op = 0; op < 9; op++)
+                    for (size_t ic = 0; ic < 3; ic++)
+                        poll_case(op, W, cells, mwords, carried[ic], c, a, b,
+                                  d, z, u, m);
             }
-        };
+        }
+        CHECK(a.guards_ok() && b.guards_ok() && d.guards_ok() &&
+              u.guards_ok() && m.guards_ok() && z.guards_ok());
+    }
 
-        for (int op = 0; op < 9; op++) {
-            for (unsigned long stop = 0; stop <= 3; stop++) {
-                Polls pc = { 0, stop };
-                Poll  q(count_poll, &pc);
-                for (size_t k = 0; k < words; k++)
+    // The result word k of the arithmetic passes
+    uint64_t want(int op, uint64_t x, uint64_t y, const Scalar & c) const
+    {
+        switch (op) {
+        case 0:
+            return K::add(f, x, y);
+        case 1:
+            return K::sub(f, x, y);
+        case 2:
+            return K::neg(f, x);
+        case 3:
+            return K::mul(f, x, c);
+        default:
+            return K::addmul(f, y, x, c);
+        }
+    }
+
+    // Pass op over a row of W words with `work` carried into the Poll, with
+    // a stop at every callback; first_nonzero (op 5) for several positions
+    void poll_case(int            op,
+                   size_t         W,
+                   uint32_t       cells,
+                   size_t         mwords,
+                   uint64_t       work,
+                   const Scalar & c,
+                   Buf &          a,
+                   Buf &          b,
+                   Buf &          d,
+                   Buf &          z,
+                   Buf &          u,
+                   Buf &          m)
+    {
+        const size_t P = POLL_WORK;
+        const size_t hits[] = { 0, P - 2, P - 1, P, 2 * P - 1, W - 1, W };
+        const size_t nhits = op == 5 ? sizeof(hits) / sizeof(hits[0]) : 1;
+        for (size_t ih = 0; ih < nhits; ih++) {
+            const size_t hit = op == 5 ? hits[ih] : W;
+            if (hit > W)
+                continue;
+            const vector<size_t> ticks = ticks_of(W, hit);
+            const unsigned long  total = simulate(ticks, work, 0).calls;
+            for (unsigned long stop = 0; stop <= total; stop++) {
+                const Model M = simulate(ticks, work, stop);
+                Polls       pc = { 0, stop };
+                Poll        q(count_poll, &pc);
+                q.work = work;
+                for (size_t k = 0; k < W; k++)
                     d.data()[k] = op == 4 ? b.data()[k] : SENTINEL;
-                for (size_t k = 0; k < u.words; k++)
+                for (size_t k = 0; k < mwords; k++)
                     u.data()[k] = SENTINEL;
-                // first_nonzero: zero before word `hit`, which ends the
-                // first run of P words for stop 1, so 1 or 2 polls
-                const size_t  hit = stop == 1 ? P - 1 : 2 * P + 7;
-                unsigned long polls = op != 5 ? 3 : stop == 1 ? 1 : 2;
-                int           st = -1;
-                uint32_t      pos = 0;
-                uint64_t      n = 0;
+                // a nonzero cell 1, or cell 0 in the last word of a tail
+                const unsigned cz = hit + 1 == W && cells % CPW == 1 ? 0 : 1;
+                if (hit < W)
+                    z.data()[hit] = (uint64_t)1 << (cz * B);
+                uint32_t pos = ~0u;
+                uint64_t n = SENTINEL;
+                int      st;
                 switch (op) {
                 case 0:
                     st = R::add(f, d.data(), a.data(), b.data(), cells, q);
@@ -433,18 +509,7 @@ struct Prime {
                     st = R::addmul(f, d.data(), a.data(), cells, c, q);
                     break;
                 case 5:
-                    z.data()[hit] = (uint64_t)1 << B;
                     st = R::first_nonzero(z.data(), cells, &pos, q);
-                    z.data()[hit] = 0;
-                    if (stop == 0) {
-                        // an all-zero row is scanned to its end
-                        Polls    pz = { 0, 0 };
-                        Poll     qz(count_poll, &pz);
-                        uint32_t none = 0;
-                        CHECK(R::first_nonzero(z.data(), cells, &none, qz) ==
-                                  PACKMAT_OK &&
-                              none == cells && pz.calls == 3);
-                    }
                     break;
                 case 6:
                     st = R::weight(a.data(), cells, &n, q);
@@ -456,41 +521,44 @@ struct Prime {
                     st = R::pack_m8(d.data(), m.data(), cells, q);
                     break;
                 }
-                if (stop == 0 || stop > polls) {
-                    CHECK(st == PACKMAT_OK && pc.calls == polls);
-                    if (op == 5)
-                        CHECK(pos == hit * CPW + 1);
-                    if (op == 6) {
-                        uint64_t w = 0;
-                        for (size_t k = 0; k < words; k++)
-                            w += popcount64(K::nonzero_guards(a.data()[k]));
-                        CHECK(n == w);
-                    }
-                    if (op == 7)
-                        CHECK(memcmp(u.data(), m.data(),
-                                     u.words * sizeof(uint64_t)) == 0);
-                    if (op <= 4 || op == 8) {
-                        bool ok = true;
-                        for (size_t k = 0; k < words; k++)
-                            ok = ok && d.data()[k] == want(op, k);
-                        CHECK(ok);
-                    }
-                    continue;
+                if (hit < W)
+                    z.data()[hit] = 0;
+
+                CHECK(st == (M.stopped ? PACKMAT_INTERRUPTED : PACKMAT_OK));
+                CHECK(pc.calls == M.calls && q.work == M.work);
+                const size_t done = M.stopped ? M.reached : W;
+                bool         ok = true;
+                for (size_t k = 0; op <= 4 && k < W; k++) {
+                    const uint64_t x = a.data()[k], y = b.data()[k];
+                    const uint64_t old = op == 4 ? y : SENTINEL;
+                    ok = ok &&
+                         d.data()[k] == (k < done ? want(op, x, y, c) : old);
                 }
-                CHECK(st == PACKMAT_INTERRUPTED && pc.calls == stop);
-                const size_t done = stop * P;
-                if (op <= 4 || op == 8)
-                    CHECK(d.data()[done - 1] == want(op, done - 1) &&
-                          d.data()[done] ==
-                              (op == 4 ? b.data()[done] : SENTINEL));
-                if (op == 7)
-                    CHECK(u.data()[done / 8 * CPW - 1] ==
-                              m.data()[done / 8 * CPW - 1] &&
-                          u.data()[done / 8 * CPW] == SENTINEL);
+                if (op == 8) {
+                    for (size_t k = 0; k < W; k++)
+                        ok = ok && d.data()[k] ==
+                                       (k < done ? a.data()[k] : SENTINEL);
+                }
+                if (op == 7) {
+                    const size_t mdone =
+                        2 * done < mwords ? 2 * done : mwords;
+                    for (size_t k = 0; k < mwords; k++)
+                        ok = ok && u.data()[k] ==
+                                       (k < mdone ? m.data()[k] : SENTINEL);
+                }
+                if (op == 5)
+                    ok = pos == (M.stopped ? ~0u
+                                 : hit < W ? (uint32_t)(hit * CPW + cz)
+                                           : cells);
+                if (op == 6) {
+                    uint64_t w = 0;
+                    for (size_t k = 0; k < W; k++)
+                        w += popcount64(K::nonzero_guards(a.data()[k]));
+                    ok = n == (M.stopped ? SENTINEL : w);
+                }
+                CHECK(ok);
             }
         }
-        CHECK(a.guards_ok() && b.guards_ok() && d.guards_ok() &&
-              u.guards_ok() && m.guards_ok() && z.guards_ok());
     }
 };
 
