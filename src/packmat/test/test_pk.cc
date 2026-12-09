@@ -310,21 +310,21 @@ struct Prime {
         // every pair (x, y), every value x with every s, at every position:
         // cell c of word k holds pair (k + c) mod p^2
         const uint32_t   np = (uint32_t)(p * p);
-        vector<uint64_t> xa(np * CPW), xb(np * CPW);
+        vector<uint64_t> pa(np * CPW), pb(np * CPW);
         for (uint32_t j = 0; j < np * CPW; j++) {
             const uint32_t pair = (j / CPW + j % CPW) % np;
-            xa[j] = pair / p;
-            xb[j] = pair % p;
+            pa[j] = pair / p;
+            pb[j] = pair % p;
         }
-        binary(xa, xb);
-        unary(xa);
+        binary(pa, pb);
+        unary(pa);
         for (uint64_t s = 0; s < p; s++)
-            scaled(xb, xa, s);
+            scaled(pb, pa, s);
         for (uint32_t k = 0; k < np; k++) {
             uint64_t x = 0, y = 0;
             for (uint32_t c = 0; c < CPW; c++) {
-                x |= xa[k * CPW + c] << (c * B);
-                y |= xb[k * CPW + c] << (c * B);
+                x |= pa[k * CPW + c] << (c * B);
+                y |= pb[k * CPW + c] << (c * B);
             }
             words(x, y);
         }
