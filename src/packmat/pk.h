@@ -7,18 +7,14 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Internal to the packed matrix core: the word arithmetic of PK, residues
-**  mod an odd prime p < 128 in cells of B = 1 + bitlength(p - 1) bits, CPW
-**  = floor(64 / B) per word. No kind uses it yet: Pk<B> has the interface
-**  that ops.h expects of a kind, reading p from f.n, and PkRows<B> in pk.cc
-**  has passes over rows of words that poll.
+**  Internal to the packed matrix core: PK, residues mod p = 5 or 7 in
+**  cells of B = 4 bits, CPW = 16 per word. Pk is the word arithmetic, and
+**  PkRows in pk.cc has passes over rows of words that poll.
 **
-**  Cell j of a word occupies bits [j B, (j + 1) B), its top bit is the
-**  guard, and the 64 mod B bits above the last cell are spare. Guards and
-**  spare bits are zero and cells hold residues, at most p - 1 < 2^(B - 1).
-**  A sum of two cells is below 2^B, so words add as integers, and the
-**  guard of each cell of s + 2^(B - 1) - p is set iff that cell of s is at
-**  least p.
+**  Cell j of a word occupies bits [4j, 4j + 4), and its top bit is the
+**  guard. Guards are zero and cells hold residues, at most p - 1 < 8. A
+**  sum of two cells is below 16, so words add as integers, and the guard
+**  of each cell of s + 8 - p is set iff that cell of s is at least p.
 */
 
 #ifndef PACKMAT_PK_H
@@ -28,27 +24,12 @@
 
 namespace packmat {
 
-// Bits per cell for the odd prime p < 128
-inline unsigned pk_bits(uint64_t p)
-{
-    PACKMAT_ASSERT(p > 2 && p < 128 && p % 2 == 1);
-    return 65 - clz64(p - 1);
-}
-
-// Bit 0 of each of `fields` fields of b bits
-constexpr uint64_t pk_low(unsigned b, unsigned fields)
-{
-    return fields == 0 ? 0 : (pk_low(b, fields - 1) << b) | 1;
-}
-
-template <unsigned BITS>
 struct Pk {
-    static const unsigned B = BITS;
-    static const uint32_t CPW = 64 / B;
-    static const uint64_t MASK = ((uint64_t)1 << B) - 1;
-    static const uint64_t LOW = pk_low(B, CPW);
+    static const unsigned B = 4;
+    static const uint32_t CPW = 16;
+    static const uint64_t MASK = 0xf;
+    static const uint64_t LOW = 0x1111111111111111ull;
     static const uint64_t GUARD = LOW << (B - 1);
-    static const uint64_t CELLS = LOW * MASK;
 
     // p in each cell
     static uint64_t ps(const packmat_field & f)
@@ -63,7 +44,7 @@ struct Pk {
         return s - ((g - (g >> (B - 1))) & P);
     }
 
-    // The guard of each nonzero cell of x, whose cells are below 2^(B - 1)
+    // The guard of each nonzero cell of x, whose cells are below 8
     static uint64_t nonzero_guards(uint64_t x)
     {
         return (x + (GUARD - LOW)) & GUARD;
@@ -89,85 +70,36 @@ struct Pk {
 
     /************************************************************************
     **
-    **  Multiples. 0, 1 and p - 1 are special. Otherwise the smaller t of s
-    **  and p - s multiplies by doubling and adding, or s by Shoup's method
-    **  in fields of 2B bits; see scalar() for the choice.
+    **  Multiples. 0, 1 and p - 1 are special. Otherwise t = min(s, p - s)
+    **  is 2 or 3: double, add x for t = 3, and negate if t = p - s.
     */
 
-    enum How { ZERO, ONE, MINUS_ONE, DOUBLING, SHOUP };
+    enum How { ZERO, ONE, MINUS_ONE, DOUBLING };
 
     struct Scalar {
         How      how;
         bool     minus;    // DOUBLING: multiply by p - t
-        uint64_t t;        // DOUBLING: min(s, p - s)
-        uint64_t s, sp;    // SHOUP: s and floor(s 2^B / p)
+        unsigned t;        // DOUBLING: min(s, p - s)
     };
 
-    static Scalar scalar(const packmat_field & f, uint64_t s, How how)
+    static Scalar scalar(const packmat_field & f, uint64_t s)
     {
-        PACKMAT_ASSERT(s < f.n);
+        PACKMAT_ASSERT((f.n == 5 || f.n == 7) && s < f.n);
         Scalar c;
         c.minus = 2 * s > f.n;
-        c.t = c.minus ? f.n - s : s;
-        c.s = s;
-        c.sp = (s << B) / f.n;
-        c.how = s == 0 ? ZERO : s == 1 ? ONE : s == f.n - 1 ? MINUS_ONE : how;
+        c.t = (unsigned)(c.minus ? f.n - s : s);
+        c.how = s == 0         ? ZERO
+                : s == 1       ? ONE
+                : s == f.n - 1 ? MINUS_ONE
+                               : DOUBLING;
         return c;
     }
 
-    // Reductions of doubling by t >= 1: one per bit below the top one, and
-    // one per further set bit
-    static unsigned reductions(uint64_t t)
+    // x times t = 2 or 3
+    static uint64_t times(uint64_t x, unsigned t, uint64_t P)
     {
-        return 62 - clz64(t) + popcount64(t);
-    }
-
-    // Doubling if it takes at most 3 reductions, else Shoup's method
-    static Scalar scalar(const packmat_field & f, uint64_t s)
-    {
-        const uint64_t t = 2 * s > f.n ? f.n - s : s;
-        return scalar(f, s, t && reductions(t) <= 3 ? DOUBLING : SHOUP);
-    }
-
-    // x times t, by the bits of t from the top
-    static uint64_t doubling(uint64_t x, uint64_t t, uint64_t P)
-    {
-        PACKMAT_ASSERT(t > 0);
-        uint64_t       r = x;
-        const unsigned top = 63 - clz64(t);
-        for (unsigned i = top; i-- > 0;) {
-            r = reduce(r << 1, P);
-            if ((t >> i) & 1)
-                r = reduce(r + x, P);
-        }
-        return r;
-    }
-
-    // Fields of 2B bits for the cells of Shoup's method: the even cells, and
-    // the odd ones shifted down by B. If CPW is odd, the field of the last
-    // cell may pass bit 63; then TOP_SHIFT is its shift, else 0.
-    static const uint32_t EVEN_FIELDS = 64 / (2 * B);
-    static const uint64_t EVEN = pk_low(2 * B, EVEN_FIELDS) * MASK;
-    static const uint64_t ODD = pk_low(2 * B, CPW / 2) * MASK;
-    static const unsigned TOP_SHIFT =
-        EVEN_FIELDS < (CPW + 1) / 2 ? (CPW - 1) * B : 0;
-
-    // x s - q p in each field of v, where q = floor(x s' / 2^B) is floor(x
-    // s / p) or one less: below 2p
-    static uint64_t shoup_fields(uint64_t v, const Scalar & c, uint64_t p)
-    {
-        const uint64_t q = ((v * c.sp) >> B) & EVEN;
-        return v * c.s - q * p;
-    }
-
-    static uint64_t
-    shoup(const packmat_field & f, uint64_t x, const Scalar & c)
-    {
-        uint64_t r = shoup_fields(x & EVEN, c, f.n) |
-                     shoup_fields((x >> B) & ODD, c, f.n) << B;
-        if (TOP_SHIFT)
-            r |= shoup_fields(x >> TOP_SHIFT, c, f.n) << TOP_SHIFT;
-        return reduce(r, ps(f));
+        const uint64_t r = reduce(x << 1, P);
+        return t == 2 ? r : reduce(r + x, P);
     }
 
     static uint64_t mul(const packmat_field & f, uint64_t x, const Scalar & c)
@@ -179,12 +111,10 @@ struct Pk {
             return x;
         case MINUS_ONE:
             return neg(f, x);
-        case DOUBLING: {
-            const uint64_t r = doubling(x, c.t, ps(f));
+        default: {
+            const uint64_t r = times(x, c.t, ps(f));
             return c.minus ? neg(f, r) : r;
         }
-        default:
-            return shoup(f, x, c);
         }
     }
 
@@ -199,12 +129,10 @@ struct Pk {
             return add(f, y, x);
         case MINUS_ONE:
             return sub(f, y, x);
-        case DOUBLING: {
-            const uint64_t r = doubling(x, c.t, ps(f));
+        default: {
+            const uint64_t r = times(x, c.t, ps(f));
             return c.minus ? sub(f, y, r) : add(f, y, r);
         }
-        default:
-            return add(f, y, shoup(f, x, c));
         }
     }
 
@@ -213,27 +141,6 @@ struct Pk {
         return mod_inv(f, x, inv);
     }
 };
-
-template <unsigned BITS>
-const unsigned Pk<BITS>::B;
-template <unsigned BITS>
-const uint32_t Pk<BITS>::CPW;
-template <unsigned BITS>
-const uint64_t Pk<BITS>::MASK;
-template <unsigned BITS>
-const uint64_t Pk<BITS>::LOW;
-template <unsigned BITS>
-const uint64_t Pk<BITS>::GUARD;
-template <unsigned BITS>
-const uint64_t Pk<BITS>::CELLS;
-template <unsigned BITS>
-const uint32_t Pk<BITS>::EVEN_FIELDS;
-template <unsigned BITS>
-const uint64_t Pk<BITS>::EVEN;
-template <unsigned BITS>
-const uint64_t Pk<BITS>::ODD;
-template <unsigned BITS>
-const unsigned Pk<BITS>::TOP_SHIFT;
 
 /****************************************************************************
 **
@@ -244,11 +151,10 @@ const unsigned Pk<BITS>::TOP_SHIFT;
 **  the arithmetic, d may be a or b.
 */
 
-template <unsigned BITS>
 struct PkRows {
-    typedef Pk<BITS>           K;
-    typedef typename K::Scalar Scalar;
-    static const uint32_t      CPW = K::CPW;
+    typedef Pk            K;
+    typedef K::Scalar     Scalar;
+    static const uint32_t CPW = K::CPW;
 
     static int add(const packmat_field & f,
                    uint64_t *            d,
@@ -302,9 +208,6 @@ struct PkRows {
     static int
     pack_m8(uint64_t * d, const uint64_t * a, uint32_t cells, Poll & p);
 };
-
-template <unsigned BITS>
-const uint32_t PkRows<BITS>::CPW;
 
 // Words of a row of `cells` cells
 inline size_t pk_words(uint32_t cpw, uint32_t cells)

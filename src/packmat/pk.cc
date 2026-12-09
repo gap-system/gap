@@ -7,12 +7,19 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Passes over rows of PK words (pk.h), for B = 3 to 8.
+**  Passes over rows of PK words (pk.h).
 */
 
 #include "pk.h"
 
 namespace packmat {
+
+const unsigned Pk::B;
+const uint32_t Pk::CPW;
+const uint64_t Pk::MASK;
+const uint64_t Pk::LOW;
+const uint64_t Pk::GUARD;
+const uint32_t PkRows::CPW;
 
 namespace {
 
@@ -75,30 +82,6 @@ inline void map2(uint64_t *       d,
         d[k] = op(a[k], b[k]);
 }
 
-// Words a chain of doublings keeps in a buffer
-const size_t CHAIN = 64;
-
-// r[k] = t a[k] for k < n <= CHAIN, t >= 2: a pass over r for each bit of t
-// below the top one, doubling, and adding a if the bit is set
-template <unsigned BITS>
-void chain(uint64_t * r, const uint64_t * a, size_t n, uint64_t t, uint64_t P)
-{
-    typedef Pk<BITS> K;
-    unsigned         i = 63 - clz64(t) - 1;
-    const uint64_t * x = a;
-    for (;;) {
-        if ((t >> i) & 1)
-            for (size_t k = 0; k < n; k++)
-                r[k] = K::reduce(K::reduce(x[k] << 1, P) + a[k], P);
-        else
-            for (size_t k = 0; k < n; k++)
-                r[k] = K::reduce(x[k] << 1, P);
-        if (i-- == 0)
-            return;
-        x = r;
-    }
-}
-
 }    // namespace
 
 /****************************************************************************
@@ -108,13 +91,12 @@ void chain(uint64_t * r, const uint64_t * a, size_t n, uint64_t t, uint64_t P)
 **  them through a reference after every store.
 */
 
-template <unsigned BITS>
-int PkRows<BITS>::add(const packmat_field & f,
-                      uint64_t *            d,
-                      const uint64_t *      a,
-                      const uint64_t *      b,
-                      uint32_t              cells,
-                      Poll &                p)
+int PkRows::add(const packmat_field & f,
+                uint64_t *            d,
+                const uint64_t *      a,
+                const uint64_t *      b,
+                uint32_t              cells,
+                Poll &                p)
 {
     const packmat_field g = f;
     return runs(pk_words(CPW, cells), p, [&](size_t k0, size_t k1) {
@@ -123,13 +105,12 @@ int PkRows<BITS>::add(const packmat_field & f,
     });
 }
 
-template <unsigned BITS>
-int PkRows<BITS>::sub(const packmat_field & f,
-                      uint64_t *            d,
-                      const uint64_t *      a,
-                      const uint64_t *      b,
-                      uint32_t              cells,
-                      Poll &                p)
+int PkRows::sub(const packmat_field & f,
+                uint64_t *            d,
+                const uint64_t *      a,
+                const uint64_t *      b,
+                uint32_t              cells,
+                Poll &                p)
 {
     const packmat_field g = f;
     return runs(pk_words(CPW, cells), p, [&](size_t k0, size_t k1) {
@@ -138,12 +119,11 @@ int PkRows<BITS>::sub(const packmat_field & f,
     });
 }
 
-template <unsigned BITS>
-int PkRows<BITS>::neg(const packmat_field & f,
-                      uint64_t *            d,
-                      const uint64_t *      a,
-                      uint32_t              cells,
-                      Poll &                p)
+int PkRows::neg(const packmat_field & f,
+                uint64_t *            d,
+                const uint64_t *      a,
+                uint32_t              cells,
+                Poll &                p)
 {
     const packmat_field g = f;
     return runs(pk_words(CPW, cells), p, [&](size_t k0, size_t k1) {
@@ -152,15 +132,13 @@ int PkRows<BITS>::neg(const packmat_field & f,
 }
 
 // The method is chosen outside the loops, so that each loop is straight
-// code: doubling by t = 2 and 3 in one pass, by larger t in passes over
-// chunks of CHAIN words
-template <unsigned BITS>
-int PkRows<BITS>::mul(const packmat_field & f,
-                      uint64_t *            d,
-                      const uint64_t *      a,
-                      uint32_t              cells,
-                      const Scalar &        c,
-                      Poll &                p)
+// code
+int PkRows::mul(const packmat_field & f,
+                uint64_t *            d,
+                const uint64_t *      a,
+                uint32_t              cells,
+                const Scalar &        c,
+                Poll &                p)
 {
     const packmat_field g = f;
     const Scalar        s = c;
@@ -176,48 +154,31 @@ int PkRows<BITS>::mul(const packmat_field & f,
         case K::MINUS_ONE:
             map1(d, a, k0, k1, [g](uint64_t x) { return K::neg(g, x); });
             return;
-        case K::DOUBLING:
+        default:
             if (s.t == 2 && !s.minus)
                 map1(d, a, k0, k1,
-                     [P](uint64_t x) { return K::reduce(x << 1, P); });
+                     [P](uint64_t x) { return K::times(x, 2, P); });
             else if (s.t == 2)
                 map1(d, a, k0, k1, [P, g](uint64_t x) {
-                    return K::neg(g, K::reduce(x << 1, P));
+                    return K::neg(g, K::times(x, 2, P));
                 });
-            else if (s.t == 3 && !s.minus)
-                map1(d, a, k0, k1, [P](uint64_t x) {
-                    return K::reduce(K::reduce(x << 1, P) + x, P);
-                });
-            else if (s.t == 3)
-                map1(d, a, k0, k1, [P, g](uint64_t x) {
-                    return K::neg(g, K::reduce(K::reduce(x << 1, P) + x, P));
-                });
+            else if (!s.minus)
+                map1(d, a, k0, k1,
+                     [P](uint64_t x) { return K::times(x, 3, P); });
             else
-                for (size_t k = k0; k < k1; k += CHAIN) {
-                    const size_t n = k1 - k < CHAIN ? k1 - k : CHAIN;
-                    uint64_t     r[CHAIN];
-                    chain<BITS>(r, a + k, n, s.t, P);
-                    if (s.minus)
-                        map1(d + k, r, 0, n,
-                             [g](uint64_t x) { return K::neg(g, x); });
-                    else
-                        memcpy(d + k, r, n * sizeof(uint64_t));
-                }
-            return;
-        default:
-            map1(d, a, k0, k1,
-                 [g, s](uint64_t x) { return K::shoup(g, x, s); });
+                map1(d, a, k0, k1, [P, g](uint64_t x) {
+                    return K::neg(g, K::times(x, 3, P));
+                });
         }
     });
 }
 
-template <unsigned BITS>
-int PkRows<BITS>::addmul(const packmat_field & f,
-                         uint64_t *            d,
-                         const uint64_t *      a,
-                         uint32_t              cells,
-                         const Scalar &        c,
-                         Poll &                p)
+int PkRows::addmul(const packmat_field & f,
+                   uint64_t *            d,
+                   const uint64_t *      a,
+                   uint32_t              cells,
+                   const Scalar &        c,
+                   Poll &                p)
 {
     const packmat_field g = f;
     const Scalar        s = c;
@@ -234,46 +195,23 @@ int PkRows<BITS>::addmul(const packmat_field & f,
             map2(d, d, a, k0, k1,
                  [g](uint64_t y, uint64_t x) { return K::sub(g, y, x); });
             return;
-        case K::DOUBLING:
+        default:
             if (s.t == 2 && !s.minus)
                 map2(d, d, a, k0, k1, [P, g](uint64_t y, uint64_t x) {
-                    return K::add(g, y, K::reduce(x << 1, P));
+                    return K::add(g, y, K::times(x, 2, P));
                 });
             else if (s.t == 2)
                 map2(d, d, a, k0, k1, [P, g](uint64_t y, uint64_t x) {
-                    return K::sub(g, y, K::reduce(x << 1, P));
+                    return K::sub(g, y, K::times(x, 2, P));
                 });
-            else if (s.t == 3 && !s.minus)
+            else if (!s.minus)
                 map2(d, d, a, k0, k1, [P, g](uint64_t y, uint64_t x) {
-                    return K::add(g, y,
-                                  K::reduce(K::reduce(x << 1, P) + x, P));
-                });
-            else if (s.t == 3)
-                map2(d, d, a, k0, k1, [P, g](uint64_t y, uint64_t x) {
-                    return K::sub(g, y,
-                                  K::reduce(K::reduce(x << 1, P) + x, P));
+                    return K::add(g, y, K::times(x, 3, P));
                 });
             else
-                for (size_t k = k0; k < k1; k += CHAIN) {
-                    const size_t n = k1 - k < CHAIN ? k1 - k : CHAIN;
-                    uint64_t     r[CHAIN];
-                    chain<BITS>(r, a + k, n, s.t, P);
-                    if (s.minus)
-                        map2(d + k, d + k, r, 0, n,
-                             [g](uint64_t y, uint64_t x) {
-                                 return K::sub(g, y, x);
-                             });
-                    else
-                        map2(d + k, d + k, r, 0, n,
-                             [g](uint64_t y, uint64_t x) {
-                                 return K::add(g, y, x);
-                             });
-                }
-            return;
-        default:
-            map2(d, d, a, k0, k1, [g, s](uint64_t y, uint64_t x) {
-                return K::add(g, y, K::shoup(g, x, s));
-            });
+                map2(d, d, a, k0, k1, [P, g](uint64_t y, uint64_t x) {
+                    return K::sub(g, y, K::times(x, 3, P));
+                });
         }
     });
 }
@@ -283,11 +221,10 @@ int PkRows<BITS>::addmul(const packmat_field & f,
 **  Scans
 */
 
-template <unsigned BITS>
-int PkRows<BITS>::first_nonzero(const uint64_t * a,
-                                uint32_t         cells,
-                                uint32_t *       pos,
-                                Poll &           p)
+int PkRows::first_nonzero(const uint64_t * a,
+                          uint32_t         cells,
+                          uint32_t *       pos,
+                          Poll &           p)
 {
     const size_t words = pk_words(CPW, cells);
     size_t       k = 0;
@@ -295,7 +232,7 @@ int PkRows<BITS>::first_nonzero(const uint64_t * a,
         const size_t e = words - k > POLL_WORK ? k + POLL_WORK : words;
         for (size_t t = k; t < e; t++) {
             if (a[t]) {
-                *pos = (uint32_t)(t * CPW + ctz64(a[t]) / BITS);
+                *pos = (uint32_t)(t * CPW + ctz64(a[t]) / K::B);
                 return p.tick(t + 1 - k) ? PACKMAT_INTERRUPTED : PACKMAT_OK;
             }
         }
@@ -307,11 +244,7 @@ int PkRows<BITS>::first_nonzero(const uint64_t * a,
     return PACKMAT_OK;
 }
 
-template <unsigned BITS>
-int PkRows<BITS>::weight(const uint64_t * a,
-                         uint32_t         cells,
-                         uint64_t *       n,
-                         Poll &           p)
+int PkRows::weight(const uint64_t * a, uint32_t cells, uint64_t * n, Poll & p)
 {
     uint64_t  w = 0;
     const int st = runs(pk_words(CPW, cells), p, [&](size_t k0, size_t k1) {
@@ -324,104 +257,63 @@ int PkRows<BITS>::weight(const uint64_t * a,
 
 /****************************************************************************
 **
-**  M8 words. Eight cells of B bits, bits [0, 8B) of a word, spread to the
-**  eight bytes of an M8 word and back, in three steps: halves of four
-**  cells, pairs, single cells.
+**  M8 words. The eight cells of bits [0, 32) of a word spread to the eight
+**  bytes of an M8 word and back, in three steps: halves of four cells,
+**  pairs, single cells. A PK word is two M8 words.
 */
 
 namespace {
 
-template <unsigned BITS>
-struct Spread {
-    static const unsigned D = 8 - BITS;    // bits a cell moves per step
+uint64_t to_bytes(uint64_t x)
+{
+    x = (x & 0xffffull) | (x & 0xffff0000ull) << 16;
+    x = (x & 0x000000ff000000ffull) | (x & 0x0000ff000000ff00ull) << 8;
+    return (x & 0x000f000f000f000full) | (x & 0x00f000f000f000f0ull) << 4;
+}
 
-    static uint64_t to_bytes(uint64_t x)
-    {
-        const uint64_t m4 = ((uint64_t)1 << (4 * BITS)) - 1;
-        const uint64_t m2 =
-            (((uint64_t)1 << (2 * BITS)) - 1) * 0x0000000100000001ull;
-        const uint64_t m1 =
-            (((uint64_t)1 << BITS) - 1) * 0x0001000100010001ull;
-        x = (x & m4) | (x & ~m4) << (4 * D);
-        x = (x & m2) | (x & ~m2) << (2 * D);
-        return (x & m1) | (x & ~m1) << D;
-    }
-
-    static uint64_t from_bytes(uint64_t y)
-    {
-        const uint64_t q = 0x00ff00ff00ff00ffull, h = 0x0000ffff0000ffffull;
-        y = (y & q) | (y & ~q) >> D;
-        y = (y & h) | (y & ~h) >> (2 * D);
-        return (y & 0xffffffffull) | (y & ~0xffffffffull) >> (4 * D);
-    }
-};
+uint64_t from_bytes(uint64_t y)
+{
+    y = (y & 0x00ff00ff00ff00ffull) | (y & 0x0f000f000f000f00ull) >> 4;
+    y = (y & 0x0000ffff0000ffffull) | (y & 0x00ff000000ff0000ull) >> 8;
+    return (y & 0xffffull) | (y & 0x0000ffff00000000ull) >> 16;
+}
 
 }    // namespace
 
-// M8 word o holds cells [8 o, 8 o + 8): from cell r of PK word k on, and
-// the first ones of word k + 1 if r + 8 > CPW; cells past the row are zero
-template <unsigned BITS>
-int PkRows<BITS>::unpack_m8(uint64_t *       d,
-                            const uint64_t * a,
-                            uint32_t         cells,
-                            Poll &           p)
-{
-    const size_t   words = pk_words(CPW, cells);
-    const size_t   mwords = pk_words(8, cells);
-    const uint64_t eight =
-        BITS == 8 ? ~(uint64_t)0 : ((uint64_t)1 << (8 * BITS)) - 1;
-    return runs(words, p, [&](size_t k0, size_t k1) {
-        const size_t o1 = k1 == words ? mwords : k1 * CPW / 8;
-        size_t       k = k0;
-        uint32_t     r = 0;
-        for (size_t o = k0 * CPW / 8; o < o1; o++) {
-            uint64_t x = a[k] >> (r * BITS);
-            if (r + 8 > CPW && k + 1 < words)
-                x |= a[k + 1] << ((CPW - r) * BITS);
-            d[o] = Spread<BITS>::to_bytes(x & eight);
-            r += 8;
-            if (r >= CPW) {
-                r -= CPW;
-                k++;
-            }
-        }
-    });
-}
-
-// PK word k holds cells [k CPW, (k + 1) CPW), in groups of 8 from cell t of
-// M8 word o on; bits past the last cell are masked off, and groups past
-// the row's words are not read
-template <unsigned BITS>
-int PkRows<BITS>::pack_m8(uint64_t *       d,
-                          const uint64_t * a,
-                          uint32_t         cells,
-                          Poll &           p)
+// PK word k gives M8 words 2k and 2k + 1, the second only if the row has
+// cells there
+int PkRows::unpack_m8(uint64_t *       d,
+                      const uint64_t * a,
+                      uint32_t         cells,
+                      Poll &           p)
 {
     const size_t words = pk_words(CPW, cells);
-    const size_t mwords = pk_words(8, cells);
+    const bool   odd = pk_words(8, cells) % 2 == 1;
     return runs(words, p, [&](size_t k0, size_t k1) {
-        for (size_t k = k0; k < k1; k++) {
-            uint64_t w = 0;
-            for (uint32_t g = 0; g < CPW; g += 8) {
-                const size_t   c = k * CPW + g, o = c / 8;
-                const unsigned t = (unsigned)(c % 8);
-                if (o >= mwords)
-                    break;
-                uint64_t y = a[o] >> (8 * t);
-                if (t && o + 1 < mwords)
-                    y |= a[o + 1] << (64 - 8 * t);
-                w |= Spread<BITS>::from_bytes(y) << (g * BITS);
-            }
-            d[k] = w & K::CELLS;
+        const size_t full = odd && k1 == words ? k1 - 1 : k1;
+        for (size_t k = k0; k < full; k++) {
+            d[2 * k] = to_bytes(a[k]);
+            d[2 * k + 1] = to_bytes(a[k] >> 32);
         }
+        if (full < k1)
+            d[2 * full] = to_bytes(a[full]);
     });
 }
 
-template struct PkRows<3>;
-template struct PkRows<4>;
-template struct PkRows<5>;
-template struct PkRows<6>;
-template struct PkRows<7>;
-template struct PkRows<8>;
+int PkRows::pack_m8(uint64_t *       d,
+                    const uint64_t * a,
+                    uint32_t         cells,
+                    Poll &           p)
+{
+    const size_t words = pk_words(CPW, cells);
+    const bool   odd = pk_words(8, cells) % 2 == 1;
+    return runs(words, p, [&](size_t k0, size_t k1) {
+        const size_t full = odd && k1 == words ? k1 - 1 : k1;
+        for (size_t k = k0; k < full; k++)
+            d[k] = from_bytes(a[2 * k]) | from_bytes(a[2 * k + 1]) << 32;
+        if (full < k1)
+            d[full] = from_bytes(a[2 * full]);
+    });
+}
 
 }    // namespace packmat

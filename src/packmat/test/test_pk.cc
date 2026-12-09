@@ -7,12 +7,12 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Unit tests of the PK word arithmetic (pk.h, pk.cc) for every odd prime
-**  p < 128: each pass word for word against M8 over the same p, with
-**  every cell value (and pair, and scalar) at every cell position for p <=
-**  13 and random cells above; rows ending inside a word; guard and spare
-**  bits; the word primitives per method; poll counts against 2^16 words
-**  per poll, and a stop at every poll.
+**  Unit tests of the PK word arithmetic (pk.h, pk.cc) for p = 5 and 7:
+**  each pass word for word against M8 over the same p, with every cell
+**  value (and pair, and scalar) at every cell position, and random cells;
+**  rows ending inside a word; guard bits; the word primitives against
+**  cells; poll counts against 2^16 words per poll, and a stop at every
+**  poll.
 */
 
 #include "common.h"
@@ -24,9 +24,8 @@ using std::vector;
 
 namespace {
 
-const uint64_t PRIMES[] = { 3,  5,  7,  11, 13,  17,  19,  23,  29,  31,
-                            37, 41, 43, 47, 53,  59,  61,  67,  71,  73,
-                            79, 83, 89, 97, 101, 103, 107, 109, 113, 127 };
+const uint64_t PRIMES[] = { 5, 7 };
+const unsigned B = Pk::B;
 
 // Polls that count, and stop at call `stop` if nonzero
 struct Polls {
@@ -39,30 +38,26 @@ int count_poll(void * data)
     return ++c->calls == c->stop;
 }
 
-// The cell map of plan §3.6, written out: cell j at word j / cpw, bits from
-// (j mod cpw) b on
-vector<uint64_t> ref_pack(unsigned b, const vector<uint64_t> & x)
+// The cell map of plan §3.6, written out: cell j at word j / 16, bits from
+// (j mod 16) 4 on
+vector<uint64_t> ref_pack(const vector<uint64_t> & x)
 {
-    const uint32_t   cpw = 64 / b;
-    vector<uint64_t> w((x.size() + cpw - 1) / cpw + 1, 0);    // one spare
+    vector<uint64_t> w((x.size() + 15) / 16 + 1, 0);    // one spare
     for (size_t j = 0; j < x.size(); j++)
-        w[j / cpw] += x[j] << (j % cpw * b);
+        w[j / 16] += x[j] << (j % 16 * 4);
     w.pop_back();
     return w;
 }
 
-// No guard or spare bit set, every cell below p
-bool canonical(unsigned b, uint64_t p, const uint64_t * w, size_t words)
+// No guard bit set, every cell below p
+bool canonical(uint64_t p, const uint64_t * w, size_t words)
 {
-    const uint32_t cpw = 64 / b;
     for (size_t k = 0; k < words; k++) {
         uint64_t x = w[k];
-        for (uint32_t c = 0; c < cpw; c++, x >>= b) {
-            if ((x & ((1u << b) - 1)) >= p)
+        for (uint32_t c = 0; c < 16; c++, x >>= 4) {
+            if ((x & 15) >= p)
                 return false;
         }
-        if (x != 0)
-            return false;
     }
     return true;
 }
@@ -73,12 +68,11 @@ bool canonical(unsigned b, uint64_t p, const uint64_t * w, size_t words)
 **  is the M8 one with the cell width of PK (Pk reads only n)
 */
 
-template <unsigned B>
 struct Prime {
-    typedef Pk<B>              K;
-    typedef PkRows<B>          R;
-    typedef typename K::Scalar Scalar;
-    static const uint32_t      CPW = K::CPW;
+    typedef Pk            K;
+    typedef PkRows        R;
+    typedef K::Scalar     Scalar;
+    static const uint32_t CPW = K::CPW;
 
     uint64_t      p;
     Field         m8;
@@ -106,7 +100,7 @@ struct Prime {
             packmat_zero(v);
             for (uint32_t j = 0; j < cells.size(); j++)
                 packmat_vec_set(v, j, cells[j]);
-            const vector<uint64_t> r = ref_pack(B, cells);
+            const vector<uint64_t> r = ref_pack(cells);
             for (size_t k = 0; k < r.size(); k++)
                 w.data()[k] = r[k];
         }
@@ -128,16 +122,10 @@ struct Prime {
             vector<uint64_t>  c(len());
             for (uint32_t j = 0; j < len(); j++)
                 c[j] = packmat_vec_get(v, j);
-            return w.same(ref_pack(B, c)) &&
-                   canonical(B, P.p, w.data(), w.words) && w.guards_ok() &&
-                   m.guards_ok();
+            return w.same(ref_pack(c)) && canonical(P.p, w.data(), w.words) &&
+                   w.guards_ok() && m.guards_ok();
         }
     };
-
-    Scalar scalar(uint64_t s, typename K::How how) const
-    {
-        return K::scalar(f, s, how);
-    }
 
     /************************************************************************
     **
@@ -206,45 +194,38 @@ struct Prime {
                                         back.words * sizeof(uint64_t)) == 0);
     }
 
-    // s a and d + s a by each method, d = a aliased too
+    // s a and d + s a, d = a aliased too
     void scaled(const vector<uint64_t> & xd,
                 const vector<uint64_t> & xa,
                 uint64_t                 s)
     {
-        const typename K::How hows[] = { K::DOUBLING, K::SHOUP };
-        for (int h = 0; h < 2; h++) {
-            const Scalar c = scalar(s, hows[h]);
-            CHECK(c.t == (2 * s > p ? p - s : s) && c.minus == (c.t != s));
-            for (int alias = 0; alias < 2; alias++) {
-                Row   a(*this, xa), d(*this, xd);
-                Row & dm = alias ? a : d;
-                Poll  q(0, 0);
-                CHECK(R::mul(f, dm.w.data(), a.w.data(), a.len(), c, q) ==
-                      PACKMAT_OK);
-                packmat_scale(dm.vec(*this), a.vec(*this), s);
-                CHECK(dm.agrees(*this));
-            }
-            for (int alias = 0; alias < 2; alias++) {
-                Row   a(*this, xa), d(*this, xd);
-                Row & dm = alias ? a : d;
-                Poll  q(0, 0);
-                CHECK(R::addmul(f, dm.w.data(), a.w.data(), a.len(), c, q) ==
-                      PACKMAT_OK);
-                packmat_addmul(dm.vec(*this), a.vec(*this), s);
-                CHECK(dm.agrees(*this));
-            }
+        const Scalar c = K::scalar(f, s);
+        for (int alias = 0; alias < 2; alias++) {
+            Row   a(*this, xa), d(*this, xd);
+            Row & dm = alias ? a : d;
+            Poll  q(0, 0);
+            CHECK(R::mul(f, dm.w.data(), a.w.data(), a.len(), c, q) ==
+                  PACKMAT_OK);
+            packmat_scale(dm.vec(*this), a.vec(*this), s);
+            CHECK(dm.agrees(*this));
         }
-        // the default: doubling for t = min(s, p - s) in 2, 3, 4, 5, 6, 8,
-        // which take at most 3 reductions
+        for (int alias = 0; alias < 2; alias++) {
+            Row   a(*this, xa), d(*this, xd);
+            Row & dm = alias ? a : d;
+            Poll  q(0, 0);
+            CHECK(R::addmul(f, dm.w.data(), a.w.data(), a.len(), c, q) ==
+                  PACKMAT_OK);
+            packmat_addmul(dm.vec(*this), a.vec(*this), s);
+            CHECK(dm.agrees(*this));
+        }
+        // 0, 1 and p - 1 special, else doubling by t = min(s, p - s)
         const uint64_t t = 2 * s > p ? p - s : s;
-        const bool     cheap =
-            t == 2 || t == 3 || t == 4 || t == 5 || t == 6 || t == 8;
-        const typename K::How how = s == 0       ? K::ZERO
-                                    : s == 1     ? K::ONE
-                                    : s == p - 1 ? K::MINUS_ONE
-                                    : cheap      ? K::DOUBLING
-                                                 : K::SHOUP;
-        CHECK(K::scalar(f, s).how == how);
+        const K::How   how = s == 0       ? K::ZERO
+                             : s == 1     ? K::ONE
+                             : s == p - 1 ? K::MINUS_ONE
+                                          : K::DOUBLING;
+        CHECK(c.how == how);
+        CHECK(how != K::DOUBLING || (c.t == t && c.minus == (t != s)));
     }
 
     /************************************************************************
@@ -265,7 +246,7 @@ struct Prime {
             if (cell(r, c) != op(cell(x, c), cell(y, c)))
                 return false;
         }
-        return canonical(B, p, &r, 1);
+        return canonical(p, &r, 1);
     }
 
     void words(uint64_t x, uint64_t y)
@@ -283,26 +264,14 @@ struct Prime {
             want |= (uint64_t)(cell(x, c) != 0) << (c * B + B - 1);
         CHECK(nz == want);
 
-        const typename K::How hows[] = { K::DOUBLING, K::SHOUP };
-        const uint64_t ss[] = { 0,     1,     2,         3,        n - 3,
-                                n - 2, n - 1, rnd() % n, rnd() % n };
-        for (int h = 0; h < 2; h++) {
-            for (size_t t = 0; t < sizeof(ss) / sizeof(ss[0]); t++) {
-                const uint64_t s = ss[t] % n;
-                const Scalar   c = scalar(s, hows[h]);
-                CHECK(cellwise(
-                    K::mul(f, x, c), x, y,
-                    [n, s](uint64_t a, uint64_t) { return a * s % n; }));
-                CHECK(cellwise(K::addmul(f, y, x, c), x, y,
-                               [n, s](uint64_t a, uint64_t b) {
-                                   return (b + a * s) % n;
-                               }));
-                if (c.how == K::SHOUP)
-                    CHECK(K::shoup(f, x, c) == K::mul(f, x, c));
-                if (c.how == K::DOUBLING)
-                    CHECK(K::doubling(x, c.t, K::ps(f)) ==
-                          K::mul(f, x, scalar(c.t, K::SHOUP)));
-            }
+        for (uint64_t s = 0; s < n; s++) {
+            const Scalar c = K::scalar(f, s);
+            CHECK(
+                cellwise(K::mul(f, x, c), x, y,
+                         [n, s](uint64_t a, uint64_t) { return a * s % n; }));
+            CHECK(cellwise(
+                K::addmul(f, y, x, c), x, y,
+                [n, s](uint64_t a, uint64_t b) { return (b + a * s) % n; }));
         }
     }
 
@@ -338,35 +307,28 @@ struct Prime {
 
     void run()
     {
-        snprintf(where, sizeof(where), "PK p = %llu, B = %u",
-                 (unsigned long long)p, B);
-        CHECK(pk_bits(p) == B);
-        // the cell whose field of 2B bits would pass bit 63
-        CHECK(K::TOP_SHIFT == (B == 3 ? 60u : B == 7 ? 56u : 0u));
-        CHECK(p < (1u << (B - 1)) && p - 1 >= (1u << (B - 2)));
+        snprintf(where, sizeof(where), "PK p = %llu", (unsigned long long)p);
 
         // every pair (x, y), every value x with every s, at every position:
         // cell c of word k holds pair (k + c) mod p^2
-        if (p <= 13) {
-            const uint32_t   np = (uint32_t)(p * p);
-            vector<uint64_t> xa(np * CPW), xb(np * CPW);
-            for (uint32_t j = 0; j < np * CPW; j++) {
-                const uint32_t pair = (j / CPW + j % CPW) % np;
-                xa[j] = pair / p;
-                xb[j] = pair % p;
+        const uint32_t   np = (uint32_t)(p * p);
+        vector<uint64_t> xa(np * CPW), xb(np * CPW);
+        for (uint32_t j = 0; j < np * CPW; j++) {
+            const uint32_t pair = (j / CPW + j % CPW) % np;
+            xa[j] = pair / p;
+            xb[j] = pair % p;
+        }
+        binary(xa, xb);
+        unary(xa);
+        for (uint64_t s = 0; s < p; s++)
+            scaled(xb, xa, s);
+        for (uint32_t k = 0; k < np; k++) {
+            uint64_t x = 0, y = 0;
+            for (uint32_t c = 0; c < CPW; c++) {
+                x |= xa[k * CPW + c] << (c * B);
+                y |= xb[k * CPW + c] << (c * B);
             }
-            binary(xa, xb);
-            unary(xa);
-            for (uint64_t s = 0; s < p; s++)
-                scaled(xb, xa, s);
-            for (uint32_t k = 0; k < np; k++) {
-                uint64_t x = 0, y = 0;
-                for (uint32_t c = 0; c < CPW; c++) {
-                    x |= xa[k * CPW + c] << (c * B);
-                    y |= xb[k * CPW + c] << (c * B);
-                }
-                words(x, y);
-            }
+            words(x, y);
         }
 
         const uint64_t ss[] = { 0, 1, 2, 3, p - 3, p - 2, p - 1, rnd() % p };
@@ -417,8 +379,8 @@ struct Prime {
         Polls pc0 = { 0, 0 };
         Poll  q0(count_poll, &pc0);
         CHECK(R::unpack_m8(m.data(), a.data(), cells, q0) == PACKMAT_OK);
-        // the largest t, by doubling: chains of passes from p = 11 on
-        const Scalar c = K::scalar(f, p / 2, K::DOUBLING);
+        // t = 3 for p = 7, 2 for p = 5
+        const Scalar c = K::scalar(f, p / 2);
 
         // the result word k of each pass
         auto want = [&](int op, size_t k) -> uint64_t {
@@ -532,43 +494,13 @@ struct Prime {
     }
 };
 
-template <unsigned B>
-void run_prime(uint64_t p, bool polls)
-{
-    Prime<B> P(p);
-    P.run();
-    if (polls)
-        P.polls();
-}
-
 }    // namespace
 
 void test_pk()
 {
     for (size_t t = 0; t < sizeof(PRIMES) / sizeof(PRIMES[0]); t++) {
-        const uint64_t p = PRIMES[t];
-        // polls once per cell width, at its largest prime
-        const bool last = t + 1 == sizeof(PRIMES) / sizeof(PRIMES[0]) ||
-                          pk_bits(PRIMES[t + 1]) != pk_bits(p);
-        switch (pk_bits(p)) {
-        case 3:
-            run_prime<3>(p, last);
-            break;
-        case 4:
-            run_prime<4>(p, last);
-            break;
-        case 5:
-            run_prime<5>(p, last);
-            break;
-        case 6:
-            run_prime<6>(p, last);
-            break;
-        case 7:
-            run_prime<7>(p, last);
-            break;
-        default:
-            run_prime<8>(p, last);
-            break;
-        }
+        Prime P(PRIMES[t]);
+        P.run();
+        P.polls();
     }
 }
