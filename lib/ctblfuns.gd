@@ -2538,9 +2538,8 @@ DeclareOperation( "SymmetricPower", [ IsClassFunction, IsPosInt ] );
 ##  <Index>highest weight</Index>
 ##  Let <A>chi</A> be a character afforded by a representation <M>\rho</M> of
 ##  degree <M>n</M>, and <A>lambda</A> a highest weight of <M>GL(n)</M> over
-##  the complex numbers, that is, a weakly decreasing list of integers.
-##  Zeros at the end of <A>lambda</A> may be omitted;
-##  a negative last entry requires <A>lambda</A> to have length <M>n</M>.
+##  the complex numbers, that is, a weakly decreasing list of <M>n</M>
+##  integers, where zeros at the end may be omitted.
 ##  <Ref Oper="SchurPower"/> returns the character afforded by
 ##  <M>V_\lambda \circ \rho</M>, where <M>V_\lambda</M> is the irreducible
 ##  representation of <M>GL(n)</M> with highest weight <A>lambda</A>.
@@ -2548,8 +2547,7 @@ DeclareOperation( "SymmetricPower", [ IsClassFunction, IsPosInt ] );
 ##  For a partition <A>lambda</A> of <M>k</M>, this is the symmetrization of
 ##  <A>chi</A> with the irreducible character of the symmetric group of
 ##  degree <M>k</M> labelled by <A>lambda</A>,
-##  see&nbsp;<Ref Oper="Symmetrizations"/>;
-##  it is zero if <A>lambda</A> has more than <M>n</M> nonzero entries.
+##  see&nbsp;<Ref Oper="Symmetrizations"/>.
 ##  The computation uses the Jacobi-Trudi formula and does not need the
 ##  irreducibles of that symmetric group, so <M>k</M> may be large.
 ##  <P/>

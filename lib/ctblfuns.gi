@@ -3895,6 +3895,8 @@ InstallMethod( SchurPower,
     if not ( ForAll( lambda, IsInt )
              and IsSortedList( Reversed( lambda ) ) ) then
       Error( "<lambda> must be a weakly decreasing list of integers" );
+    elif Length( lambda ) > chi[1] then
+      Error( "<lambda> must have length at most ", chi[1] );
     fi;
 
     tbl:= UnderlyingCharacterTable( chi );
@@ -3905,8 +3907,7 @@ InstallMethod( SchurPower,
         Error( "<lambda> with a negative entry must have length ", chi[1] );
       fi;
       m:= Last( lambda );
-      return SchurPower( chi, lambda - m )
-             * ComplexConjugate( DeterminantOfCharacter( chi ) )^(-m);
+      return SchurPower( chi, lambda - m ) * DeterminantOfCharacter( chi )^m;
     fi;
 
     lambda:= Filtered( lambda, IsPosInt );
@@ -3931,9 +3932,6 @@ InstallMethod( SchurPower,
                  List( [ 1 .. l ], i -> List( [ 1 .. l ],
                      j -> entry( lambda[i] - i + j, c ) ) ) ) );
 
-    if IsZero( values ) then
-      return VirtualCharacter( tbl, values );
-    fi;
     return ClassFunctionSameType( tbl, chi, values );
     end );
 
