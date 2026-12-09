@@ -101,6 +101,7 @@ affect some users directly.
 
 ### Fixed bugs that could lead to incorrect results
 
+- [#6927](https://github.com/gap-system/gap/pull/6927) Fix `MTX.ModuleAutomorphisms` over non-prime fields
 - [#6900](https://github.com/gap-system/gap/pull/6900) Fix hang in `CycList([])` and wrong results after `CycList` errors
 - [#6891](https://github.com/gap-system/gap/pull/6891) Fix products and compositions of straight line programs that overwrite their inputs
 - [#6889](https://github.com/gap-system/gap/pull/6889) Fix `PrimitiveRootMod` with a lower bound for moduli 2 and 4
@@ -198,6 +199,21 @@ affect some users directly.
 Packages are released independently of GAP; see each package's changelog
 for details. Highlights since GAP 4.16.1:
 
+- New package **Idp5**: identifies groups of order dividing p^5.
+- **AutPGrp** 1.13: automorphism groups of p-groups whose automorphism
+  group is small compared to the GL of the Frattini quotient take under
+  a second instead of hours, e.g. `SmallGroup(512, 10481128)`.
+- **ClassicalMaximals** 1.2: classes C1 to C8 in all dimensions, and
+  fixes for missing, duplicate or wrongly generated maximal subgroups.
+- **curlInterface** 2.5.0: TLS certificates are verified again by default;
+  earlier versions disabled verification.
+- **GUAVA** 3.22/3.23: fixes several decoders (generalized Reed-Solomon,
+  BCH, Hamming, cyclic) that returned wrong words, and `RootsCode`'s BCH
+  bound.
+- **PackageManager** 2.0.0: resolves dependencies before downloading,
+  adds `UpdateAllPackages` and user preferences. **Breaking:** the
+  `InstallPackageFrom...` functions are removed; `InstallPackage`
+  handles all sources.
 - **polycyclic** 2.19: fixes wrong results or errors in 36 functions,
   among them `ComplementClasses`, `IsNilpotentGroup`,
   `LowIndexSubgroupClasses` and `NormalizerPcpGroup`. New: `Intersection`
@@ -214,23 +230,8 @@ for details. Highlights since GAP 4.16.1:
   handles matrix groups written over a larger field than needed, and
   uses black-box recognition of SL(d,q) in defining characteristic. Many
   fixes for wrong sizes and errors, especially in `RecogniseClassical`.
-- **PackageManager** 2.0.0: resolves dependencies before downloading,
-  adds `UpdateAllPackages` and user preferences. **Breaking:** the
-  `InstallPackageFrom...` functions are removed; `InstallPackage`
-  handles all sources.
-- **AutPGrp** 1.13: automorphism groups of p-groups whose automorphism
-  group is small compared to the GL of the Frattini quotient take under
-  a second instead of hours, e.g. `SmallGroup(512, 10481128)`.
-- **ClassicalMaximals** 1.2: classes C1 to C8 in all dimensions, and
-  fixes for missing, duplicate or wrongly generated maximal subgroups.
-- **GUAVA** 3.22/3.23: fixes several decoders (generalized Reed-Solomon,
-  BCH, Hamming, cyclic) that returned wrong words, and `RootsCode`'s BCH
-  bound.
-- **curlInterface** 2.5.0: TLS certificates are verified again by default;
-  earlier versions disabled verification.
 - **Native Windows**: IO, nq, kbmag, ferret and Semigroups now build
   for the experimental native Windows port.
-- New package **Idp5**: identifies groups of order dividing p^5.
 
 #### New packages redistributed with GAP
 
