@@ -813,7 +813,8 @@ void kind_shape(const packmat_field * f4,
 
 void test_kind()
 {
-    const uint32_t rows[] = { 0, 1, 2, 3, 5, 9, 12, 17 };
+    // 6, 7 and 8 rows: the transposes share words two a word
+    const uint32_t rows[] = { 0, 1, 2, 3, 5, 6, 7, 8, 9, 12, 17 };
     const uint32_t cols[] = { 0, 1,  2,  3,  4,  5,  6,  7, 8,
                               9, 12, 15, 16, 17, 31, 32, 33 };
     for (uint64_t p = 5; p <= 7; p += 2) {
