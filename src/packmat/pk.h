@@ -10,7 +10,7 @@
 **  Internal to the packed matrix core: the kind PK, residues mod p = 5 or
 **  7 in cells of B = 4 bits, CPW = 16 per word. Pk is the kind for ops.h:
 **  word arithmetic, passes over words, dot product and products; PkRows
-**  in pk.cc has passes over rows of words that poll.
+**  in pk.cc converts rows to and from M8 words.
 **
 **  Cell j of a word occupies bits [4j, 4j + 4), and its top bit is the
 **  guard. Guards are zero and cells hold residues, at most p - 1 < 8. A
@@ -230,61 +230,15 @@ struct Pk : WordPasses<Pk> {
 
 /****************************************************************************
 **
-**  Passes over a row of `cells` cells in words of PK, which start at word
-**  0; unused cells are zero. Each ticks p after every POLL_WORK words and
-**  after the last ones, and stops after a tick that asks it to, returning
-**  PACKMAT_INTERRUPTED; then the words it did not reach are unchanged. In
-**  the arithmetic, d may be a or b.
+**  Rows of `cells` cells in words of PK, which start at word 0; unused
+**  cells are zero. Each ticks p after every POLL_WORK words and after the
+**  last ones, and stops after a tick that asks it to, returning
+**  PACKMAT_INTERRUPTED; then the words it did not reach are unchanged.
 */
 
 struct PkRows {
     typedef Pk            K;
-    typedef K::Scalar     Scalar;
     static const uint32_t CPW = K::CPW;
-
-    static int add(const packmat_field & f,
-                   uint64_t *            d,
-                   const uint64_t *      a,
-                   const uint64_t *      b,
-                   uint32_t              cells,
-                   Poll &                p);
-    static int sub(const packmat_field & f,
-                   uint64_t *            d,
-                   const uint64_t *      a,
-                   const uint64_t *      b,
-                   uint32_t              cells,
-                   Poll &                p);
-    static int neg(const packmat_field & f,
-                   uint64_t *            d,
-                   const uint64_t *      a,
-                   uint32_t              cells,
-                   Poll &                p);
-
-    // d = s a
-    static int mul(const packmat_field & f,
-                   uint64_t *            d,
-                   const uint64_t *      a,
-                   uint32_t              cells,
-                   const Scalar &        c,
-                   Poll &                p);
-
-    // d += s a
-    static int addmul(const packmat_field & f,
-                      uint64_t *            d,
-                      const uint64_t *      a,
-                      uint32_t              cells,
-                      const Scalar &        c,
-                      Poll &                p);
-
-    // *pos = the first nonzero cell, or cells; unchanged after a stop
-    static int first_nonzero(const uint64_t * a,
-                             uint32_t         cells,
-                             uint32_t *       pos,
-                             Poll &           p);
-
-    // *n = the number of nonzero cells; unchanged after a stop
-    static int
-    weight(const uint64_t * a, uint32_t cells, uint64_t * n, Poll & p);
 
     // Cells to and from M8 words: cell j in bits [8 (j mod 8), 8 (j mod
     // 8) + 8) of word j / 8; the unused cells of the last word are zero.
