@@ -1300,7 +1300,8 @@ local
 
   ma:=MaximalSubgroupClassesSol(G);
 
-  AQ:=AutomorphismGroupFittingFree(Q:someCharacteristics:=fail);
+  AQ:=AutomorphismGroupFittingFree(Q:someCharacteristics:=fail,
+    autactbase:=fail);
   AQI:=InnerAutomorphismsAutomorphismGroup(AQ);
   lastperm:=fail;
   # preseed natural homs in ascending form (as the largest one might help
