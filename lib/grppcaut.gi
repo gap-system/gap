@@ -1407,7 +1407,7 @@ InstallGlobalFunction(AutomorphismGroupSolvableGroup,function( G )
                 Info( InfoAutGrp, 2,
                       "compute compatible pairs in group of size ",
                        Size(A), " x ",Size(B),", ",
-                       Length(GeneratorsOfGroup(D))," generators");
+                       Length(GeneratorsOfGroup(DP))," generators");
                 D := CompatiblePairs( F, M, DP );
               D:=reducegens(D,2);
             else
