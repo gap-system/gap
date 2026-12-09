@@ -1093,6 +1093,104 @@ end);
 
 #############################################################################
 ##
+#F  PrimesInRange( <min>, <max> ) . . . . . . . . . . . . primes in a range
+##
+InstallGlobalFunction( "PrimesInRange", function( min, max )
+    local sieve, low, high, p, res;
+
+    if not IsInt( min ) or not IsInt( max ) then
+        Error( "PrimesInRange: <min> and <max> must be integers" );
+    fi;
+    if max < min then
+        return [];
+    fi;
+
+    # Return the primes in the closed interval [low..high], where 2 <= low.
+    sieve := function( low, high )
+        local root, isComposite, base, i, j, segHigh, markLast, seglen,
+              composite, start, p, res;
+
+        # Sieve the base primes up to sqrt(high).
+        root := RootInt( high );
+        isComposite := BlistList( [ 1 .. root + 1 ], [] );
+        for i in [ 2 .. root ] do
+            if not isComposite[ i + 1 ] and i * i <= root then
+                markLast := i * i + QuoInt( root - i * i, i ) * i;
+                for j in [ i * i, i * i + i .. markLast ] do
+                    isComposite[ j + 1 ] := true;
+                od;
+            fi;
+        od;
+        base := Filtered( [ 2 .. root ], i -> not isComposite[ i + 1 ] );
+
+        # Sieve the interval in blocks to keep the memory bounded.
+        seglen := high - low + 1;
+        if 100000 < seglen then
+            seglen := 100000;
+        fi;
+        res := [];
+        while low <= high do
+            segHigh := low + seglen - 1;
+            if high < segHigh then
+                segHigh := high;
+            fi;
+            composite := BlistList( [ 1 .. segHigh - low + 1 ], [] );
+            for p in base do
+                if segHigh < p * p then
+                    break;
+                fi;
+                start := QuoInt( low + p - 1, p ) * p;
+                if start < p * p then
+                    start := p * p;
+                fi;
+                if start <= segHigh then
+                    markLast := start + QuoInt( segHigh - start, p ) * p;
+                    for j in [ start, start + p .. markLast ] do
+                        composite[ j - low + 1 ] := true;
+                    od;
+                fi;
+            od;
+            for j in [ low .. segHigh ] do
+                if not composite[ j - low + 1 ] then
+                    Add( res, j );
+                fi;
+            od;
+            low := segHigh + 1;
+        od;
+        return res;
+    end;
+
+    res := [];
+
+    # Negative primes are the mirrors of positive ones, cf. IsPrimeInt.
+    if min <= -2 then
+        low := -max;
+        if low < 2 then
+            low := 2;
+        fi;
+        high := -min;
+        if low <= high then
+            for p in Reversed( sieve( low, high ) ) do
+                Add( res, -p );
+            od;
+        fi;
+    fi;
+
+    # Positive primes
+    if 2 <= max then
+        low := min;
+        if low < 2 then
+            low := 2;
+        fi;
+        Append( res, sieve( low, max ) );
+    fi;
+
+    return res;
+end );
+
+
+#############################################################################
+##
 #F  PrimePowerInt( <n> )  . . . . . . . . . . . . . . . . prime powers of <n>
 ##
 InstallGlobalFunction(PrimePowersInt,function( n )

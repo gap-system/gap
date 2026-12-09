@@ -119,6 +119,7 @@ use the construction <C>Random( [ <A>low</A> .. <A>high</A> ] )</C>
 <#Include Label="IsPrimePowerInt">
 <#Include Label="NextPrimeInt">
 <#Include Label="PrevPrimeInt">
+<#Include Label="PrimesInRange">
 <#Include Label="FactorsInt">
 <#Include Label="PrimeDivisors">
 <#Include Label="PartialFactorization">

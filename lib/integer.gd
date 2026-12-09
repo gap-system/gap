@@ -807,6 +807,45 @@ DeclareGlobalFunction( "PrevPrimeInt" );
 
 #############################################################################
 ##
+#F  PrimesInRange( <min>, <max> ) . . . . . . . . . . . . primes in a range
+##
+##  <#GAPDoc Label="PrimesInRange">
+##  <ManSection>
+##  <Func Name="PrimesInRange" Arg='min, max'/>
+##
+##  <Description>
+##  <Ref Func="PrimesInRange"/> returns the strictly increasing list of all
+##  primes <M>p</M> with <M><A>min</A> \leq p \leq <A>max</A></M>,
+##  where primality is defined as in <Ref Func="IsPrimeInt"/>; in particular,
+##  negative primes are included.
+##  The arguments must be integers.
+##  The result is empty if <A>min</A> is larger than <A>max</A>.
+##  <P/>
+##  The result equals that of
+##  <C>Filtered([<A>min</A>..<A>max</A>], IsPrime)</C>, but
+##  <Ref Func="PrimesInRange"/> uses a segmented sieve of Eratosthenes and is
+##  much faster for longer intervals.
+##  Its memory use is proportional to the square root of the largest absolute
+##  value of a bound plus the size of a sieve block.
+##  <Example><![CDATA[
+##  gap> PrimesInRange( 1, 50 );
+##  [ 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47 ]
+##  gap> PrimesInRange( 10^6, 10^6 + 100 );
+##  [ 1000003, 1000033, 1000037, 1000039, 1000081, 1000099 ]
+##  gap> PrimesInRange( -10, 10 );
+##  [ -7, -5, -3, -2, 2, 3, 5, 7 ]
+##  gap> PrimesInRange( 10, 5 );
+##  [  ]
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+DeclareGlobalFunction( "PrimesInRange" );
+
+
+#############################################################################
+##
 #F  PrimePowersInt( <n> ) . . . . . . . . . . . . . . . . prime powers of <n>
 ##
 ##  <#GAPDoc Label="PrimePowersInt">
