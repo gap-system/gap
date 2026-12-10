@@ -657,9 +657,10 @@ GreasePlan grease_plan(uint64_t p, uint32_t m, uint32_t k, uint32_t n)
         g.e /= (uint32_t)p;
     }
     const uint32_t groups = (k + g.l - 1) / g.l;
-    g.g = pk_grease_override[1] ? pk_grease_override[1]
-          : p == 7 && m >= 800  ? 3
-                                : 2;
+    const uint32_t o = pk_grease_override[1];
+    g.g = o                    ? (o < GREASE_G_MAX ? o : GREASE_G_MAX)
+          : p == 7 && m >= 800 ? 3
+                               : 2;
     while (g.g > 1 && (g.g > groups || 2 * (size_t)g.g * g.e > GREASE_WORDS))
         g.g--;
     const size_t width = layout_stride(Pk::CPW, n);

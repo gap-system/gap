@@ -638,7 +638,7 @@ void test_products()
     // greasing plans: rows of b per table, tables per pass, slice words
     const uint32_t plans[][3] = { { 0, 0, 0 }, { 1, 1, 0 }, { 2, 2, 1 },
                                   { 3, 1, 2 }, { 3, 4, 3 }, { 6, 1, 0 },
-                                  { 4, 3, 1 } };
+                                  { 4, 3, 1 }, { 1, 5, 1 } };
     for (uint64_t p = 5; p <= 7; p += 2) {
         Field F(PACKMAT_PK, p, 0);
         for (uint32_t route : { 0u, 1u, 3u, 4u }) {
