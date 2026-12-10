@@ -1475,6 +1475,91 @@ void pk_fixed(packmat_mat m, uint64_t seed, uint32_t r)
                                 p);
 }
 
+// Polls after ticks of words, as Poll counts them
+struct PollCount {
+    uint64_t work;
+    unsigned polls;
+
+    void tick(uint64_t w)
+    {
+        work += w;
+        if (work >= (1ull << 16)) {
+            work = 0;
+            polls++;
+        }
+    }
+
+    // n ticks of 1 word
+    void ones(uint64_t n)
+    {
+        work += n;
+        polls += (unsigned)(work >> 16);
+        work &= 0xffff;
+    }
+};
+
+// Pivot rows per table of the PK elimination, by the rows to update
+unsigned pk_table_bits(uint64_t p, uint64_t rows)
+{
+    if (p == 5)
+        return rows < 20 ? 1 : rows < 400 ? 2 : 3;
+    return rows < 40 ? 1 : rows < 2000 ? 2 : 3;
+}
+
+// Polls of packmat_rank over PK on [D; 0], D = diag(1 + c mod (p - 1)) of
+// nc columns, nr >= nc rows, from the ticks of pkelim.cc: the copy; per
+// pivot its search (1 row), its scaling unless d = 1, and in the narrow
+// code its table and 1 for each row below; per block of the tables code
+// its tables and 1 for each row below in each slice, the window's last
+unsigned pk_diag_rank_polls(uint64_t p, uint32_t nr, uint32_t nc)
+{
+    const uint64_t s = (nc + 15) / 16;
+    PollCount      q = { 0, 0 };
+    q.tick(nr * s);
+    if (s <= 4) {
+        for (uint32_t c = 0; c < nc; c++) {
+            const uint64_t lo = c / 16;
+            q.tick(1);
+            if (c % (p - 1) != 0)
+                q.tick(s - lo);
+            q.tick(p * (s - lo));
+            q.ones(nr - c - 1);
+        }
+        return q.polls;
+    }
+    const unsigned L = pk_table_bits(p, nr), g = 2;
+    uint64_t       pL = 1;
+    for (unsigned t = 0; t < L; t++)
+        pL *= p;
+    const uint64_t most = (256 << 10) / 8, e = g * pL;
+    const uint64_t tab = e * s <= most ? e * s : most / e * e;
+    for (uint32_t c0 = 0; c0 < nc;) {
+        unsigned l = pk_table_bits(p, nr - c0);
+        l = l < L ? l : L;
+        const uint32_t b = nc - c0 < g * l ? nc - c0 : g * l;
+        const uint64_t lo = c0 / 16;
+        for (uint32_t x = 0; x < b; x++) {
+            q.tick(1);
+            if ((c0 + x) % (p - 1) != 0)
+                q.tick(s - lo);
+        }
+        uint64_t pl = 1;
+        for (unsigned t = 0; t < l; t++)
+            pl *= p;
+        const uint64_t cnt = (b + l - 1) / l, sl = tab / (cnt * pl);
+        const uint64_t ww = s - lo < sl ? s - lo : sl;
+        // the slices after the window, then the window
+        for (uint64_t o = lo + ww; o < s; o += sl) {
+            q.tick(cnt * pl * (s - o < sl ? s - o : sl));
+            q.ones(nr - c0 - b);
+        }
+        q.tick(cnt * pl * ww);
+        q.ones(nr - c0 - b);
+        c0 += b;
+    }
+    return q.polls;
+}
+
 // Poll counts of the PK elimination on fixed inputs, by every route: the
 // narrow code on rows that share words, of one and of two words, the
 // tables, the inverse through M8 cells, packmat_echelon with a
@@ -1567,10 +1652,43 @@ void test_pk_poll_literals()
     }
 }
 
+// Poll counts of the PK rank on [D; 0], against pk_diag_rank_polls: rows
+// that add nothing tick 1, so the zero rows are most of the work; in the
+// narrow code at 985 rows a poll falls within the pivots' tables
+void test_pk_sparse_polls()
+{
+    const uint32_t shapes[][2] = { { 985, 64 },
+                                   { 20000, 100 },
+                                   { 3000, 2200 } };
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field                 F(PACKMAT_PK, p, 0);
+        const packmat_field * f = F.f;
+        for (const uint32_t * x : shapes) {
+            const uint32_t nr = x[0], nc = x[1];
+            snprintf(where, sizeof(where),
+                     "PK sparse polls: p = %llu, %u x %u",
+                     (unsigned long long)p, nr, nc);
+            Buf               a(words(f, nr, nc));
+            const packmat_mat va = a.view(f, nr, nc);
+            packmat_zero(va);
+            for (uint32_t c = 0; c < nc; c++)
+                packmat_mat_set(va, c, c, 1 + c % (p - 1));
+            Scratch  s(packmat_rank_scratch(f, nr, nc));
+            Poller   pl = { 0, 0 };
+            uint32_t rank = 0;
+            CHECK(packmat_rank(va, &rank, s.data(), count_poll, &pl) ==
+                  PACKMAT_OK);
+            CHECK(rank == nc && s.ok());
+            CHECK(pl.calls == pk_diag_rank_polls(p, nr, nc));
+        }
+    }
+}
+
 void test_echelon()
 {
     test_prime_flag();
     test_pk_poll_literals();
+    test_pk_sparse_polls();
     test_scratch_bounds();
 
     // GF2: rows per word change at ncols 21/22 and 32/33
