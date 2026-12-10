@@ -524,7 +524,8 @@ struct Panels {
 **  from PK words, and the entries of d for R rows of a stay in M8 words in
 **  a buffer while a panel lasts. The panel columns are b's columns padded
 **  to whole PK words, by memory order as with M8's slots, so that buffer
-**  and panel agree on any byte order. Ticks as M8's for the same cells.
+**  and panel agree on any byte order. A panel ticks its PK words, kc times
+**  its padded columns / 16 + 1; the R x NR blocks tick as M8's.
 */
 
 struct PkPanels {
