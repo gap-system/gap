@@ -1596,8 +1596,12 @@ void test_pk_poll_literals()
             snprintf(where, sizeof(where),
                      "PK poll literals: p = %llu, op %d, %u x %u, rank %u",
                      (unsigned long long)p, c.op, c.nr, c.nc, c.rank);
-            Buf a(words(f, c.nr, c.nc)), m(words(f, c.nr, c.nc)),
-                t(words(f, c.nr, c.nr));
+            // m and t only where the case uses them: t of 66000 x 66000
+            // does not fit in 32 bits
+            Buf a(words(f, c.nr, c.nc)),
+                m(c.op == ECHELON ? words(f, c.nr, c.nc) : 0),
+                t(c.op == ECHELON || c.op == INVERSE ? words(f, c.nr, c.nr)
+                                                     : 0);
             const packmat_mat va = a.view(f, c.nr, c.nc);
             pk_fixed(va, 18 + c.nr + c.nc, c.rank);
             if (c.op == INVERSE) {
