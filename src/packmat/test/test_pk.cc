@@ -673,6 +673,67 @@ void test_products()
     }
 }
 
+// v * M against the cell reference
+void vec_mul_case(const packmat_field * f,
+                  const ref::Mat &      V,
+                  const ref::Mat &      M)
+{
+    Buf v(packmat_matrix_words(f, 1, V.ncols)),
+        m(packmat_matrix_words(f, M.nrows, M.ncols)),
+        d(packmat_matrix_words(f, 1, M.ncols));
+    fill(f, v, V);
+    fill(f, m, M);
+    CHECK(vec_mul_mat_checked(d.view(f, 1, M.ncols), v.view(f, 1, V.ncols),
+                              m.view(f, M.nrows, M.ncols), 0,
+                              0) == PACKMAT_OK);
+    CHECK(same_cells(f, d, ref::product(f->n, V, M)));
+}
+
+// v * M at the bounds of its sums. Lanes of 16 bits (rows of 2 and 3
+// words): all products (p - 1)^2 but the last, whose entry of v is c, so
+// that each lane reaches the most for its residue; for p = 7 the floor by
+// m18 holds below 1214 rows, the lanes below 1821. Wider rows over GF(7):
+// a sum of 7 in every cell for t = 1, 2, 3 and none for 7 - t, where sums
+// not in excess form leave cells of 7.
+void test_vec_mul_bounds()
+{
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field                 F(PACKMAT_PK, p, 0);
+        const packmat_field * f = F.f;
+        vector<uint32_t>      ks;
+        for (uint32_t k = 1200; k <= 1300; k++)
+            ks.push_back(k);
+        for (uint32_t k : { 1820u, 1821u, 1822u, 2047u, 2048u, 2049u, 4095u,
+                            4096u, 4097u })
+            ks.push_back(k);
+        for (uint32_t n : { 17u, 40u })
+            for (uint32_t k : ks)
+                for (uint64_t c = 0; c < p; c++) {
+                    snprintf(where, sizeof(where),
+                             "PK v * M bounds: p = %llu, %u x %u, c = %llu",
+                             (unsigned long long)p, k, n,
+                             (unsigned long long)c);
+                    ref::Mat V(1, k), M(k, n);
+                    for (uint32_t j = 0; j < k; j++)
+                        V.at(0, j) = p - 1;
+                    V.at(0, k - 1) = c;
+                    for (size_t t = 0; t < M.e.size(); t++)
+                        M.e[t] = p - 1;
+                    vec_mul_case(f, V, M);
+                }
+    }
+    Field          F(PACKMAT_PK, 7, 0);
+    const uint64_t v[] = { 1, 1, 2, 2, 3, 3 };
+    ref::Mat       V(1, 6), M(6, 65);
+    for (uint32_t j = 0; j < 6; j++) {
+        V.at(0, j) = v[j];
+        for (uint32_t c = 0; c < 65; c++)
+            M.at(j, c) = j % 2 ? 4 : 3;
+    }
+    snprintf(where, sizeof(where), "PK v * M bounds: excess form");
+    vec_mul_case(F.f, V, M);
+}
+
 // The routes by the scratch they take: the narrow elimination (a copy, no
 // tables) up to 4 words a row; tables of 3 rows for p = 5 from 400 rows,
 // 2 rows for p = 7; the inverse through M8 cells from 65 to 175 rows;
@@ -713,5 +774,6 @@ void test_pk()
     }
     test_kind();
     test_products();
+    test_vec_mul_bounds();
     test_routes();
 }
