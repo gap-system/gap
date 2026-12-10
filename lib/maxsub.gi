@@ -561,8 +561,8 @@ local m,id,epi,H,ids,ft;
     elif IsBound(ids.parameter) and IsList(ids.parameter)
       and Length(ids.parameter)=2 and ForAll(ids.parameter,IsInt) then
 
-      # O(odd,2) is stored as SP(odd-1,2)
-      if ids.series="B" and ids.parameter[2]=2 then
+      # O(2n+1,q) for even q is handled as Sp(2n,q)
+      if ids.series="B" and IsEvenInt(ids.parameter[2]) then
         ids:=rec(name:=ids.name,parameter:=ids.parameter,series:="C",
         shortname:=ids.shortname);
         ft:=ids;
