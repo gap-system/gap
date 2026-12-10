@@ -964,9 +964,9 @@ namespace {
 
 /****************************************************************************
 **
-**  From 65 to 175 rows M8's lanes invert faster (munk, WP18: 1.03-1.31
-**  times on PK words): the inverse goes through a copy in M8 cells, about
-**  twice the bytes, whose conversions tick the caller's poll.
+**  From 65 to 175 rows M8's lanes invert faster (munk, WP18: 1.04-1.37
+**  times at 100 and 128 rows): the inverse goes through a copy in M8
+**  cells, about twice the bytes, whose conversions tick the caller's poll.
 */
 
 inline bool m8_inverse(uint32_t n)
