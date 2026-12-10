@@ -9,7 +9,7 @@ affect some users directly.
 
 ### Highlights
 
-- [#6859](https://github.com/gap-system/gap/pull/6859), [#6860](https://github.com/gap-system/gap/pull/6860), [#6861](https://github.com/gap-system/gap/pull/6861), [#6862](https://github.com/gap-system/gap/pull/6862), [#6870](https://github.com/gap-system/gap/pull/6870), [#6871](https://github.com/gap-system/gap/pull/6871), [#6902](https://github.com/gap-system/gap/pull/6902), [#6904](https://github.com/gap-system/gap/pull/6904) Make GAP start faster
+- [#6859](https://github.com/gap-system/gap/pull/6859), [#6860](https://github.com/gap-system/gap/pull/6860), [#6861](https://github.com/gap-system/gap/pull/6861), [#6862](https://github.com/gap-system/gap/pull/6862), [#6870](https://github.com/gap-system/gap/pull/6870), [#6871](https://github.com/gap-system/gap/pull/6871), [#6902](https://github.com/gap-system/gap/pull/6902), [#6903](https://github.com/gap-system/gap/pull/6903), [#6904](https://github.com/gap-system/gap/pull/6904) Make GAP start faster
 - [#6877](https://github.com/gap-system/gap/pull/6877), [#6878](https://github.com/gap-system/gap/pull/6878), [#6879](https://github.com/gap-system/gap/pull/6879), [#6880](https://github.com/gap-system/gap/pull/6880) Add an experimental "native" Windows port (based on mingw-w64 instead of Cygwin)
 - [#6488](https://github.com/gap-system/gap/pull/6488) Move the library of perfect groups into the `PerfGrp` package
 - [#6409](https://github.com/gap-system/gap/pull/6409) Change `PreImages`, `PreImagesSet`, `PreImagesElm` and `PreImagesRepresentative` to validate inputs, and add `NC` variants (e.g. `PreImagesNC`) to allow disabling these checks again
@@ -200,10 +200,16 @@ Packages are released independently of GAP; see each package's changelog
 for details. Highlights since GAP 4.16.1:
 
 - New package **Idp5**: identifies groups of order dividing p^5.
+- **ANUPQ** 3.4.0: fixes `PqDescendants` returning wrong descendants
+  (missing groups or isomorphic duplicates) in several situations,
+  wrong results of `StandardPresentation` and `PqEpimorphism`, and
+  many crashes and hangs of the `pq` program. New option
+  `LastClassAutomorphisms := false` makes `PqDescendants` much faster
+  when the automorphism groups of the last class are not needed.
 - **AutPGrp** 1.13: automorphism groups of p-groups whose automorphism
   group is small compared to the GL of the Frattini quotient take under
   a second instead of hours, e.g. `SmallGroup(512, 10481128)`.
-- **ClassicalMaximals** 1.2: classes C1 to C8 in all dimensions, and
+- **ClassicalMaximals** 1.3: classes C1 to C8 in all dimensions, and
   fixes for missing, duplicate or wrongly generated maximal subgroups.
 - **curlInterface** 2.5.0: TLS certificates are verified again by default;
   earlier versions disabled verification.
@@ -214,12 +220,12 @@ for details. Highlights since GAP 4.16.1:
   adds `UpdateAllPackages` and user preferences. **Breaking:** the
   `InstallPackageFrom...` functions are removed; `InstallPackage`
   handles all sources.
-- **polycyclic** 2.19: fixes wrong results or errors in 36 functions,
-  among them `ComplementClasses`, `IsNilpotentGroup`,
+- **Polycyclic** 2.19: fixes wrong results or errors in more than 40
+  functions, among them `ComplementClasses`, `IsNilpotentGroup`,
   `LowIndexSubgroupClasses` and `NormalizerPcpGroup`. New: `Intersection`
   of arbitrary subgroups of pcp-groups, `RepresentativeAction`, and
   `IsConjugate` for subgroups.
-- **primgrp** 4.1.0: the primitive groups of degree 4096 to 8191 now ship
+- **PrimGrp** 5.0.0: the primitive groups of degree 4096 to 8191 now ship
   with the package, so all degrees below 8192 are available without a
   separate download. `PrimitiveIdentification` is faster. **Breaking:**
   the irreducible solvable matrix groups (`IrreducibleSolvableGroupMS`
@@ -230,8 +236,8 @@ for details. Highlights since GAP 4.16.1:
   handles matrix groups written over a larger field than needed, and
   uses black-box recognition of SL(d,q) in defining characteristic. Many
   fixes for wrong sizes and errors, especially in `RecogniseClassical`.
-- **Native Windows**: IO, nq, kbmag, ferret and Semigroups now build
-  for the experimental native Windows port.
+- **Native Windows**: ANUPQ, IO, nq, kbmag, ferret and Semigroups now
+  build for the experimental native Windows port.
 
 #### New packages redistributed with GAP
 
@@ -239,22 +245,24 @@ for details. Highlights since GAP 4.16.1:
 
 #### Updated packages redistributed with GAP
 
-The GAP 4.17.0-beta1 distribution contains 174 packages, of which 60 have been
+The GAP 4.17.0-beta1 distribution contains 174 packages, of which 63 have been
 updated since GAP 4.16.1. The full list of updated packages is given below:
 
+- [**ANUPQ**](https://gap-packages.github.io/anupq/): 3.3.3 -> 3.4.0
 - [**AutoDoc**](https://gap-packages.github.io/AutoDoc): 2026.06.30 -> 2026.11.15
 - [**AutomGrp**](https://gap-packages.github.io/automgrp): 1.3.3 -> 1.4.0
 - [**AutPGrp**](https://gap-packages.github.io/autpgrp/): 1.12.0 -> 1.13.1
 - [**Browse**](https://www.math.rwth-aachen.de/~Browse): 1.8.23 -> 1.8.24
-- [**CAP**](https://homalg-project.github.io/pkg/CAP): 2026.07-04 -> 2026.12-14
+- [**CAP**](https://homalg-project.github.io/pkg/CAP): 2026.07-04 -> 2026.12-15
 - [**CddInterface**](https://homalg-project.github.io/CddInterface): 2026.03.02 -> 2026.10.01
-- [**ClassicalMaximals**](https://gap-packages.github.io/ClassicalMaximals/): 1.1 -> 1.2
+- [**ClassicalMaximals**](https://gap-packages.github.io/ClassicalMaximals/): 1.1 -> 1.3
 - [**cohomolo**](https://gap-packages.github.io/cohomolo): 1.7.0 -> 1.7.1
 - [**curlInterface**](https://gap-packages.github.io/curlInterface/): 2.4.4 -> 2.5.0
 - [**EDIM**](https://www.math.rwth-aachen.de/~Frank.Luebeck/EDIM): 1.3.8 -> 1.3.9
 - [**ferret**](https://gap-packages.github.io/ferret/): 1.0.16 -> 1.0.17
 - [**FGA**](https://gap-packages.github.io/fga/): 1.5.0 -> 1.5.1
 - [**FinInG**](https://gap-packages.github.io/FinInG): 1.5.6 -> 1.5.7
+- [**Forms**](https://gap-packages.github.io/forms): 1.3.0 -> 1.4.0
 - [**GAPDoc**](https://www.math.rwth-aachen.de/~Frank.Luebeck/GAPDoc): 1.6.10 -> 1.6.11
 - [**GBNP**](https://gap-packages.github.io/gbnp/): 1.1.0 -> 1.2.0
 - [**GeneralizedMorphismsForCAP**](https://homalg-project.github.io/pkg/GeneralizedMorphismsForCAP): 2026.06-01 -> 2026.12-01
@@ -281,6 +289,7 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**orb**](https://gap-packages.github.io/orb): 5.1.0 -> 5.1.1
 - [**Origami**](https://AG-Weitze-Schmithusen.github.io/Origami/): 2.0.4 -> 2.0.6
 - [**PackageManager**](https://gap-packages.github.io/PackageManager/): 1.6.4 -> 2.0.0
+- [**Polycyclic**](https://gap-packages.github.io/polycyclic/): 2.18 -> 2.19
 - [**polymaking**](https://gap-packages.github.io/polymaking/): 0.8.9 -> 0.9.0
 - [**qpa**](https://gap-packages.github.io/qpa): 1.37 -> 1.38
 - [**RCWA**](https://gap-packages.github.io/rcwa/): 4.10.0 -> 4.10.2
@@ -297,7 +306,7 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**Sophus**](https://gap-packages.github.io/sophus/): 1.27 -> 1.28
 - [**SpinSym**](https://gap-packages.github.io/spinsym/): 1.5.2 -> 1.6.0
 - [**StandardFF**](https://www.math.rwth-aachen.de/~Frank.Luebeck/gap/StandardFF/): 1.0 -> 1.1
-- [**TwistedConjugacy**](https://stertooy.github.io/TwistedConjugacy): 3.4.1 -> 3.4.4
+- [**TwistedConjugacy**](https://stertooy.github.io/TwistedConjugacy): 3.4.1 -> 3.5.0
 - [**utils**](https://gap-packages.github.io/utils): 0.98 -> 1.02
 - [**Wedderga**](https://gap-packages.github.io/wedderga): 4.12.1 -> 4.12.2
 - [**XGAP**](https://gap-packages.github.io/xgap): 4.33 -> 4.34
