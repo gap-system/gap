@@ -9,8 +9,7 @@
 **
 **  Internal to the packed matrix core: the kind PK, residues mod p = 5 or
 **  7 in cells of B = 4 bits, CPW = 16 per word. Pk is the kind for ops.h:
-**  word arithmetic, passes over words, dot product and products; PkRows
-**  in pk.cc converts rows to and from M8 words.
+**  word arithmetic, passes over words, dot product and products.
 **
 **  Cell j of a word occupies bits [4j, 4j + 4), and its top bit is the
 **  guard. Guards are zero and cells hold residues, at most p - 1 < 8. A
@@ -61,6 +60,15 @@ struct Pk : WordPasses<Pk> {
     {
         const uint64_t P = ps(f);
         return reduce(x + (P - y), P);
+    }
+
+    // x + y mod 7, for y in excess form, y + 1 in each cell: bit 3 of the
+    // cell of x + y + 1 is set iff the sum is at least 7; then that cell
+    // drops 8, else 1
+    static uint64_t add_excess7(uint64_t x, uint64_t ye)
+    {
+        const uint64_t u = x + ye;
+        return (u & ~GUARD) - ((~u & GUARD) >> (B - 1));
     }
 
     static uint64_t neg(const packmat_field & f, uint64_t x)
@@ -228,31 +236,50 @@ struct Pk : WordPasses<Pk> {
                            void *       data);
 };
 
-/****************************************************************************
-**
-**  Rows of `cells` cells in words of PK, which start at word 0; unused
-**  cells are zero. Each ticks p after every POLL_WORK words and after the
-**  last ones, and stops after a tick that asks it to, returning
-**  PACKMAT_INTERRUPTED; then the words it did not reach are unchanged.
-*/
+// pkelim.cc: elimination on PK words. packmat_echelon; rank, determinant
+// and inverse. Ops::invert is the generic one, which only these would call.
+EchelonScratch         pk_echelon_scratch;
+Echelon                pk_echelon;
+extern const WholeElim pk_whole_elim;
 
-struct PkRows {
-    typedef Pk            K;
-    static const uint32_t CPW = K::CPW;
-
-    // Cells to and from M8 words: cell j in bits [8 (j mod 8), 8 (j mod
-    // 8) + 8) of word j / 8; the unused cells of the last word are zero.
-    // pack_m8 takes residues mod p. Ticks count the PK words.
-    static int
-    unpack_m8(uint64_t * d, const uint64_t * a, uint32_t cells, Poll & p);
-    static int
-    pack_m8(uint64_t * d, const uint64_t * a, uint32_t cells, Poll & p);
-};
+// Pivot rows per table and tables per block of the elimination if nonzero,
+// else pkelim.cc's rule; and 1 to turn off its code for narrow rows, w + 1
+// to take it up to w words; for tests and tuning only (not thread-safe)
+extern uint32_t pk_elim_override[3];
 
 // Words of a row of `cells` cells
 inline size_t pk_words(uint32_t cpw, uint32_t cells)
 {
     return cells / cpw + (cells % cpw != 0);
+}
+
+// x mod p for x < 2^29: mu = ceil(2^32 / p) gives floor(x / p) exactly
+struct SmallMod {
+    uint64_t p, mu;
+    explicit SmallMod(uint64_t n)
+        : p(n), mu((((uint64_t)1 << 32) + n - 1) / n)
+    {
+    }
+    uint64_t operator()(uint64_t x) const
+    {
+        return x - p * ((x * mu) >> 32);
+    }
+};
+
+// The cells [c, c + len) of a row of PK words, len <= 16, as digits of a
+// number in base p, cell c the lowest
+inline uint32_t
+pk_digits(uint64_t p, const uint64_t * row, uint32_t c, unsigned len)
+{
+    const size_t   k = c / Pk::CPW;
+    const unsigned sh = c % Pk::CPW * Pk::B;
+    uint64_t       x = row[k] >> sh;
+    if (sh + Pk::B * len > 64)
+        x |= row[k + 1] << (64 - sh);
+    uint32_t z = 0;
+    for (unsigned y = len; y-- > 0;)
+        z = z * (uint32_t)p + (uint32_t)((x >> (Pk::B * y)) & Pk::MASK);
+    return z;
 }
 
 }    // namespace packmat

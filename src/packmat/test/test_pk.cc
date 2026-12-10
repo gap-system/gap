@@ -11,8 +11,7 @@
 **  each pass word for word against M8 over the same p, with every cell
 **  value (and pair, and scalar) at every cell position, and random cells;
 **  rows ending inside a word; operands aliased; guard bits; the word
-**  primitives against cells; the polls of the conversions to and from M8
-**  words against a model, with work carried in and a stop at every poll.
+**  primitives against cells; the M8 words of PkPanels.
 */
 
 #include "common.h"
@@ -25,17 +24,6 @@ using std::vector;
 namespace {
 
 const uint64_t PRIMES[] = { 5, 7 };
-
-// Polls that count, and stop at call `stop` if nonzero
-struct Polls {
-    unsigned long calls, stop;
-};
-
-int count_poll(void * data)
-{
-    Polls * c = static_cast<Polls *>(data);
-    return ++c->calls == c->stop;
-}
 
 // The cell map of plan §3.6, written out: cell j at word j / 16, bits from
 // (j mod 16) 4 on
@@ -69,7 +57,6 @@ bool canonical(uint64_t p, const uint64_t * w, size_t words)
 
 struct Prime {
     typedef Pk            K;
-    typedef PkRows        R;
     typedef K::Scalar     Scalar;
     static const unsigned B = K::B;
     static const uint32_t CPW = K::CPW;
@@ -165,19 +152,15 @@ struct Prime {
             CHECK(dm.agrees(*this));
         }
 
-        // M8 words out, and back in from M8's own row
-        Row  a(*this, xa);
-        Poll q(0, 0);
-        Buf u(packmat_vector_words(m8.f, a.len()));
-        CHECK(R::unpack_m8(u.data(), a.w.data(), a.len(), q) == PACKMAT_OK);
-        CHECK(u.guards_ok());
-        CHECK(u.words == 0 ||
-              memcmp(u.data(), a.m.data(), u.words * sizeof(uint64_t)) == 0);
-        Buf back(a.w.words);
-        CHECK(R::pack_m8(back.data(), a.m.data(), a.len(), q) == PACKMAT_OK);
-        CHECK(back.guards_ok());
-        CHECK(back.words == 0 || memcmp(back.data(), a.w.data(),
-                                        back.words * sizeof(uint64_t)) == 0);
+        // a PK word is the two M8 words of its cells, which PkPanels reads
+        Row a(*this, xa);
+        for (size_t k = 0; k < a.w.words; k++) {
+            const uint64_t w = a.w.data()[k];
+            const uint64_t lo = Pk::to_bytes(w), hi = Pk::to_bytes(w >> 32);
+            CHECK(lo == a.m.data()[2 * k]);
+            CHECK(2 * k + 1 >= a.m.words || hi == a.m.data()[2 * k + 1]);
+            CHECK((Pk::from_bytes(lo) | Pk::from_bytes(hi) << 32) == w);
+        }
     }
 
     // s a and d + s a, d = a aliased too
@@ -332,127 +315,6 @@ struct Prime {
         }
         for (int k = 0; k < 2000; k++)
             words(random_word(), random_word());
-    }
-
-    /************************************************************************
-    **
-    **  Polls of the conversions, against a model of the contract: a pass
-    **  over W words ticks each run of 2^16 words, the last one shorter,
-    **  after it (a row of no words ticks 0 once). A Poll calls back once
-    **  its work reaches 2^16, which drops the rest. A stop leaves the words
-    **  after the run that ticked unchanged.
-    */
-
-    struct Model {
-        unsigned long calls;
-        uint64_t      work;       // left in the Poll
-        size_t        reached;    // words of the runs that ticked
-        bool          stopped;
-    };
-
-    static Model
-    simulate(const vector<size_t> & ticks, uint64_t work, unsigned long stop)
-    {
-        Model m = { 0, work, 0, false };
-        for (size_t t = 0; t < ticks.size() && !m.stopped; t++) {
-            m.reached += ticks[t];
-            m.work += ticks[t];
-            if (m.work >= POLL_WORK) {
-                m.work = 0;
-                m.stopped = ++m.calls == stop;
-            }
-        }
-        return m;
-    }
-
-    // The runs of a pass over W words
-    static vector<size_t> ticks_of(size_t W)
-    {
-        const size_t   P = POLL_WORK;
-        vector<size_t> t(W / P, P);
-        if (W % P != 0 || W == 0)
-            t.push_back(W % P);
-        return t;
-    }
-
-    void polls()
-    {
-        snprintf(where, sizeof(where), "PK polls, p = %llu",
-                 (unsigned long long)p);
-        const size_t   P = POLL_WORK, MAXW = 3 * P + 5;
-        const size_t   Ws[] = { 0, 1, P - 1, P, P + 1, 2 * P, MAXW };
-        const uint64_t carried[] = { 0, 1, P - 1 };
-        Buf            a(MAXW), d(MAXW), u(2 * MAXW), m(2 * MAXW);
-
-        for (size_t iw = 0; iw < sizeof(Ws) / sizeof(Ws[0]); iw++) {
-            for (int tail = 0; tail < 2; tail++) {
-                const size_t W = Ws[iw];
-                if (W == 0 && tail)
-                    continue;
-                // rows end a word, or one cell into it
-                const uint32_t cells =
-                    (uint32_t)(tail ? (W - 1) * CPW + 1 : W * CPW);
-                const size_t mwords = pk_words(8, cells);
-                for (size_t k = 0; k < W; k++)
-                    a.data()[k] = random_word();
-                if (tail)
-                    a.data()[W - 1] &= K::MASK;
-                Poll q0(0, 0);
-                CHECK(R::unpack_m8(m.data(), a.data(), cells, q0) ==
-                      PACKMAT_OK);
-                for (int op = 0; op < 2; op++)
-                    for (size_t ic = 0; ic < 3; ic++)
-                        poll_case(op, W, cells, mwords, carried[ic], a, d, u,
-                                  m);
-            }
-        }
-        CHECK(a.guards_ok() && d.guards_ok() && u.guards_ok() &&
-              m.guards_ok());
-    }
-
-    // unpack_m8 (op 0) or pack_m8 (op 1) over a row of W words with `work`
-    // carried into the Poll, with a stop at every callback
-    void poll_case(int      op,
-                   size_t   W,
-                   uint32_t cells,
-                   size_t   mwords,
-                   uint64_t work,
-                   Buf &    a,
-                   Buf &    d,
-                   Buf &    u,
-                   Buf &    m)
-    {
-        const vector<size_t> ticks = ticks_of(W);
-        const unsigned long  total = simulate(ticks, work, 0).calls;
-        for (unsigned long stop = 0; stop <= total; stop++) {
-            const Model M = simulate(ticks, work, stop);
-            Polls       pc = { 0, stop };
-            Poll        q(count_poll, &pc);
-            q.work = work;
-            for (size_t k = 0; k < W; k++)
-                d.data()[k] = SENTINEL;
-            for (size_t k = 0; k < mwords; k++)
-                u.data()[k] = SENTINEL;
-            const int st = op == 0
-                               ? R::unpack_m8(u.data(), a.data(), cells, q)
-                               : R::pack_m8(d.data(), m.data(), cells, q);
-            CHECK(st == (M.stopped ? PACKMAT_INTERRUPTED : PACKMAT_OK));
-            CHECK(pc.calls == M.calls && q.work == M.work);
-            const size_t done = M.stopped ? M.reached : W;
-            bool         ok = true;
-            if (op == 1) {
-                for (size_t k = 0; k < W; k++)
-                    ok = ok &&
-                         d.data()[k] == (k < done ? a.data()[k] : SENTINEL);
-            }
-            else {
-                const size_t mdone = 2 * done < mwords ? 2 * done : mwords;
-                for (size_t k = 0; k < mwords; k++)
-                    ok = ok &&
-                         u.data()[k] == (k < mdone ? m.data()[k] : SENTINEL);
-            }
-            CHECK(ok);
-        }
     }
 };
 
@@ -656,20 +518,23 @@ void kind_shape(const packmat_field * f4,
         }
     }
 
-    // elimination: packmat_echelon on PK words; rank, determinant and
-    // inverse from 12 rows and columns on in an M8 working copy of a in
-    // their scratch, else in a copy in PK cells (rank and determinant)
-    const bool            m8 = nr >= 12 && nc >= 12;
-    const packmat_field * fw = m8 ? f8 : f4;
-    CHECK(packmat_echelon_scratch(f4, nr, nc) == 0);
-    CHECK(packmat_rank_scratch(f4, nr, nc) ==
-          packmat_matrix_words(fw, nr, nc) * 8);
+    // elimination on PK words with tables of at most 256 KiB: rank and
+    // determinant in a copy of rows of a word or more, the inverse in dst
+    // or, if its rows share words, in such a copy beside n indices;
+    // packmat_echelon on shared rows without scratch
+    const size_t tables = (size_t)256 << 10;
+    const size_t copy = (size_t)nr * packmat::pk_words(16, nc) * 8;
+    const size_t perm = ((size_t)nr * 4 + 7) / 8 * 8;
+    CHECK(packmat_echelon_scratch(f4, nr, nc) <=
+          (nc <= 8 && nc > 0 ? 0 : tables));
+    CHECK(packmat_rank_scratch(f4, nr, nc) >= copy &&
+          packmat_rank_scratch(f4, nr, nc) <= copy + tables);
     if (nr == nc) {
         CHECK(packmat_determinant_scratch(f4, nr) ==
-              packmat_matrix_words(fw, nr, nr) * 8);
-        CHECK(packmat_inverse_scratch(f4, nr) ==
-              packmat_inverse_scratch(f8, nr) +
-                  (m8 ? packmat_matrix_words(f8, nr, nr) * 8 : 0));
+              packmat_rank_scratch(f4, nr, nr));
+        const size_t icopy = nr > 0 && nr <= 8 ? copy : 0;
+        CHECK(packmat_inverse_scratch(f4, nr) >= perm + icopy &&
+              packmat_inverse_scratch(f4, nr) <= perm + icopy + tables);
     }
     {
         const uint32_t   dmin = nr < nc ? nr : nc;
@@ -735,7 +600,6 @@ void test_pk()
     for (size_t t = 0; t < sizeof(PRIMES) / sizeof(PRIMES[0]); t++) {
         Prime P(PRIMES[t]);
         P.run();
-        P.polls();
     }
     test_kind();
 }

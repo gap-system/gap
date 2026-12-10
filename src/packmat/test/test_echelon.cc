@@ -18,6 +18,7 @@
 #include "common.h"
 
 #include "../ops.h"
+#include "../pk.h"
 
 using std::vector;
 
@@ -1411,9 +1412,147 @@ void test_gf2_interrupts()
 
 }    // namespace
 
+// packmat.h's bounds on the scratch: packmat_echelon at most 256 KiB,
+// rank and determinant a copy plus that, the inverse n indices plus that
+void test_scratch_bounds()
+{
+    const KindModulus kinds[] = { { PACKMAT_GF2, 2 },
+                                  { PACKMAT_M8, 3 },
+                                  { PACKMAT_M8, 251 },
+                                  { PACKMAT_M16, 65521 },
+                                  { PACKMAT_M32, 2147483659ull },
+                                  { PACKMAT_M64, (1ull << 61) - 1 },
+                                  { PACKMAT_M64, ~0ull - 58 },
+                                  { PACKMAT_PK, 5 },
+                                  { PACKMAT_PK, 7 } };
+    const uint32_t    dims[] = { 0,    1,    2,     8,        9,      12,
+                                 16,   17,   20,    32,       33,     40,
+                                 64,   100,  128,   200,      509,    1000,
+                                 2000, 5000, 10000, 1u << 17, 1000000 };
+    const size_t      most = (size_t)256 << 10;
+    for (const KindModulus & q : kinds) {
+        Field F(q.kind, q.n, 0);
+        snprintf(where, sizeof(where), "scratch bounds: kind %d, n = %llu",
+                 q.kind, (unsigned long long)q.n);
+        for (uint32_t r : dims)
+            for (uint32_t c : dims) {
+                size_t copy = packmat_matrix_words(F.f, r, c) * 8;
+                if (q.kind == PACKMAT_PK)
+                    copy = (size_t)r * ((c + 15) / 16) * 8;
+                CHECK(packmat_echelon_scratch(F.f, r, c) <= most);
+                CHECK(packmat_rank_scratch(F.f, r, c) <= copy + most);
+                CHECK(packmat_rank_scratch(F.f, r, c) >= copy);
+                if (r != c)
+                    continue;
+                CHECK(packmat_determinant_scratch(F.f, r) <= copy + most);
+                const size_t perm = ((size_t)r * 4 + 7) / 8 * 8;
+                const size_t ic =
+                    q.kind == PACKMAT_PK && r <= 8 ? (size_t)r * 8 : 0;
+                CHECK(packmat_inverse_scratch(F.f, r) <= perm + ic + most);
+            }
+    }
+}
+
+// A fixed input over p, from a generator of its own: rank r < min, or
+// random (r = 0)
+void pk_fixed(packmat_mat m, uint64_t seed, uint32_t r)
+{
+    uint64_t       x = seed;
+    const uint64_t p = m.f->n;
+    packmat_zero(m);
+    for (uint32_t i = 0; i < m.nrows; i++)
+        for (uint32_t j = 0; j < m.ncols; j++) {
+            x = x * 6364136223846793005ull + 1442695040888963407ull;
+            if (r == 0 || i < r)
+                packmat_mat_set(m, i, j, (x >> 33) % p);
+        }
+    // rows from r on are sums of two earlier ones
+    for (uint32_t i = r ? r : m.nrows; i < m.nrows; i++)
+        for (uint32_t j = 0; j < m.ncols; j++)
+            packmat_mat_set(m, i, j,
+                            (packmat_mat_get(m, i % r, j) +
+                             packmat_mat_get(m, (i * 7 + 3) % r, j)) %
+                                p);
+}
+
+// Poll counts of the PK elimination on fixed inputs, by every route: the
+// narrow code on rows that share words, of one and of two words, the
+// tables, the inverse through M8 cells, packmat_echelon with a
+// transformation; the copies' ticks carry into the elimination
+void test_pk_poll_literals()
+{
+    struct Case {
+        int      op;
+        uint32_t nr, nc, rank;
+        unsigned polls[2];    // p = 5, 7
+    };
+    const Case cases[] = {
+        { RANK, 30000, 8, 0, { 4, 4 } },
+        { RANK, 20000, 20, 0, { 10, 10 } },
+        { DETERMINANT, 300, 300, 0, { 5, 5 } },
+        { RANK, 300, 300, 200, { 4, 4 } },
+        { INVERSE, 170, 170, 0, { 9, 9 } },
+        { INVERSE, 299, 299, 0, { 14, 15 } },
+        { ECHELON, 200, 300, 0, { 9, 10 } },
+        { ECHELON, 300, 200, 150, { 9, 9 } },
+    };
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field                 F(PACKMAT_PK, p, 0);
+        const packmat_field * f = F.f;
+        for (const Case & c : cases) {
+            snprintf(where, sizeof(where),
+                     "PK poll literals: p = %llu, op %d, %u x %u, rank %u",
+                     (unsigned long long)p, c.op, c.nr, c.nc, c.rank);
+            Buf a(words(f, c.nr, c.nc)), t(words(f, c.nr, c.nr));
+            const packmat_mat va = a.view(f, c.nr, c.nc);
+            pk_fixed(va, 18 + c.nr + c.nc, c.rank);
+            if (c.op == INVERSE) {
+                // L U, unitriangular factors from the fixed entries
+                Buf         l(words(f, c.nr, c.nr)), u(words(f, c.nr, c.nr));
+                packmat_mat vl = l.view(f, c.nr, c.nr),
+                            vu = u.view(f, c.nr, c.nr);
+                for (uint32_t i = 0; i < c.nr; i++)
+                    for (uint32_t j = 0; j < c.nr; j++) {
+                        const uint64_t x = packmat_mat_get(va, i, j);
+                        packmat_mat_set(vl, i, j, i == j ? 1 : i > j ? x : 0);
+                        packmat_mat_set(vu, i, j, i == j ? 1 : i < j ? x : 0);
+                    }
+                CHECK(mul_checked(va, vl, vu, 0, 0) == PACKMAT_OK);
+            }
+            size_t bytes =
+                c.op == RANK          ? packmat_rank_scratch(f, c.nr, c.nc)
+                : c.op == DETERMINANT ? packmat_determinant_scratch(f, c.nr)
+                : c.op == INVERSE     ? packmat_inverse_scratch(f, c.nr)
+                                  : packmat_echelon_scratch(f, c.nr, c.nc);
+            Scratch  s(bytes);
+            Poller   pl = { 0, 0 };
+            uint32_t rank = 0;
+            uint64_t det = 0;
+            int      st;
+            if (c.op == RANK)
+                st = packmat_rank(va, &rank, s.data(), count_poll, &pl);
+            else if (c.op == DETERMINANT)
+                st = packmat_determinant(va, &det, s.data(), count_poll, &pl);
+            else if (c.op == INVERSE)
+                st = packmat_inverse(t.view(f, c.nr, c.nr), va, s.data(),
+                                     count_poll, &pl);
+            else {
+                packmat_mat vt = t.view(f, c.nr, c.nr);
+                packmat_identity(vt);
+                st = packmat_echelon(va, &vt, PACKMAT_ECHELON_REDUCED, 0,
+                                     &rank, 0, s.data(), count_poll, &pl);
+            }
+            CHECK(st == PACKMAT_OK && s.ok());
+            CHECK(pl.calls == c.polls[p == 7]);
+        }
+    }
+}
+
 void test_echelon()
 {
     test_prime_flag();
+    test_pk_poll_literals();
+    test_scratch_bounds();
 
     // GF2: rows per word change at ncols 21/22 and 32/33
     const uint32_t gf2_rows[] = { 0, 1, 2, 3, 4, 22, 33, 64, 65, 129 };
@@ -1475,20 +1614,47 @@ void test_echelon()
         test_poll_counts(F.f, 600, true);
     }
 
-    // PK: M8's lanes from 12 rows and columns on, without a transform; the
-    // generic code on PK words for smaller ones and with a transform
-    const uint32_t pk_dims[] = { 0, 1, 2, 3, 9, 11, 12, 13, 17, 33 };
+    // PK: Four Russians tables on PK words; the generic code for
+    // packmat_echelon on rows that share words (up to 8 columns)
+    const uint32_t pk_dims[] = { 0, 1, 2, 3, 8, 9, 11, 12, 13, 16, 17, 33 };
     const size_t   npk = sizeof(pk_dims) / sizeof(pk_dims[0]);
     for (uint64_t p = 5; p <= 7; p += 2) {
         Field F(PACKMAT_PK, p, 1);
         test_shapes(F.f, pk_dims, npk, pk_dims, npk);
         const uint32_t big[] = { 40 };
         test_shapes(F.f, big, 1, big, 1);
+        // rank and determinant poll fewer times than the others
         for (int op = ECHELON; op <= INVERSE; op++)
-            test_interrupt(F.f, op, 200, true);
+            test_interrupt(F.f, op,
+                           op == RANK || op == DETERMINANT ? 300 : 200, true);
         test_interrupt(F.f, ECHELON, 600, true, 20);
         test_interrupt(F.f, RANK, 600, true, 20);
         test_poll_counts(F.f, 600, true);
+        // tables of 1 to 6 pivot rows, 1 to 4 a block
+        const unsigned plans[][2] = { { 1, 1 }, { 1, 4 }, { 2, 3 },
+                                      { 3, 2 }, { 4, 1 }, { 6, 4 } };
+        const uint32_t dims[] = { 1, 8, 9, 17, 33, 40 };
+        for (const unsigned * q : plans) {
+            packmat::pk_elim_override[0] = q[0];
+            packmat::pk_elim_override[1] = q[1];
+            test_shapes(F.f, dims, 6, dims, 6);
+            test_interrupt(F.f, ECHELON, 240, true);
+            test_interrupt(F.f, INVERSE, 240, true);
+        }
+        packmat::pk_elim_override[0] = packmat::pk_elim_override[1] = 0;
+        // the inverse through M8 cells from 65 to 175
+        const uint32_t m8w[] = { 64, 65, 100, 175, 176 };
+        test_shapes(F.f, m8w, 5, m8w, 5);
+        test_interrupt(F.f, INVERSE, 170, true);
+        // rows of up to 8 words by the narrow code, and none
+        const uint32_t wide[] = { 9, 33, 64, 100, 128 };
+        for (uint32_t o : { 9u, 1u }) {
+            packmat::pk_elim_override[2] = o;
+            test_shapes(F.f, wide, 5, wide, 5);
+            for (int op = RANK; op <= INVERSE; op++)
+                test_interrupt(F.f, op, 300, true);
+        }
+        packmat::pk_elim_override[2] = 0;
     }
 
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),

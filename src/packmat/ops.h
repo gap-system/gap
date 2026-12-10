@@ -208,17 +208,33 @@ struct Ops {
     InvertScratch *  invert_scratch;
     Invert *         invert;
 
-    // For packmat_rank, packmat_determinant and packmat_inverse of an
-    // nrows x ncols matrix: 1 if they eliminate in the cells of another
-    // kind, whose context work_field writes to *w, else 0; to_work and
-    // from_work convert to and from those cells, for equal dimensions.
-    // NULL: always in this kind's cells.
-    int (*work_field)(const packmat_field * f,
-                      uint32_t              nrows,
-                      uint32_t              ncols,
-                      packmat_field *       w);
-    void (*to_work)(packmat_mat w, packmat_mat a);
-    void (*from_work)(packmat_mat d, packmat_mat w);
+    // packmat_rank, packmat_determinant and packmat_inverse of the kind;
+    // NULL: echelon.cc's, on echelon and invert
+    const struct WholeElim * whole;
+};
+
+// packmat_rank, packmat_determinant, packmat_inverse and their scratch
+struct WholeElim {
+    size_t (*rank_scratch)(const packmat_field * f,
+                           uint32_t              nrows,
+                           uint32_t              ncols);
+    int (*rank)(packmat_mat  a,
+                uint32_t *   rank,
+                void *       scratch,
+                packmat_poll poll,
+                void *       data);
+    size_t (*determinant_scratch)(const packmat_field * f, uint32_t n);
+    int (*determinant)(packmat_mat  a,
+                       uint64_t *   det,
+                       void *       scratch,
+                       packmat_poll poll,
+                       void *       data);
+    size_t (*inverse_scratch)(const packmat_field * f, uint32_t n);
+    int (*inverse)(packmat_mat  dst,
+                   packmat_mat  a,
+                   void *       scratch,
+                   packmat_poll poll,
+                   void *       data);
 };
 
 extern const Ops gf2_ops;
@@ -949,18 +965,14 @@ const unsigned Generic<K>::B;
 template <class K>
 const uint32_t Generic<K>::CPW;
 
-// The table for kind K, with the generic elimination unless given others,
-// in K's own cells unless given a working kind
+// The table for kind K, with the generic elimination unless given others
 template <class K>
 constexpr Ops
-make_ops(EchelonScratch * echelon_scratch = generic_echelon_scratch,
-         Echelon *        echelon = generic_echelon,
-         InvertScratch *  invert_scratch = generic_invert_scratch,
-         Invert *         invert = generic_invert,
-         int (*work_field)(
-             const packmat_field *, uint32_t, uint32_t, packmat_field *) = 0,
-         void (*to_work)(packmat_mat, packmat_mat) = 0,
-         void (*from_work)(packmat_mat, packmat_mat) = 0)
+make_ops(EchelonScratch *  echelon_scratch = generic_echelon_scratch,
+         Echelon *         echelon = generic_echelon,
+         InvertScratch *   invert_scratch = generic_invert_scratch,
+         Invert *          invert = generic_invert,
+         const WholeElim * whole = 0)
 {
     return Ops{ &Generic<K>::add,
                 &Generic<K>::sub,
@@ -990,9 +1002,7 @@ make_ops(EchelonScratch * echelon_scratch = generic_echelon_scratch,
                 echelon,
                 invert_scratch,
                 invert,
-                work_field,
-                to_work,
-                from_work };
+                whole };
 }
 
 }    // namespace packmat

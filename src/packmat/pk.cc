@@ -7,9 +7,9 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  The kind PK (pk.h): passes over words and rows, v * M, M * v, the dot
-**  product and transposition on PK words; other products and elimination
-**  by M8's kernels.
+**  The kind PK (pk.h): passes over words, v * M, M * v, the dot product
+**  and transposition on PK words; other products by M8's kernels.
+**  Elimination is in pkelim.cc.
 */
 
 #include "pk.h"
@@ -23,25 +23,8 @@ const uint32_t Pk::CPW;
 const uint64_t Pk::MASK;
 const uint64_t Pk::LOW;
 const uint64_t Pk::GUARD;
-const uint32_t PkRows::CPW;
 
 namespace {
-
-// Calls fn(k0, k1) on runs [k0, k1) of POLL_WORK of the words [0, words),
-// the last one shorter, and ticks p by its length after each
-template <class Fn>
-int runs(size_t words, Poll & p, Fn fn)
-{
-    size_t k = 0;
-    do {
-        const size_t e = words - k > POLL_WORK ? k + POLL_WORK : words;
-        fn(k, e);
-        if (p.tick(e - k))
-            return PACKMAT_INTERRUPTED;
-        k = e;
-    } while (k < words);
-    return PACKMAT_OK;
-}
 
 // d[k] = op(a[k]) for k in [k0, k1). d == a takes a loop of its own, which
 // needs no overlap test to be vectorised (as Narrow::lanes in modn.cc).
@@ -198,44 +181,6 @@ void Pk::addmul_words(const packmat_field & f,
                 return sub(g, y, times(x, 3, P));
             });
     }
-}
-
-// PK word k gives M8 words 2k and 2k + 1, the second only if the row has
-// cells there
-int PkRows::unpack_m8(uint64_t *       d,
-                      const uint64_t * a,
-                      uint32_t         cells,
-                      Poll &           p)
-{
-    const size_t words = pk_words(CPW, cells);
-    const bool   odd = pk_words(8, cells) % 2 == 1;
-    return runs(words, p, [&](size_t k0, size_t k1) {
-        const size_t full = odd && k1 == words ? k1 - 1 : k1;
-        for (size_t k = k0; k < full; k++) {
-            d[2 * k] = Pk::to_bytes(a[k]);
-            d[2 * k + 1] = Pk::to_bytes(a[k] >> 32);
-        }
-        if (full < k1)
-            d[2 * full] = Pk::to_bytes(a[full]);
-    });
-}
-
-int PkRows::pack_m8(uint64_t *       d,
-                    const uint64_t * a,
-                    uint32_t         cells,
-                    Poll &           p)
-{
-    const size_t words = pk_words(CPW, cells);
-    const bool   odd = pk_words(8, cells) % 2 == 1;
-    return runs(words, p, [&](size_t k0, size_t k1) {
-        const size_t full = odd && k1 == words ? k1 - 1 : k1;
-        for (size_t k = k0; k < full; k++) {
-            const uint64_t lo = Pk::from_bytes(a[2 * k]);
-            d[k] = lo | Pk::from_bytes(a[2 * k + 1]) << 32;
-        }
-        if (full < k1)
-            d[full] = Pk::from_bytes(a[2 * full]);
-    });
 }
 
 namespace {
@@ -552,59 +497,11 @@ int Pk::product(packmat_mat  d,
     return PACKMAT_OK;
 }
 
-/****************************************************************************
-**
-**  Elimination on PK words is the generic code. From LANE_ELIM_MIN rows and
-**  columns on, where M8 eliminates in lanes, packmat_rank,
-**  packmat_determinant and packmat_inverse eliminate in M8 cells instead,
-**  in their working copy (echelon.cc), which these convert to and from.
-*/
-
-namespace {
-
-int work_field(const packmat_field * f,
-               uint32_t              nrows,
-               uint32_t              ncols,
-               packmat_field *       w)
-{
-    if (nrows < LANE_ELIM_MIN || ncols < LANE_ELIM_MIN)
-        return 0;
-    *w = m8_field(*f);
-    return 1;
-}
-
-// w = a, w an M8 view of a's dimensions; work_field gives M8 only to
-// matrices of at least 12 columns, whose rows share no word in either kind
-void to_m8(packmat_mat w, packmat_mat a)
-{
-    PACKMAT_ASSERT(a.ncols >= LANE_ELIM_MIN);
-    const size_t s = layout_stride(Pk::CPW, a.ncols);
-    const size_t s8 = layout_stride(8, a.ncols);
-    Poll         p(0, 0);
-    for (uint32_t i = 0; i < a.nrows; i++)
-        PkRows::unpack_m8(w.w + i * s8, a.w + i * s, a.ncols, p);
-}
-
-// d = w, the inverse of to_m8
-void from_m8(packmat_mat d, packmat_mat w)
-{
-    PACKMAT_ASSERT(d.ncols >= LANE_ELIM_MIN);
-    const size_t s = layout_stride(Pk::CPW, d.ncols);
-    const size_t s8 = layout_stride(8, d.ncols);
-    Poll         p(0, 0);
-    for (uint32_t i = 0; i < d.nrows; i++)
-        PkRows::pack_m8(d.w + i * s, w.w + i * s8, d.ncols, p);
-}
-
-}    // namespace
-
 const Kernels pk_kernels = cell_kernels<4>();
-const Ops     pk_ops = make_ops<Pk>(generic_echelon_scratch,
-                                    generic_echelon,
+const Ops     pk_ops = make_ops<Pk>(pk_echelon_scratch,
+                                    pk_echelon,
                                     generic_invert_scratch,
                                     generic_invert,
-                                    work_field,
-                                    to_m8,
-                                    from_m8);
+                                    &pk_whole_elim);
 
 }    // namespace packmat

@@ -91,6 +91,7 @@ SOURCES += src/packmat/matrix.cc
 SOURCES += src/packmat/modn.cc
 SOURCES += src/packmat/ops.cc
 SOURCES += src/packmat/pk.cc
+SOURCES += src/packmat/pkelim.cc
 SOURCES += src/permutat.cc
 SOURCES += src/plist.c
 SOURCES += src/pperm.cc
