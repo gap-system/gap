@@ -735,9 +735,11 @@ void test_vec_mul_bounds()
 }
 
 // The routes by the scratch they take: the narrow elimination (a copy, no
-// tables) up to 4 words a row; tables of 3 rows for p = 5 from 400 rows,
-// 2 rows for p = 7; the inverse through M8 cells from 65 to 175 rows;
-// greasing products from 400^3 (p = 5) and 300^3 (p = 7) cell products
+// tables) up to 4 words a row; tables of 1, 2 and 3 pivot rows from 0, 20
+// and 400 rows for p = 5, from 0, 40 and 2000 for p = 7, at most 256 KiB;
+// the inverse through M8 cells from 65 to 175 rows; greasing products from
+// 400^3 (p = 5) and 300^3 (p = 7) cell products, for p = 7 with 3 tables a
+// pass from 800 rows of a
 void test_routes()
 {
     snprintf(where, sizeof(where), "PK routes");
@@ -761,6 +763,21 @@ void test_routes()
               (p == 5 ? panels : 2 * e2 * 22 * 8));
         CHECK(packmat_mul_scratch(f, 400, 400, 400) ==
               (p == 5 ? 2 * e3 * 25 * 8 : 2 * e2 * 25 * 8));
+        const uint32_t edge[] = { p == 5 ? 20u : 40u, p == 5 ? 400u : 2000u };
+        for (uint32_t x : edge)
+            for (uint32_t r : { x - 1, x }) {
+                const uint64_t e = 2 * (r < edge[0]   ? p
+                                        : r < edge[1] ? e2
+                                                      : e3);
+                const uint64_t w = e * 63 <= 32768 ? e * 63 : 32768 / e * e;
+                CHECK(packmat_echelon_scratch(f, r, 1000) == w * 8);
+            }
+        for (uint32_t m : { 799u, 800u })
+            CHECK(packmat_mul_scratch(f, m, 300, 300) == (p == 5 ? 2 * e3
+                                                          : m < 800
+                                                              ? 2 * e2
+                                                              : 3 * e2) *
+                                                             19 * 8);
     }
 }
 
