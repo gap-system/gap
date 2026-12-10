@@ -7,9 +7,9 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  The kind PK (pk.h): passes over words, v * M, M * v, the dot product
-**  and transposition on PK words; other products by M8's kernels.
-**  Elimination is in pkelim.cc.
+**  The kind PK (pk.h): passes over words, v * M, M * v, the dot product,
+**  transposition and products on PK words, products also by M8's panel
+**  kernel. Elimination is in pkelim.cc.
 */
 
 #include "pk.h"
@@ -198,14 +198,15 @@ packmat_field m8_field(const packmat_field & f)
 
 /****************************************************************************
 **
-**  v * M on PK words: for t <= (p - 1) / 2, acc[t - 1] sums the rows of M
-**  whose entry in v is t, minus those whose entry is p - t; then d is the
-**  sum of t acc[t - 1]. Columns go in chunks of CHUNK words, so that the
-**  sums stay on the stack. Ticks the words of each row added, and those of
-**  d.
+**  v * M on PK words: acc[x] sums the rows of M whose entry in v is x, x in
+**  [1, p); then d is the sum over t <= (p - 1) / 2 of t (acc[t] - acc[p -
+**  t]). Indexing the sums by the entry needs no branch on it. Columns go in
+**  chunks of CHUNK words, so that the sums stay on the stack. Ticks the
+**  words of each row added, and those of d. Rows of 2 or 3 words go by
+**  vec_mul_lanes instead.
 */
 
-const size_t CHUNK = 256;
+const size_t CHUNK = 128;
 
 // Calls fn(j, x) for each nonzero cell x of the vector v, at index j, until
 // fn returns true; then returns true
@@ -225,59 +226,182 @@ inline bool for_nonzero_entries(packmat_mat v, Fn fn)
     return false;
 }
 
+// Word k of d from the sums acc[x], each `stride` words apart
+inline uint64_t combine(const packmat_field & f,
+                        const uint64_t *      acc,
+                        size_t                stride,
+                        size_t                k)
+{
+    const uint64_t P = Pk::ps(f);
+    const uint64_t n = f.n;
+    uint64_t       r = Pk::sub(f, acc[stride + k], acc[(n - 1) * stride + k]);
+    r = Pk::add(
+        f, r,
+        Pk::times(Pk::sub(f, acc[2 * stride + k], acc[(n - 2) * stride + k]),
+                  2, P));
+    if (n == 7)
+        r = Pk::add(
+            f, r,
+            Pk::times(Pk::sub(f, acc[3 * stride + k], acc[4 * stride + k]), 3,
+                      P));
+    return r;
+}
+
+// vec_mul for rows of W words, with W known to the compiler; for W > 1 two
+// sets of sums for alternate entries, so that an entry rarely waits for the
+// sum that the one before it changed
+template <unsigned W>
+int vec_mul_words(const packmat_field & f,
+                  packmat_mat           d,
+                  packmat_mat           v,
+                  packmat_mat           m,
+                  Poll &                p)
+{
+    const packmat_field g = f;
+    Poll                q = p;
+    uint64_t            acc[2][7 * W] = {};
+    // one set for rows of a word, whose merge would cost as much
+    const unsigned flip = W > 1 ? 1 : 0;
+    unsigned       par = 0;
+    const bool stop = for_nonzero_entries(v, [&, g](uint32_t j, uint64_t x) {
+        const uint64_t * row = m.w + (size_t)j * W;
+        uint64_t *       ax = acc[par] + x * W;
+        par ^= flip;
+        for (unsigned k = 0; k < W; k++)
+            ax[k] = Pk::add(g, ax[k], row[k]);
+        return q.tick(W);
+    });
+    if (stop) {
+        p = q;
+        return PACKMAT_INTERRUPTED;
+    }
+    if (flip)
+        for (unsigned k = 0; k < 7 * W; k++)
+            acc[0][k] = Pk::add(g, acc[0][k], acc[1][k]);
+    for (unsigned k = 0; k < W; k++)
+        d.w[k] = combine(g, acc[0], W, k);
+    const bool st = q.tick(W);
+    p = q;
+    return st ? PACKMAT_INTERRUPTED : PACKMAT_OK;
+}
+
+// vec_mul for rows of W words in 16-bit lanes, a lane per cell: the sums of
+// products of up to LANE_ROWS rows, below 6 + 36 LANE_ROWS < 43690, are
+// reduced by (x * m18) >> 18 = floor(x / p), m18 = ceil(2^18 / p). Byte e
+// of a word holds the same two cells in rows, v and d, on any byte order.
+// Ticks W for each row.
+const uint32_t LANE_ROWS = 1024;
+
+template <unsigned W>
+int vec_mul_lanes(const packmat_field & f,
+                  packmat_mat           d,
+                  packmat_mat           v,
+                  packmat_mat           m,
+                  Poll &                p)
+{
+    const uint32_t P = (uint32_t)f.n;
+    const uint32_t m18 = (uint32_t)((((uint64_t)1 << 18) + P - 1) / P);
+    const uint32_t k = m.nrows;
+    Poll           q = p;
+    uint16_t       lo[8 * W] = {}, hi[8 * W] = {};
+    for (uint32_t t0 = 0; t0 < k; t0 += LANE_ROWS) {
+        const uint32_t t1 = k - t0 < LANE_ROWS ? k : t0 + LANE_ROWS;
+        for (uint32_t t = t0; t < t1; t++) {
+            const uint16_t c =
+                (uint16_t)((v.w[t / Pk::CPW] >> (t % Pk::CPW * Pk::B)) &
+                           Pk::MASK);
+            const unsigned char * b =
+                reinterpret_cast<const unsigned char *>(m.w + (size_t)t * W);
+            for (unsigned e = 0; e < 8 * W; e++) {
+                lo[e] = (uint16_t)(lo[e] + c * (b[e] & 15));
+                hi[e] = (uint16_t)(hi[e] + c * (b[e] >> 4));
+            }
+            if (q.tick(W)) {
+                p = q;
+                return PACKMAT_INTERRUPTED;
+            }
+        }
+        for (unsigned e = 0; e < 8 * W; e++) {
+            lo[e] = (uint16_t)(lo[e] - P * ((lo[e] * m18) >> 18));
+            hi[e] = (uint16_t)(hi[e] - P * ((hi[e] * m18) >> 18));
+        }
+    }
+    unsigned char * db = reinterpret_cast<unsigned char *>(d.w);
+    for (unsigned e = 0; e < 8 * W; e++)
+        db[e] = (unsigned char)(lo[e] | hi[e] << 4);
+    p = q;
+    return PACKMAT_OK;
+}
+
 int vec_mul(packmat_mat d, packmat_mat v, packmat_mat m, Poll & p)
 {
     const packmat_field f = *d.f;
-    const uint64_t      P = Pk::ps(f);
-    const unsigned      T = (unsigned)(f.n - 1) / 2;
     const uint32_t      n = m.ncols;
 
     // rows that share words: one word each
     if (n <= Pk::CPW / 2) {
-        uint64_t   acc[3] = { 0, 0, 0 };
+        uint64_t   acc[7] = { 0, 0, 0, 0, 0, 0, 0 };
+        Poll       q = p;
         const bool stop = for_nonzero_entries(v, [&](uint32_t j, uint64_t x) {
-            const uint64_t row = Pk::shared_row(m, j);
-            if (x <= T)
-                acc[x - 1] = Pk::add(f, acc[x - 1], row);
-            else
-                acc[f.n - x - 1] = Pk::sub(f, acc[f.n - x - 1], row);
-            return p.tick(1);
+            acc[x] = Pk::add(f, acc[x], Pk::shared_row(m, j));
+            return q.tick(1);
         });
+        p = q;
         if (stop)
             return PACKMAT_INTERRUPTED;
-        uint64_t r = Pk::add(f, acc[0], Pk::times(acc[1], 2, P));
-        if (T == 3)
-            r = Pk::add(f, r, Pk::times(acc[2], 3, P));
-        d.w[0] = r;
+        d.w[0] = combine(f, acc, 1, 0);
         return p.tick(1) ? PACKMAT_INTERRUPTED : PACKMAT_OK;
     }
 
     const size_t s = layout_stride(Pk::CPW, n);
+    switch (s) {
+    case 1:
+        return vec_mul_words<1>(f, d, v, m, p);
+    case 2:
+        return vec_mul_lanes<2>(f, d, v, m, p);
+    case 3:
+        return vec_mul_lanes<3>(f, d, v, m, p);
+    case 4:
+        return vec_mul_words<4>(f, d, v, m, p);
+    default:
+        break;
+    }
+    // p = 7: the sums in excess form (Pk::add_excess7)
+    const bool ex = f.n == 7;
+    Poll       q = p;
     for (size_t w0 = 0; w0 < s; w0 += CHUNK) {
         const size_t cw = s - w0 < CHUNK ? s - w0 : CHUNK;
-        uint64_t     acc[3][CHUNK];
-        for (unsigned t = 0; t < T; t++)
-            memset(acc[t], 0, cw * sizeof(uint64_t));
-        const bool stop = for_nonzero_entries(v, [&](uint32_t j, uint64_t x) {
-            const uint64_t * row = m.w + j * s + w0;
-            if (x <= T)
-                Pk::add_words(f, acc[x - 1], acc[x - 1], row, cw);
-            else
-                Pk::sub_words(f, acc[f.n - x - 1], acc[f.n - x - 1], row, cw);
-            return p.tick(cw);
-        });
-        if (stop)
+        uint64_t     acc[7 * CHUNK];
+        for (size_t k = cw; k < f.n * cw; k++)
+            acc[k] = ex ? Pk::LOW : 0;
+        const bool stop =
+            for_nonzero_entries(v, [&, f](uint32_t j, uint64_t x) {
+                const uint64_t * row = m.w + j * s + w0;
+                uint64_t *       ax = acc + x * cw;
+                if (ex)
+                    for (size_t k = 0; k < cw; k++)
+                        ax[k] = Pk::add_excess7(row[k], ax[k]) + Pk::LOW;
+                else
+                    for (size_t k = 0; k < cw; k++)
+                        ax[k] = Pk::add(f, ax[k], row[k]);
+                return q.tick(cw);
+            });
+        if (stop) {
+            p = q;
             return PACKMAT_INTERRUPTED;
-        uint64_t * dw = d.w + w0;
-        for (size_t k = 0; k < cw; k++) {
-            uint64_t r = Pk::add(f, acc[0][k], Pk::times(acc[1][k], 2, P));
-            if (T == 3)
-                r = Pk::add(f, r, Pk::times(acc[2][k], 3, P));
-            dw[k] = r;
         }
-        if (p.tick(cw))
+        if (ex)
+            for (size_t k = cw; k < f.n * cw; k++)
+                acc[k] -= Pk::LOW;
+        uint64_t * dw = d.w + w0;
+        for (size_t k = 0; k < cw; k++)
+            dw[k] = combine(f, acc, cw, k);
+        if (q.tick(cw)) {
+            p = q;
             return PACKMAT_INTERRUPTED;
+        }
     }
+    p = q;
     return PACKMAT_OK;
 }
 
@@ -401,9 +525,35 @@ uint64_t Pk::dot(packmat_mat a, packmat_mat b)
     return mod_reduce(*a.f, s);
 }
 
+// The dot product of rows of at most 8 cells by multiplications of words:
+// their even and their odd cells as bytes, times those of the vector in
+// reversed byte order, hold the sum of their products in byte 3, since no
+// byte of the product passes 4 * 36 < 256
+struct SwarVec {
+    uint64_t e, o;
+
+    static uint64_t reversed(uint64_t x)
+    {
+        return (x & 0xff) << 24 | (x & 0xff00) << 8 | (x >> 8 & 0xff00) |
+               x >> 24;
+    }
+
+    explicit SwarVec(uint64_t v)
+        : e(reversed(v & 0x0f0f0f0f)), o(reversed(v >> 4 & 0x0f0f0f0f))
+    {
+    }
+
+    uint64_t dot(uint64_t x) const
+    {
+        return ((x & 0x0f0f0f0f) * e >> 24 & 0xff) +
+               ((x >> 4 & 0x0f0f0f0f) * o >> 24 & 0xff);
+    }
+};
+
 // d[i] = row i of m times v, by chunks of DOT_CHUNK words of v: entry i of
-// d holds the residue of the chunks so far. Ticks 1 + the words of each
-// chunk of each row.
+// d holds the residue of the chunks so far; the 16 entries of a word of d
+// are stored at once. Rows that share words by SwarVec. Ticks 1 + the words
+// of each chunk of each row.
 int Pk::mat_mul_vec(packmat_mat  d,
                     packmat_mat  m,
                     packmat_mat  v,
@@ -414,19 +564,22 @@ int Pk::mat_mul_vec(packmat_mat  d,
     Poll p(poll, data);
     if (p.tick(num_words(d)))
         return PACKMAT_INTERRUPTED;
-    const packmat_field f = *d.f;
-    const uint32_t      nc = m.ncols;
+    const SmallMod mod(d.f->n);
+    const uint32_t nc = m.ncols, nr = m.nrows;
     if (nc == 0)
         return PACKMAT_OK;
     if (nc <= CPW / 2) {
-        unsigned char lo[8], hi[8];
-        split(lo, hi, v.w, 1);
-        for (uint32_t i = 0; i < m.nrows; i++) {
-            const uint64_t row = Pk::shared_row(m, i);
-            d.w[i / CPW] |= mod_reduce(f, nib_dot(&row, lo, hi, 1))
-                            << (i % CPW * B);
-            if (p.tick(2))
-                return PACKMAT_INTERRUPTED;
+        const SwarVec sv(v.w[0]);
+        for (uint32_t i0 = 0; i0 < nr; i0 += CPW) {
+            const uint32_t i1 = nr - i0 < CPW ? nr : i0 + CPW;
+            uint64_t       w = 0;
+            for (uint32_t i = i0; i < i1; i++) {
+                const uint64_t row = Pk::shared_row(m, i);
+                w |= mod(sv.dot(row)) << ((i - i0) * B);
+                if (p.tick(2))
+                    return PACKMAT_INTERRUPTED;
+            }
+            d.w[i0 / CPW] = w;
         }
         return PACKMAT_OK;
     }
@@ -435,26 +588,291 @@ int Pk::mat_mul_vec(packmat_mat  d,
         const size_t  cw = s - k0 < DOT_CHUNK ? s - k0 : DOT_CHUNK;
         unsigned char lo[8 * DOT_CHUNK], hi[8 * DOT_CHUNK];
         split(lo, hi, v.w + k0, cw);
-        for (uint32_t i = 0; i < m.nrows; i++) {
-            uint64_t &     w = d.w[i / CPW];
-            const unsigned sh = i % CPW * B;
-            const uint64_t r =
-                mod_reduce(f, ((w >> sh) & MASK) +
-                                  nib_dot(m.w + i * s + k0, lo, hi, cw));
-            w = (w & ~(MASK << sh)) | r << sh;
-            if (p.tick(1 + cw))
+        for (uint32_t i0 = 0; i0 < nr; i0 += CPW) {
+            const uint32_t i1 = nr - i0 < CPW ? nr : i0 + CPW;
+            const uint64_t old = d.w[i0 / CPW];
+            uint64_t       w = 0;
+            for (uint32_t i = i0; i < i1; i++) {
+                const unsigned sh = (i - i0) * B;
+                const uint64_t r = mod(((old >> sh) & MASK) +
+                                       nib_dot(m.w + i * s + k0, lo, hi, cw));
+                w |= r << sh;
+                // a stop leaves d's word as it was, also a valid object
+                if (p.tick(1 + cw))
+                    return PACKMAT_INTERRUPTED;
+            }
+            d.w[i0 / CPW] = w;
+        }
+    }
+    return PACKMAT_OK;
+}
+
+/****************************************************************************
+**
+**  Products. Routes by shape (pk_mul_route):
+**  - grease: rows of a and b at words. For each group of l rows of b, a
+**    table of their p^l combinations, each entry one addition from an
+**    earlier one; each row of d adds the entries that its cells of a
+**    select, g tables per pass over the rows of d. Columns go by slices of
+**    words, so that the tables fit in GREASE_WORDS of scratch. For p = 7
+**    the entries are in excess form, which saves two operations a word.
+**  - panels: M8's panel kernel (lanes.cc), with M8's scratch.
+**  - rows: each row of a as v * M, for fewer than BLOCKED_DIM rows of a or
+**    columns of b.
+*/
+
+uint32_t pk_mul_route_override = 0;
+uint32_t pk_grease_override[3] = { 0, 0, 0 };
+
+namespace {
+
+const size_t   GREASE_WORDS = ((size_t)256 << 10) / sizeof(uint64_t);
+const unsigned GREASE_L_MAX = 6;
+const unsigned GREASE_G_MAX = 4;
+
+struct GreasePlan {
+    unsigned l, g;     // rows of b per table, tables per pass
+    uint32_t e;        // p^l
+    size_t   slice;    // words of a table entry
+};
+
+// Measured on munk (WP18): p = 5 takes tables of 3 rows, 2 a pass; p = 7,
+// whose excess form makes adding cheaper than building tables, takes
+// tables of 2 rows, 3 a pass from 800 rows of a on
+GreasePlan grease_plan(uint64_t p, uint32_t m, uint32_t k, uint32_t n)
+{
+    GreasePlan g;
+    g.l = p == 5 ? 3 : 2;
+    if (g.l > k)
+        g.l = k;
+    if (pk_grease_override[0])
+        g.l = pk_grease_override[0] < GREASE_L_MAX ? pk_grease_override[0]
+                                                   : GREASE_L_MAX;
+    g.e = 1;
+    for (unsigned t = 0; t < g.l; t++)
+        g.e *= (uint32_t)p;
+    // tables of entries of two words at least
+    while (g.l > 1 && 2 * (size_t)g.e > GREASE_WORDS) {
+        g.l--;
+        g.e /= (uint32_t)p;
+    }
+    const uint32_t groups = (k + g.l - 1) / g.l;
+    g.g = pk_grease_override[1] ? pk_grease_override[1]
+          : p == 7 && m >= 800  ? 3
+                                : 2;
+    while (g.g > 1 && (g.g > groups || 2 * (size_t)g.g * g.e > GREASE_WORDS))
+        g.g--;
+    const size_t width = layout_stride(Pk::CPW, n);
+    g.slice = GREASE_WORDS / ((size_t)g.g * g.e);
+    if (pk_grease_override[2] && pk_grease_override[2] < g.slice)
+        g.slice = pk_grease_override[2];
+    if (g.slice > width)
+        g.slice = width;
+    return g;
+}
+
+size_t grease_scratch(uint64_t p, uint32_t m, uint32_t k, uint32_t n)
+{
+    const GreasePlan g = grease_plan(p, m, k, n);
+    return (size_t)g.g * g.e * g.slice * sizeof(uint64_t);
+}
+
+// Table T of the combinations of the `len` rows of b from row r on, words
+// [o, o + w); for p = 7 in excess form (Pk::add_excess7)
+inline void grease_table(const packmat_field & f,
+                         uint64_t *            T,
+                         packmat_mat           b,
+                         size_t                sb,
+                         uint32_t              r,
+                         unsigned              len,
+                         size_t                o,
+                         size_t                w)
+{
+    const packmat_field g = f;
+    const bool          ex = g.n == 7;
+    for (size_t q = 0; q < w; q++)
+        T[q] = ex ? Pk::LOW : 0;
+    for (uint32_t y = 0, base = 1; y < len; y++, base *= (uint32_t)g.n) {
+        const uint64_t * row = b.w + (size_t)(r + y) * sb + o;
+        for (uint32_t x = base; x < base * g.n; x++) {
+            uint64_t *       dst = T + (size_t)x * w;
+            const uint64_t * src = T + (size_t)(x - base) * w;
+            if (ex)
+                for (size_t q = 0; q < w; q++)
+                    dst[q] = Pk::add_excess7(row[q], src[q]) + Pk::LOW;
+            else
+                for (size_t q = 0; q < w; q++)
+                    dst[q] = Pk::add(g, src[q], row[q]);
+        }
+    }
+}
+
+// Rows of d, words [o, o + w), += the entries of G tables at T[t] that the
+// cells [c[t], c[t] + len[t]) of each row of a select; EX: the tables are
+// in excess form
+template <unsigned G, bool EX>
+bool grease_rows(const packmat_field & f,
+                 packmat_mat           d,
+                 packmat_mat           a,
+                 size_t                sd,
+                 size_t                sa,
+                 uint64_t * const *    T,
+                 const uint32_t *      c,
+                 const unsigned *      len,
+                 size_t                o,
+                 size_t                w,
+                 Poll &                pp)
+{
+    const packmat_field g = f;
+    Poll                p = pp;
+    for (uint32_t i = 0; i < a.nrows; i++) {
+        const uint64_t * ai = a.w + (size_t)i * sa;
+        const uint64_t * s[G];
+        bool             any = false;
+        for (unsigned t = 0; t < G; t++) {
+            const uint32_t x = pk_digits(g.n, ai, c[t], len[t]);
+            any = any || x != 0;
+            s[t] = T[t] + (size_t)x * w;
+        }
+        if (!any) {
+            if (p.tick(1)) {
+                pp = p;
+                return true;
+            }
+            continue;
+        }
+        uint64_t * di = d.w + (size_t)i * sd + o;
+        for (size_t q = 0; q < w; q++) {
+            uint64_t y = di[q];
+            for (unsigned t = 0; t < G; t++)
+                y = EX ? Pk::add_excess7(y, s[t][q]) : Pk::add(g, y, s[t][q]);
+            di[q] = y;
+        }
+        if (p.tick((uint64_t)G * w)) {
+            pp = p;
+            return true;
+        }
+    }
+    pp = p;
+    return false;
+}
+
+template <bool EX>
+bool grease_pass(unsigned              cnt,
+                 const packmat_field & f,
+                 packmat_mat           d,
+                 packmat_mat           a,
+                 size_t                sd,
+                 size_t                sa,
+                 uint64_t * const *    T,
+                 const uint32_t *      c,
+                 const unsigned *      len,
+                 size_t                o,
+                 size_t                w,
+                 Poll &                p)
+{
+    switch (cnt) {
+    case 1:
+        return grease_rows<1, EX>(f, d, a, sd, sa, T, c, len, o, w, p);
+    case 2:
+        return grease_rows<2, EX>(f, d, a, sd, sa, T, c, len, o, w, p);
+    case 3:
+        return grease_rows<3, EX>(f, d, a, sd, sa, T, c, len, o, w, p);
+    default:
+        return grease_rows<4, EX>(f, d, a, sd, sa, T, c, len, o, w, p);
+    }
+}
+
+int grease_product(
+    packmat_mat d, packmat_mat a, packmat_mat b, void * scratch, Poll & p)
+{
+    const packmat_field f = *d.f;
+    const uint32_t      m = a.nrows, k = a.ncols, n = b.ncols;
+    const GreasePlan    g = grease_plan(f.n, m, k, n);
+    const size_t        sa = layout_stride(Pk::CPW, k);
+    const size_t        sb = layout_stride(Pk::CPW, n), sd = sb;
+    const uint32_t      groups = (k + g.l - 1) / g.l;
+    uint64_t * const    tab = static_cast<uint64_t *>(scratch);
+    for (size_t o = 0; o < sb; o += g.slice) {
+        const size_t w = sb - o < g.slice ? sb - o : g.slice;
+        for (uint32_t g0 = 0; g0 < groups; g0 += g.g) {
+            const unsigned cnt = groups - g0 < g.g ? groups - g0 : g.g;
+            uint64_t *     T[GREASE_G_MAX];
+            uint32_t       c[GREASE_G_MAX];
+            unsigned       len[GREASE_G_MAX];
+            uint64_t       built = 0;
+            for (unsigned t = 0; t < cnt; t++) {
+                c[t] = (g0 + t) * g.l;
+                len[t] = k - c[t] < g.l ? k - c[t] : g.l;
+                T[t] = tab + (size_t)t * g.e * w;
+                grease_table(f, T[t], b, sb, c[t], len[t], o, w);
+                built += (uint64_t)g.e * w;
+            }
+            if (p.tick(built))
+                return PACKMAT_INTERRUPTED;
+            if (f.n == 7 ? grease_pass<true>(cnt, f, d, a, sd, sa, T, c, len,
+                                             o, w, p)
+                         : grease_pass<false>(cnt, f, d, a, sd, sa, T, c, len,
+                                              o, w, p))
                 return PACKMAT_INTERRUPTED;
         }
     }
     return PACKMAT_OK;
 }
 
-// Blocked products by M8's panels (lanes.cc), with their scratch; the
-// others row by row, as v * M on PK words
-size_t
-Pk::mul_scratch(const packmat_field *, uint32_t m, uint32_t k, uint32_t n)
+enum Route { ROUTE_RULE, ROUTE_ROWS, ROUTE_GREASE = 3, ROUTE_PANELS };
+
+// Rows of a and b at words
+bool grease_takes(uint32_t k, uint32_t n)
 {
-    return blocked(m, k, n) ? pk_lane_mul_scratch(k, n) : 0;
+    return k > Pk::CPW / 2 && n > Pk::CPW / 2;
+}
+
+// Panels for at least BLOCKED_DIM rows of a and columns of b
+bool panels_take(uint32_t m, uint32_t n)
+{
+    return m >= BLOCKED_DIM && n >= BLOCKED_DIM;
+}
+
+// Greasing beats the panels from these m k n on (munk, WP18): 400^3 for
+// p = 5, 300^3 for p = 7
+bool grease_pays(uint64_t p, uint32_t m, uint32_t k, uint32_t n)
+{
+    const uint64_t mkn = (uint64_t)m * k * n;
+    return mkn >= (p == 5 ? (uint64_t)64000000 : (uint64_t)27000000);
+}
+
+Route pk_mul_route(uint64_t p, uint32_t m, uint32_t k, uint32_t n)
+{
+    const Route o = (Route)pk_mul_route_override;
+    if (o == ROUTE_GREASE && grease_takes(k, n))
+        return o;
+    if (o == ROUTE_PANELS && panels_take(m, n))
+        return o;
+    if (o == ROUTE_ROWS)
+        return o;
+    if (!panels_take(m, n))
+        return ROUTE_ROWS;
+    if (grease_takes(k, n) && grease_pays(p, m, k, n))
+        return ROUTE_GREASE;
+    return ROUTE_PANELS;
+}
+
+}    // namespace
+
+size_t
+Pk::mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+{
+    if (m == 0 || k == 0 || n == 0)
+        return 0;
+    switch (pk_mul_route(f->n, m, k, n)) {
+    case ROUTE_GREASE:
+        return grease_scratch(f->n, m, k, n);
+    case ROUTE_PANELS:
+        return pk_lane_mul_scratch(k, n);
+    default:
+        return 0;
+    }
 }
 
 int Pk::product(packmat_mat  d,
@@ -471,8 +889,14 @@ int Pk::product(packmat_mat  d,
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
     if (m == 0 || k == 0 || n == 0)
         return PACKMAT_OK;
-    if (blocked(m, k, n))
+    switch (pk_mul_route(d.f->n, m, k, n)) {
+    case ROUTE_GREASE:
+        return grease_product(d, a, b, scratch, p);
+    case ROUTE_PANELS:
         return pk_lane_product(m8_field(*d.f), d, a, b, scratch, p);
+    default:
+        break;
+    }
 
     // a row of a or d that shares a word is a word of its own here
     const bool   ashared = layout_rpw(CPW, k) > 1;

@@ -682,9 +682,8 @@ int lane_product(const packmat_field & f,
                  void *                scratch,
                  Poll &                p);
 
-// PK products d = a * b by M8's panels, for blocked shapes, d zeroed; the
-// panel takes pk_lane_mul_scratch(k, n) bytes of scratch. f8 is the M8
-// context of p.
+// PK products d = a * b by M8's panels, d zeroed; the panel takes
+// pk_lane_mul_scratch(k, n) bytes of scratch. f8 is the M8 context of p.
 size_t pk_lane_mul_scratch(uint32_t k, uint32_t n);
 int    pk_lane_product(const packmat_field & f8,
                        packmat_mat           d,

@@ -968,12 +968,12 @@ static void test_interrupts()
         test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
     }
 
-    // PK: products by M8's lanes, with conversions that tick the words of a
-    // and b and the rows of d; v * M and M * v on PK words, also with rows
-    // that share words
+    // PK: products by rows, M8's panels or greasing; v * M and M * v on PK
+    // words, also with rows that share words
     for (uint64_t p = 5; p <= 7; p += 2) {
         Field F(PACKMAT_PK, p, 0);
         test_interrupt(F.f, MUL, 200, 200, 200, 200);
+        test_interrupt(F.f, MUL, 400, 400, 400, 400);
         test_interrupt(F.f, MUL, 30000, 40, 40, 3);
         test_interrupt(F.f, MUL, 2, 50000, 50000, 37);
         test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 2001);
@@ -1458,28 +1458,39 @@ static void test_mul_scratch()
         const uint64_t s = NARROW[q].n - 1;
         uint32_t       kc = 0, nr = 0, ncmax = 0, cell = 0;
         if (NARROW[q].kind == PACKMAT_PK) {
-            // M8's panels of bytes, b's columns padded to PK words; others
-            // take none
+            // M8's panels of bytes, b's columns padded to PK words, from 4
+            // rows of a and columns of b on, or greasing tables of at most
+            // 256 KiB from 64e6 (p = 5) or 27e6 (p = 7) cell products on;
+            // fewer rows or columns take none
             Field                    M8(PACKMAT_M8, NARROW[q].n, 0);
             const packmat::LaneShape sh = packmat::lane_shape<uint8_t>(*M8.f);
+            const uint64_t big = NARROW[q].n == 5 ? 64000000 : 27000000;
             for (int t = 0; t < 200; t++) {
                 const uint32_t m = random_dim(), k = random_dim(),
                                n = random_dim();
                 const uint64_t n16 = ((uint64_t)n + 15) / 16 * 16;
                 const uint64_t nc = n16 < sh.nc ? n16 : sh.nc;
                 const size_t   bytes = packmat_mul_scratch(N.f, m, k, n);
+                const bool     grease =
+                    k > 8 && n > 8 && (uint64_t)m * k * n >= big;
                 most = bytes > most ? bytes : most;
-                CHECK(bytes ==
-                      (packmat_mul_scratch(M8.f, m, k, n) == 0
-                           ? 0
-                           : (size_t)(k < sh.kc ? k : sh.kc) *
-                                 ((nc + sh.nr - 1) / sh.nr * sh.nr)));
+                if (m < 4 || n < 4 || k == 0)
+                    CHECK(bytes == 0);
+                else if (grease)
+                    CHECK(bytes > 0 && bytes <= ((size_t)256 << 10));
+                else
+                    CHECK(bytes == (size_t)(k < sh.kc ? k : sh.kc) *
+                                       ((nc + sh.nr - 1) / sh.nr * sh.nr));
             }
+            // 2 tables of 5^3 entries of 63 words; 3 of 7^2
             CHECK(packmat_mul_scratch(N.f, 1000, 1000, 1000) ==
-                  (size_t)(1000 < sh.kc ? 1000 : sh.kc) * 128);
+                  (NARROW[q].n == 5 ? 2 * 125 * 63 * 8 : 3 * 49 * 63 * 8));
             CHECK(packmat_mul_scratch(N.f, 1000, 40, 4) == 40 * sh.nr);
-            CHECK(packmat_mul_scratch(N.f, 4, 64, 127) == 0);
+            const uint64_t nc128 = 128 < sh.nc ? 128 : sh.nc;
+            CHECK(packmat_mul_scratch(N.f, 4, 64, 127) ==
+                  (size_t)64 * ((nc128 + sh.nr - 1) / sh.nr * sh.nr));
             CHECK(packmat_mul_scratch(N.f, 1000, 40, 3) == 0);
+            CHECK(packmat_mul_scratch(N.f, 3, 4000, 4000) == 0);
             CHECK(packmat_mul_scratch(N.f, 1, 4000, 4000) == 0);
             continue;
         }

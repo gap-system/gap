@@ -593,6 +593,116 @@ void test_kind()
     }
 }
 
+/****************************************************************************
+**
+**  Products against the cell reference, not M8: every route and greasing
+**  plan, with d garbage, exact scratch and guards; entries all p - 1 in a
+**  third of the cases, so that sums are largest
+*/
+
+bool same_cells(const packmat_field * f, Buf & b, const ref::Mat & m)
+{
+    return b.same(ref::pack(m, 4)) && b.guards_ok() &&
+           packmat_check_invariants(b.view(f, m.nrows, m.ncols));
+}
+
+void product_case(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+{
+    const uint64_t p = f->n;
+    ref::Mat       A = random_mat(p, m, k), B = random_mat(p, k, n);
+    if (rnd() % 3 == 0) {
+        for (size_t t = 0; t < A.e.size(); t++)
+            A.e[t] = p - 1;
+        for (size_t t = 0; t < B.e.size(); t++)
+            B.e[t] = p - 1;
+    }
+    const ref::Mat want = ref::product(p, A, B);
+    Buf a(packmat_matrix_words(f, m, k)), b(packmat_matrix_words(f, k, n)),
+        d(packmat_matrix_words(f, m, n));
+    fill(f, a, A);
+    fill(f, b, B);
+    for (size_t t = 0; t < d.words; t++)
+        d.data()[t] = rnd();
+    CHECK(packmat_mul_scratch(f, m, k, n) <= ((size_t)256 << 10));
+    CHECK(mul_checked(d.view(f, m, n), a.view(f, m, k), b.view(f, k, n), 0,
+                      0) == PACKMAT_OK);
+    CHECK(same_cells(f, d, want));
+    CHECK(same_cells(f, a, A) && same_cells(f, b, B));
+}
+
+void test_products()
+{
+    // dimensions 0..9, around 16 and 32, and some large ones
+    const uint32_t dims[] = { 0, 1,  2,  3,  4,  5,  7, 8,
+                              9, 15, 16, 17, 31, 33, 64 };
+    // greasing plans: rows of b per table, tables per pass, slice words
+    const uint32_t plans[][3] = { { 0, 0, 0 }, { 1, 1, 0 }, { 2, 2, 1 },
+                                  { 3, 1, 2 }, { 3, 4, 3 }, { 6, 1, 0 },
+                                  { 4, 3, 1 } };
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field F(PACKMAT_PK, p, 0);
+        for (uint32_t route : { 0u, 1u, 3u, 4u }) {
+            packmat::pk_mul_route_override = route;
+            for (const uint32_t * q : plans) {
+                if (route != 3 && q[0])
+                    continue;
+                for (int t = 0; t < 3; t++)
+                    pk_grease_override[t] = q[t];
+                snprintf(where, sizeof(where),
+                         "PK products: p = %llu, route %u, plan %u %u %u",
+                         (unsigned long long)p, route, q[0], q[1], q[2]);
+                for (uint32_t m : dims)
+                    for (uint32_t k : dims)
+                        for (uint32_t n : dims)
+                            if ((m * 7 + k * 3 + n) % 4 == 0 || route == 0)
+                                product_case(F.f, m, k, n);
+                product_case(F.f, 100, 129, 300);
+                product_case(F.f, 300, 50, 17);
+                product_case(F.f, 9, 1000, 33);
+                product_case(F.f, 70, 8, 70);
+            }
+        }
+        packmat::pk_mul_route_override = 0;
+        for (int t = 0; t < 3; t++)
+            pk_grease_override[t] = 0;
+        snprintf(where, sizeof(where), "PK products: p = %llu, large",
+                 (unsigned long long)p);
+        product_case(F.f, 400, 400, 400);
+        product_case(F.f, 1000, 33, 1100);
+        product_case(F.f, 5, 2100, 40);
+    }
+}
+
+// The routes by the scratch they take: the narrow elimination (a copy, no
+// tables) up to 4 words a row; tables of 3 rows for p = 5 from 400 rows,
+// 2 rows for p = 7; the inverse through M8 cells from 65 to 175 rows;
+// greasing products from 400^3 (p = 5) and 300^3 (p = 7) cell products
+void test_routes()
+{
+    snprintf(where, sizeof(where), "PK routes");
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field                 F(PACKMAT_PK, p, 0);
+        const packmat_field * f = F.f;
+        const uint64_t        e2 = p * p, e3 = p * p * p;
+        CHECK(packmat_rank_scratch(f, 10, 64) == 10 * 4 * 8);
+        CHECK(packmat_rank_scratch(f, 10, 65) == 10 * 5 * 8 + 2 * p * 5 * 8);
+        CHECK(packmat_inverse_scratch(f, 64) == 64 * 4);
+        CHECK(packmat_inverse_scratch(f, 65) == 33 * 8 + 65 * 9 * 8);
+        CHECK(packmat_inverse_scratch(f, 175) == 88 * 8 + 175 * 22 * 8);
+        CHECK(packmat_inverse_scratch(f, 176) ==
+              88 * 8 + (p == 5 ? 2 * e2 : 2 * e2) * 11 * 8);
+        CHECK(packmat_echelon_scratch(f, 399, 1000) == 2 * e2 * 63 * 8);
+        CHECK(packmat_echelon_scratch(f, 1000, 1000) ==
+              (p == 5 ? 2 * e3 : 2 * e2) * 63 * 8);
+        const size_t panels =
+            packmat_mul_scratch(f, 4, 350, 350);    // panels at any size
+        CHECK(packmat_mul_scratch(f, 350, 350, 350) ==
+              (p == 5 ? panels : 2 * e2 * 22 * 8));
+        CHECK(packmat_mul_scratch(f, 400, 400, 400) ==
+              (p == 5 ? 2 * e3 * 25 * 8 : 2 * e2 * 25 * 8));
+    }
+}
+
 }    // namespace
 
 void test_pk()
@@ -602,4 +712,6 @@ void test_pk()
         P.run();
     }
     test_kind();
+    test_products();
+    test_routes();
 }

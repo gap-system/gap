@@ -1534,7 +1534,7 @@ int pk_lane_product(const packmat_field & f8,
 {
     const LanePlan plan = lane_plan<uint8_t>(f8);
     PACKMAT_ASSERT(plan.bits == LANES16);
-    PACKMAT_ASSERT(blocked(a.nrows, a.ncols, b.ncols));
+    PACKMAT_ASSERT(a.nrows > 0 && a.ncols > 0 && b.ncols > 0);
     return PkPanels::run(f8, plan.K, d, a, b, scratch, p);
 }
 

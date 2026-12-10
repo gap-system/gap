@@ -216,8 +216,8 @@ struct Pk : WordPasses<Pk> {
     /************************************************************************
     **
     **  Dot product and products, in pk.cc: v * M and M * v on PK words,
-    **  matrix products by M8 (scratch: the operands and the result in M8
-    **  cells, and M8's scratch)
+    **  matrix products by greasing on PK words or M8's panel kernel, with
+    **  tables or panels of at most 256 KiB of scratch
     */
 
     static uint64_t dot(packmat_mat a, packmat_mat b);
@@ -281,6 +281,12 @@ pk_digits(uint64_t p, const uint64_t * row, uint32_t c, unsigned len)
         z = z * (uint32_t)p + (uint32_t)((x >> (Pk::B * y)) & Pk::MASK);
     return z;
 }
+
+// Product routes for tests and tuning, if nonzero (not thread-safe): 1
+// rows, 3 grease, 4 panels, where the shape allows it; and the greasing
+// plan's rows per table, tables per pass and slice words
+extern uint32_t pk_mul_route_override;
+extern uint32_t pk_grease_override[3];
 
 }    // namespace packmat
 
