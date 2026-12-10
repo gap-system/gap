@@ -734,6 +734,100 @@ void test_vec_mul_bounds()
     vec_mul_case(F.f, V, M);
 }
 
+// Random, but unit lower triangular in the leading min(m, n) square, so
+// that the pivots are the first columns
+ref::Mat leading(uint64_t p, uint32_t m, uint32_t n)
+{
+    ref::Mat A = random_mat(p, m, n);
+    for (uint32_t i = 0; i < m && i < n; i++)
+        for (uint32_t j = i; j < m && j < n; j++)
+            A.at(i, j) = i == j;
+    return A;
+}
+
+// The queries ask for no more than inputs whose pivots are the first
+// columns use: such a call writes the last word of its scratch, for rank and
+// determinant (a copy, then tables), the inverse (indices, a copy for rows
+// that share words, then tables or M8's inverse), packmat_echelon and the
+// products (panels or greasing)
+void test_scratch_used()
+{
+    enum { RANK, DET, INV, ECH, MUL };
+    struct Case {
+        int      op;
+        uint32_t m, k, n;
+    };
+    const Case cases[] = {
+        { RANK, 1, 65, 0 },      { RANK, 2, 65, 0 },
+        { RANK, 10, 65, 0 },     { RANK, 1, 100000, 0 },
+        { RANK, 30000, 8, 0 },   { RANK, 300, 300, 0 },
+        { RANK, 500, 3000, 0 },  { DET, 1, 0, 0 },
+        { DET, 8, 0, 0 },        { DET, 65, 0, 0 },
+        { DET, 300, 0, 0 },      { INV, 1, 0, 0 },
+        { INV, 8, 0, 0 },        { INV, 9, 0, 0 },
+        { INV, 63, 0, 0 },       { INV, 65, 0, 0 },
+        { INV, 175, 0, 0 },      { INV, 176, 0, 0 },
+        { INV, 300, 0, 0 },      { ECH, 1, 65, 0 },
+        { ECH, 300, 64, 0 },     { ECH, 200, 3000, 0 },
+        { MUL, 4, 4, 4 },        { MUL, 8, 8, 8 },
+        { MUL, 20, 20, 20 },     { MUL, 4, 64, 127 },
+        { MUL, 200, 200, 200 },  { MUL, 400, 400, 400 },
+        { MUL, 800, 300, 300 },  { MUL, 1000, 33, 1100 },
+        { MUL, 100, 301, 2200 },
+    };
+    for (uint64_t p = 5; p <= 7; p += 2) {
+        Field                 F(PACKMAT_PK, p, 0);
+        const packmat_field * f = F.f;
+        for (const Case & c : cases) {
+            snprintf(where, sizeof(where),
+                     "PK scratch used: p = %llu, op %d, %u %u %u",
+                     (unsigned long long)p, c.op, c.m, c.k, c.n);
+            const bool     square = c.op == DET || c.op == INV;
+            const uint32_t ac = square ? c.m : c.k;
+            const ref::Mat A =
+                c.op == MUL ? random_mat(p, c.m, ac) : leading(p, c.m, ac);
+            const ref::Mat B = random_mat(p, c.k, c.n);
+            Buf            a(packmat_matrix_words(f, c.m, ac)),
+                b(packmat_matrix_words(f, c.k, c.n)),
+                d(packmat_matrix_words(f, c.m, c.op == MUL ? c.n : ac));
+            fill(f, a, A);
+            fill(f, b, B);
+            const packmat_mat va = a.view(f, c.m, ac);
+            const size_t      bytes =
+                c.op == RANK  ? packmat_rank_scratch(f, c.m, ac)
+                     : c.op == DET ? packmat_determinant_scratch(f, c.m)
+                     : c.op == INV ? packmat_inverse_scratch(f, c.m)
+                     : c.op == ECH ? packmat_echelon_scratch(f, c.m, ac)
+                                   : packmat_mul_scratch(f, c.m, c.k, c.n);
+            CHECK(bytes >= 8);
+            if (bytes < 8)
+                continue;
+            Scratch       s(bytes);
+            unsigned char before[8], after[8];
+            memcpy(before, (char *)s.data() + bytes - 8, 8);
+            uint32_t rank = 0;
+            uint64_t det = 0;
+            int      st;
+            if (c.op == RANK)
+                st = packmat_rank(va, &rank, s.data(), 0, 0);
+            else if (c.op == DET)
+                st = packmat_determinant(va, &det, s.data(), 0, 0);
+            else if (c.op == INV)
+                st = packmat_inverse(d.view(f, c.m, c.m), va, s.data(), 0, 0);
+            else if (c.op == ECH)
+                st = packmat_echelon(va, 0, 0, 0, &rank, 0, s.data(), 0, 0);
+            else
+                st = packmat_mul(d.view(f, c.m, c.n), va, b.view(f, c.k, c.n),
+                                 s.data(), 0, 0);
+            memcpy(after, (char *)s.data() + bytes - 8, 8);
+            CHECK(st == PACKMAT_OK && s.ok());
+            CHECK(c.op == DET || c.op == INV || c.op == MUL ||
+                  rank == (c.m < ac ? c.m : ac));
+            CHECK(memcmp(before, after, 8) != 0);
+        }
+    }
+}
+
 // The routes by the scratch they take: the narrow elimination (a copy, no
 // tables) up to 4 words a row; tables of 1, 2 and 3 pivot rows from 0, 20
 // and 400 rows for p = 5, from 0, 40 and 2000 for p = 7, at most 256 KiB;
@@ -793,4 +887,5 @@ void test_pk()
     test_products();
     test_vec_mul_bounds();
     test_routes();
+    test_scratch_used();
 }

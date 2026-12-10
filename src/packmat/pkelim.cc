@@ -80,13 +80,15 @@ inline unsigned table_bits(uint64_t p, uint64_t rows)
     return rows < 40 ? 1 : rows < 2000 ? 2 : 3;
 }
 
-// The plan of a call whose blocks update at most `rows` rows: L, the most
-// pivot rows per table, and g tables per block, with entries of at least
+// The plan of a call whose blocks update at most `rows` rows and that
+// finds at most `most` pivots: L, the most pivot rows per table, and g
+// tables per block, no more than the pivots fill, with entries of at least
 // the words that a block's pivot columns span
 struct Plan {
     unsigned L, g;
 
-    Plan(uint64_t p, uint64_t rows) : L(table_bits(p, rows)), g(2)
+    Plan(uint64_t p, uint64_t rows, uint64_t most)
+        : L(table_bits(p, rows)), g(2)
     {
         if (pk_elim_override[0])
             L = pk_elim_override[0] < BITS_MAX ? pk_elim_override[0]
@@ -96,8 +98,10 @@ struct Plan {
         if (pk_elim_override[1])
             g = pk_elim_override[1] < TABLES_MAX ? pk_elim_override[1]
                                                  : TABLES_MAX;
-        while (g > 1 && (uint64_t)g * power(p, L) * ((g * L + 14) / CPW + 1) >
-                            TABLE_WORDS)
+        while (g > 1 &&
+               ((uint64_t)(g - 1) * L >= most ||
+                (uint64_t)g * power(p, L) * ((g * L + 14) / CPW + 1) >
+                    TABLE_WORDS))
             g--;
     }
 
@@ -838,14 +842,15 @@ size_t echelon_tables(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
     if (nrows == 0 || ncols == 0)
         return 0;
-    return table_words(f->n, Plan(f->n, nrows), row_words(ncols));
+    return table_words(f->n, Plan(f->n, nrows, nrows < ncols ? nrows : ncols),
+                       row_words(ncols));
 }
 
 size_t invert_tables(const packmat_field * f, uint32_t n)
 {
     if (n == 0)
         return 0;
-    return table_words(f->n, Plan(f->n, n), row_words(n));
+    return table_words(f->n, Plan(f->n, n, n), row_words(n));
 }
 
 int run_echelon(Rows                  m,
@@ -861,7 +866,7 @@ int run_echelon(Rows                  m,
                 const packmat_field & f)
 {
     const Rows tr = { t ? t->w : 0, t ? row_words(t->ncols) : 0 };
-    const Plan plan(f.n, nr);
+    const Plan plan(f.n, nr, nr < nc ? nr : nc);
     Elim       e(f, m, nr, nc, t && t->ncols ? tr : Rows{ 0, 0 }, scratch,
            nr && nc ? table_words(f.n, plan, row_words(nc)) : 0, plan, p);
     const int  st = e.echelon(flags, pivots, rank, det);
@@ -1070,7 +1075,7 @@ static int pk_inverse(packmat_mat  dst,
     if (narrow(c.s))
         st = narrow_invert(*a.f, c, n, perm, p);
     else {
-        const Plan plan(a.f->n, n);
+        const Plan plan(a.f->n, n, n);
         Elim e(*a.f, c, n, n, Rows{ 0, 0 }, rest, invert_tables(a.f, n), plan,
                p);
         st = e.invert(perm);
