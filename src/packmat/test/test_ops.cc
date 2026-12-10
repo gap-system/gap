@@ -739,16 +739,18 @@ enum { MUL, VEC_MUL_MAT, MAT_MUL_VEC, KRONECKER };
 
 // want_polls: the exact number of polls, if it does not depend on the
 // entries; 0 if it does
-// Entries in [1, n), no zero
-static ref::Mat nonzero_mat(uint64_t n, uint32_t nrows, uint32_t ncols)
+// Entries in [1, n), no zero; with `odd_zero`, the odd rows zero
+static ref::Mat
+nonzero_mat(uint64_t n, uint32_t nrows, uint32_t ncols, bool odd_zero = false)
 {
     ref::Mat m(nrows, ncols);
     for (size_t k = 0; k < m.e.size(); k++)
-        m.e[k] = 1 + rnd() % (n - 1);
+        m.e[k] = odd_zero && k / ncols % 2 ? 0 : 1 + rnd() % (n - 1);
     return m;
 }
 
-// With `nonzero`, the factors have no zero entry
+// With `nonzero`, the factors have no zero entry; with `odd_zero` also, but
+// the odd rows of the first are zero
 static void test_interrupt(const packmat_field * f,
                            int                   op,
                            uint32_t              ar,
@@ -756,13 +758,14 @@ static void test_interrupt(const packmat_field * f,
                            uint32_t              br,
                            uint32_t              bc,
                            unsigned              want_polls = 0,
-                           bool                  nonzero = false)
+                           bool                  nonzero = false,
+                           bool                  odd_zero = false)
 {
     snprintf(where, sizeof(where),
              "interrupt: kind %u, n = %llu, op %d, %u x %u, %u x %u", f->kind,
              (unsigned long long)f->n, op, ar, ac, br, bc);
     const uint64_t n = f->n;
-    const ref::Mat A = nonzero ? nonzero_mat(n, ar, ac)
+    const ref::Mat A = nonzero ? nonzero_mat(n, ar, ac, odd_zero)
                                : random_mat(n, ar, ac),
                    B = nonzero ? nonzero_mat(n, br, bc)
                                : random_mat(n, br, bc);
@@ -804,7 +807,8 @@ static void test_interrupt(const packmat_field * f,
         }
         if (stop == 0) {
             polls = p.calls;
-            CHECK(st == PACKMAT_OK && polls >= 2);
+            // two polls at least, unless one is wanted
+            CHECK(st == PACKMAT_OK && polls >= (want_polls == 1 ? 1u : 2u));
             CHECK(want_polls == 0 || polls == want_polls);
             CHECK(holds(f, d, want));
         }
@@ -862,7 +866,7 @@ lane_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
 **
 **  Poll counts of PK products, from the ticks of pk.cc and lanes.cc, for
 **  factors without zero entries (so that every entry of v, and every digit
-**  of a row of a, adds)
+**  of a row of a, adds), or with `odd_zero`, whose odd rows of a are zero
 */
 
 struct PollModel {
@@ -890,11 +894,14 @@ static uint64_t pk_mat_words(uint32_t m, uint32_t n)
                            : (uint64_t)m * pk_cells_words(n);
 }
 
-// v * M by vec_mul, v of k entries, M of n columns, into q
-static void pk_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n)
+// v * M by vec_mul, v of k entries, or zero, M of n columns, into q; the
+// lanes tick every row of M
+static void
+pk_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, bool zero = false)
 {
+    const uint32_t entries = zero ? 0 : k;
     if (n <= 8) {
-        for (uint32_t t = 0; t < k; t++)
+        for (uint32_t t = 0; t < entries; t++)
             q.tick(1);
         q.tick(1);
         return;
@@ -907,7 +914,7 @@ static void pk_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n)
     }
     for (uint64_t w0 = 0; w0 < s; w0 += 128) {
         const uint64_t cw = s - w0 < 128 ? s - w0 : 128;
-        for (uint32_t t = 0; t < k; t++)
+        for (uint32_t t = 0; t < entries; t++)
             q.tick(cw);
         q.tick(cw);
     }
@@ -934,15 +941,18 @@ static unsigned pk_mat_mul_vec_polls(uint32_t m, uint32_t k)
 
 // m x k times k x n: rows (fewer than 4 rows of a or columns of b), panels
 // or greasing, as pk_mul_route takes them
-static unsigned
-pk_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+static unsigned pk_mul_polls(const packmat_field * f,
+                             uint32_t              m,
+                             uint32_t              k,
+                             uint32_t              n,
+                             bool                  odd_zero = false)
 {
     PollModel q = { 0, 0 };
     q.tick(pk_mat_words(m, n));
     const uint64_t p = f->n, mkn = (uint64_t)m * k * n;
     if (m < 4 || n < 4) {
         for (uint32_t i = 0; i < m; i++)
-            pk_vec_mul_ticks(q, k, n);
+            pk_vec_mul_ticks(q, k, n, odd_zero && i % 2);
         return q.polls;
     }
     if (k > 8 && n > 8 && mkn >= (p == 5 ? 64000000ull : 27000000ull)) {
@@ -962,7 +972,7 @@ pk_mul_polls(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
                 const uint64_t cnt = groups - g0 < g ? groups - g0 : g;
                 q.tick(cnt * e * w);
                 for (uint32_t i = 0; i < m; i++)
-                    q.tick(cnt * w);
+                    q.tick(odd_zero && i % 2 ? 1 : cnt * w);
             }
         }
         return q.polls;
@@ -1011,6 +1021,19 @@ static void test_pk_polls()
                        pk_mul_polls(f, 2, 50000, 37), true);
         test_interrupt(f, MUL, 30000, 40, 40, 3,
                        pk_mul_polls(f, 30000, 40, 3), true);
+        // zero rows of a: the lanes tick every row of b, the others d only
+        test_interrupt(f, MUL, 30000, 40, 40, 3,
+                       pk_mul_polls(f, 30000, 40, 3, true), true, true);
+        test_interrupt(f, MUL, 3, 50000, 50000, 37,
+                       pk_mul_polls(f, 3, 50000, 37, true), true, true);
+        test_interrupt(f, MUL, 3, 3000, 3000, 2001,
+                       pk_mul_polls(f, 3, 3000, 2001, true), true, true);
+        // d's word in v * M on rows that share words, half the work at k =
+        // 1, and zeroing d, all of it at k = 0 (one tick, one poll)
+        test_interrupt(f, MUL, 100000, 1, 1, 3, pk_mul_polls(f, 100000, 1, 3),
+                       true);
+        test_interrupt(f, MUL, 2000, 0, 0, 2000,
+                       pk_mul_polls(f, 2000, 0, 2000), true);
         // panels, also with rows of d that share words, and greasing
         test_interrupt(f, MUL, 200, 200, 200, 200,
                        pk_mul_polls(f, 200, 200, 200), true);
@@ -1020,6 +1043,12 @@ static void test_pk_polls()
                        pk_mul_polls(f, 400, 400, 400), true);
         test_interrupt(f, MUL, 900, 300, 300, 300,
                        pk_mul_polls(f, 900, 300, 300), true);
+        // panels at 4 rows of a, where packing b is a large share of the
+        // work; greasing with zero rows of a, rows of d of one word
+        test_interrupt(f, MUL, 4, 2000, 2000, 2000,
+                       pk_mul_polls(f, 4, 2000, 2000), true);
+        test_interrupt(f, MUL, 20000, 300, 300, 16,
+                       pk_mul_polls(f, 20000, 300, 16, true), true, true);
         // M * v, rows that share words and not
         test_interrupt(f, MAT_MUL_VEC, 10000, 200, 1, 200,
                        pk_mat_mul_vec_polls(10000, 200), true);
