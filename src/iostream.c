@@ -1298,8 +1298,11 @@ static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
     si.hStdOutput = hOutWrite;
     si.hStdError = hErrWrite;
 
+    // a new process group keeps the <ctr>-C typed into GAP's console from
+    // reaching the child, as its own pty does on POSIX
     BOOL ok = CreateProcessA(CONST_CSTR_STRING(prog), cmdline, NULL, NULL,
-                             TRUE, 0, NULL, CONST_CSTR_STRING(dir), &si, &pi);
+                             TRUE, CREATE_NEW_PROCESS_GROUP, NULL,
+                             CONST_CSTR_STRING(dir), &si, &pi);
     free(cmdline);
     CloseHandle(hInRead);
     CloseHandle(hOutWrite);
@@ -1357,6 +1360,10 @@ static Int WinReadFromPipe(UInt s, char * buf, Int maxlen, UInt block)
                 break;
             if (!block || nread > 0)
                 return nread ? nread : -1;
+            // fail on <ctr>-C, as an interrupted read does on POSIX; the
+            // executor then enters the break loop
+            if (SyIsIntr())
+                return -1;
             Sleep(10);
         }
 
@@ -1692,9 +1699,12 @@ SyExecuteProcess(Char * dir, Char * prg, Int in, Int out, Char * args[])
                            &si, &pi)) {
             DWORD code;
 
-            // stop reading our own standard input while the child runs
+            // stop reading our own standard input while the child runs, and
+            // leave a <ctr>-C to the child, which shares our console
             FreezeStdin = 1;
+            void (*oldIntr)(int) = signal(SIGINT, SIG_IGN);
             WaitForSingleObject(pi.hProcess, INFINITE);
+            signal(SIGINT, oldIntr);
             FreezeStdin = 0;
 
             // there are no signals; a crashed program exits with an NTSTATUS

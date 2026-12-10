@@ -1136,6 +1136,12 @@ static void syAnswerIntr(int signr)
 {
     UInt                nowIntr;
 
+#ifndef HAVE_SIGACTION
+    // signal() may reset the handler to SIG_DFL before calling it, as the
+    // Windows C runtime does; without this, the next <ctr>-C kills GAP
+    signal(SIGINT, syAnswerIntr);
+#endif
+
 #ifdef HAVE_LIBREADLINE
     // ignore during readline
     if (doingReadline) return;
