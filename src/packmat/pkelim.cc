@@ -805,8 +805,8 @@ void swap_columns(Rows m, uint32_t n, const uint32_t * perm)
 }
 
 // Rows of a word or more of a, at d with s = row_words(a.ncols) words each;
-// ticks the words
-void copy_rows(Rows d, packmat_mat a, Poll & p)
+// ticks the words, true if the caller must stop
+bool copy_rows(Rows d, packmat_mat a, Poll & p)
 {
     if (layout_rpw(CPW, a.ncols) > 1) {
         for (uint32_t i = 0; i < a.nrows; i++)
@@ -815,7 +815,7 @@ void copy_rows(Rows d, packmat_mat a, Poll & p)
     else if (a.nrows > 0 && d.s > 0) {
         memcpy(d.w, a.w, (size_t)a.nrows * d.s * sizeof(uint64_t));
     }
-    p.tick((uint64_t)a.nrows * d.s);
+    return p.tick((uint64_t)a.nrows * d.s);
 }
 
 // The inverse of copy_rows
@@ -920,7 +920,8 @@ static int pk_rank(packmat_mat  a,
 {
     Poll       p(poll, data);
     const Rows c = { static_cast<uint64_t *>(scratch), row_words(a.ncols) };
-    copy_rows(c, a, p);
+    if (copy_rows(c, a, p))
+        return PACKMAT_INTERRUPTED;
     if (narrow(c.s))
         return narrow_echelon(*a.f, c, a.nrows, a.ncols, false, rank, 0, p);
     return run_echelon(c, a.nrows, a.ncols, 0, ECHELON_STOP_ANYWHERE, 0, rank,
@@ -940,7 +941,8 @@ static int pk_determinant(packmat_mat  a,
 {
     Poll       p(poll, data);
     const Rows c = { static_cast<uint64_t *>(scratch), row_words(a.ncols) };
-    copy_rows(c, a, p);
+    if (copy_rows(c, a, p))
+        return PACKMAT_INTERRUPTED;
     const int st =
         narrow(c.s)
             ? narrow_echelon(*a.f, c, a.nrows, a.ncols, true, 0, det, p)
@@ -1062,7 +1064,8 @@ static int pk_inverse(packmat_mat  dst,
         rest += n;
         Generic<Pk>::zero(dst);
     }
-    copy_rows(c, a, p);
+    if (copy_rows(c, a, p))
+        return PACKMAT_INTERRUPTED;
     int st;
     if (narrow(c.s))
         st = narrow_invert(*a.f, c, n, perm, p);

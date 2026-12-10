@@ -1478,7 +1478,9 @@ void pk_fixed(packmat_mat m, uint64_t seed, uint32_t r)
 // Poll counts of the PK elimination on fixed inputs, by every route: the
 // narrow code on rows that share words, of one and of two words, the
 // tables, the inverse through M8 cells, packmat_echelon with a
-// transformation; the copies' ticks carry into the elimination
+// transformation; the copies' ticks carry into the elimination. Then a
+// stop at the first poll, which for copies of 2^16 words or more is the
+// copy's.
 void test_pk_poll_literals()
 {
     struct Case {
@@ -1495,6 +1497,12 @@ void test_pk_poll_literals()
         { INVERSE, 299, 299, 0, { 14, 15 } },
         { ECHELON, 200, 300, 0, { 9, 10 } },
         { ECHELON, 300, 200, 150, { 9, 9 } },
+        { RANK, 66000, 1, 0, { 2, 2 } },
+        { RANK, 33000, 17, 0, { 16, 16 } },
+        { RANK, 4100, 257, 0, { 52, 54 } },
+        { RANK, 3800, 257, 0, { 49, 51 } },
+        { DETERMINANT, 1024, 1024, 0, { 138, 186 } },
+        { INVERSE, 1024, 1024, 0, { 384, 536 } },
     };
     for (uint64_t p = 5; p <= 7; p += 2) {
         Field                 F(PACKMAT_PK, p, 0);
@@ -1503,7 +1511,8 @@ void test_pk_poll_literals()
             snprintf(where, sizeof(where),
                      "PK poll literals: p = %llu, op %d, %u x %u, rank %u",
                      (unsigned long long)p, c.op, c.nr, c.nc, c.rank);
-            Buf a(words(f, c.nr, c.nc)), t(words(f, c.nr, c.nr));
+            Buf a(words(f, c.nr, c.nc)), m(words(f, c.nr, c.nc)),
+                t(words(f, c.nr, c.nr));
             const packmat_mat va = a.view(f, c.nr, c.nc);
             pk_fixed(va, 18 + c.nr + c.nc, c.rank);
             if (c.op == INVERSE) {
@@ -1524,26 +1533,36 @@ void test_pk_poll_literals()
                 : c.op == DETERMINANT ? packmat_determinant_scratch(f, c.nr)
                 : c.op == INVERSE     ? packmat_inverse_scratch(f, c.nr)
                                   : packmat_echelon_scratch(f, c.nr, c.nc);
-            Scratch  s(bytes);
-            Poller   pl = { 0, 0 };
-            uint32_t rank = 0;
-            uint64_t det = 0;
-            int      st;
-            if (c.op == RANK)
-                st = packmat_rank(va, &rank, s.data(), count_poll, &pl);
-            else if (c.op == DETERMINANT)
-                st = packmat_determinant(va, &det, s.data(), count_poll, &pl);
-            else if (c.op == INVERSE)
-                st = packmat_inverse(t.view(f, c.nr, c.nr), va, s.data(),
-                                     count_poll, &pl);
-            else {
-                packmat_mat vt = t.view(f, c.nr, c.nr);
-                packmat_identity(vt);
-                st = packmat_echelon(va, &vt, PACKMAT_ECHELON_REDUCED, 0,
-                                     &rank, 0, s.data(), count_poll, &pl);
+            for (unsigned stop = 0; stop < 2; stop++) {
+                Scratch  s(bytes);
+                Poller   pl = { 0, stop };
+                uint32_t rank = 0;
+                uint64_t det = 0;
+                int      st;
+                if (c.op == RANK)
+                    st = packmat_rank(va, &rank, s.data(), count_poll, &pl);
+                else if (c.op == DETERMINANT)
+                    st = packmat_determinant(va, &det, s.data(), count_poll,
+                                             &pl);
+                else if (c.op == INVERSE)
+                    st = packmat_inverse(t.view(f, c.nr, c.nr), va, s.data(),
+                                         count_poll, &pl);
+                else {
+                    packmat_mat vm = m.view(f, c.nr, c.nc),
+                                vt = t.view(f, c.nr, c.nr);
+                    packmat_copy(vm, va);
+                    packmat_identity(vt);
+                    st = packmat_echelon(vm, &vt, PACKMAT_ECHELON_REDUCED, 0,
+                                         &rank, 0, s.data(), count_poll, &pl);
+                }
+                CHECK(s.ok());
+                if (stop == 0) {
+                    CHECK(st == PACKMAT_OK);
+                    CHECK(pl.calls == c.polls[p == 7]);
+                }
+                else
+                    CHECK(st == PACKMAT_INTERRUPTED && pl.calls == 1);
             }
-            CHECK(st == PACKMAT_OK && s.ok());
-            CHECK(pl.calls == c.polls[p == 7]);
         }
     }
 }
