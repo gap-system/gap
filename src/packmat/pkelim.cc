@@ -183,7 +183,7 @@ struct PkSeams {
         return p.tick((uint64_t)a.nrows * d.s);
     }
 
-    // The inverse of copy_rows
+    // The inverse of copy_rows; dst is zero if its rows share words
     static void store_rows(packmat_mat dst, Rows s)
     {
         const uint32_t rpw = layout_rpw(CPW, dst.ncols);
@@ -193,7 +193,6 @@ struct PkSeams {
                        (size_t)dst.nrows * s.s * sizeof(uint64_t));
             return;
         }
-        Generic<Pk>::zero(dst);
         for (uint32_t i = 0; i < dst.nrows; i++)
             dst.w[i / rpw] |= s.w[i] << (i % rpw * dst.ncols * Pk::B);
     }
@@ -404,8 +403,6 @@ struct Gf3Seams {
                        (size_t)dst.nrows * s.s * sizeof(uint64_t));
             return;
         }
-        const size_t units = (size_t)layout_units(CPW, dst.nrows, nc);
-        memset(dst.w, 0, 2 * units * sizeof(uint64_t));
         for (uint32_t i = 0; i < dst.nrows; i++) {
             uint64_t *     u = dst.w + 2 * (size_t)(i / r);
             const unsigned sh = i % r * nc;
@@ -1370,6 +1367,7 @@ int inverse(packmat_mat  dst,
     if (shared) {
         c.w = rest;
         rest += K::row_words(n) * n;
+        // valid after a stop; store_rows ORs the rows in
         memset(dst.w, 0, num_words(dst) * sizeof(uint64_t));
     }
     if (K::copy_rows(c, a, p))
