@@ -1268,6 +1268,15 @@ Route gf3_mul_route(uint32_t m, uint32_t k, uint32_t n)
     return ROUTE_ROWS;
 }
 
+}    // namespace
+
+uint32_t gf3_mul_route_of(uint32_t m, uint32_t k, uint32_t n)
+{
+    return gf3_mul_route(m, k, n);
+}
+
+namespace {
+
 size_t mul_scratch(const packmat_field *, uint32_t m, uint32_t k, uint32_t n)
 {
     if (m == 0 || k == 0 || n == 0 || gf3_mul_route(m, k, n) != ROUTE_GREASE)

@@ -119,6 +119,9 @@ inline uint32_t gf3_digits(const uint64_t * row, uint32_t c, unsigned len)
 extern uint32_t gf3_mul_route_override;
 extern uint32_t gf3_grease_override[3];
 
+// gf3.cc: the route an m x k times k x n product takes, in those codes
+uint32_t gf3_mul_route_of(uint32_t m, uint32_t k, uint32_t n);
+
 // pkelim.cc: elimination on planes, as pk.h's for PK
 EchelonScratch         gf3_echelon_scratch;
 Echelon                gf3_echelon;

@@ -661,6 +661,19 @@ void test_product_routes()
     snprintf(where, sizeof(where), "GF3 product routes");
     Field                 F(PACKMAT_GF3, 3, 0);
     const packmat_field * f = F.f;
+    // the rule at its edges: tiny from 2 rows of a with k, n <= 32;
+    // greasing from 24 rows of a with k, n > 32; rows otherwise
+    enum { ROWS = 1, TINY = 2, GREASE = 3 };
+    const uint32_t rule[][4] = {
+        { 2, 32, 32, TINY },       { 2, 1, 1, TINY },
+        { 1, 32, 32, ROWS },       { 2, 33, 32, ROWS },
+        { 2, 32, 33, ROWS },       { 100000, 33, 1, ROWS },
+        { 24, 33, 33, GREASE },    { 23, 33, 33, ROWS },
+        { 24, 32, 33, ROWS },      { 24, 33, 32, ROWS },
+        { 1000, 1000, 33, GREASE }
+    };
+    for (const uint32_t * x : rule)
+        CHECK(gf3_mul_route_of(x[0], x[1], x[2]) == x[3]);
     CHECK(packmat_mul_scratch(f, 1000, 32, 32) == 0);
     CHECK(packmat_mul_scratch(f, 23, 1000, 1000) == 0);
     CHECK(packmat_mul_scratch(f, 1000, 1000, 1) == 0);
