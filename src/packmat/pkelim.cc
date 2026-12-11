@@ -8,11 +8,16 @@
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
 **  Elimination of the kind PK on its words, with Four Russians tables:
-**  packmat_echelon for rows that start at words, and rank, determinant and
-**  inverse, which copy rows that share words (at most 8 columns) into rows
-**  of a word each. packmat_echelon on shared rows takes echelon.cc's code;
+**  packmat_echelon for rows that start at units, and rank, determinant and
+**  inverse, which copy rows that share units (at most 8 columns) into rows
+**  of a unit each. packmat_echelon on shared rows takes echelon.cc's code;
 **  rank, determinant and inverse of rows of at most 4 words go row by row
 **  (Narrow), the inverse of 65 to 175 rows through M8 cells.
+**
+**  The algorithm is written over the seams of a kind (PkSeams): the cells
+**  of a row, the word arithmetic of rows and table entries, and the layout
+**  of rows and copies. A unit is PK's word; ranges of words in a row start
+**  and end at units.
 **
 **  A block holds the pivots of up to g l consecutive columns c0, c0 + 1, ....
 **  The block's pivot rows so far are reduced among themselves: 1 at their own
@@ -60,7 +65,6 @@ const size_t   TABLE_WORDS = ((size_t)256 << 10) / sizeof(uint64_t);
 const unsigned BITS_MAX = 6;
 const unsigned TABLES_MAX = 4;
 const unsigned BLOCK_MAX = BITS_MAX * TABLES_MAX;
-const uint32_t CPW = Pk::CPW;
 
 inline uint32_t power(uint64_t p, unsigned l)
 {
@@ -68,77 +72,6 @@ inline uint32_t power(uint64_t p, unsigned l)
     while (l-- > 0)
         q *= (uint32_t)p;
     return q;
-}
-
-// Pivot rows per table for blocks that update `rows` rows, measured on
-// munk (WP18): larger tables pay only for many rows, later for p = 7, whose
-// tables are larger
-inline unsigned table_bits(uint64_t p, uint64_t rows)
-{
-    if (p == 5)
-        return rows < 20 ? 1 : rows < 400 ? 2 : 3;
-    return rows < 40 ? 1 : rows < 2000 ? 2 : 3;
-}
-
-// The plan of a call whose blocks update at most `rows` rows and that
-// finds at most `most` pivots: L, the most pivot rows per table, and g
-// tables per block, no more than the pivots fill, with entries of at least
-// the words that a block's pivot columns span
-struct Plan {
-    unsigned L, g;
-
-    Plan(uint64_t p, uint64_t rows, uint64_t most)
-        : L(table_bits(p, rows)), g(2)
-    {
-        if (pk_elim_override[0])
-            L = pk_elim_override[0] < BITS_MAX ? pk_elim_override[0]
-                                               : BITS_MAX;
-        while (L > 1 && 2 * (uint64_t)power(p, L) > TABLE_WORDS)
-            L--;
-        if (pk_elim_override[1])
-            g = pk_elim_override[1] < TABLES_MAX ? pk_elim_override[1]
-                                                 : TABLES_MAX;
-        while (g > 1 &&
-               ((uint64_t)(g - 1) * L >= most ||
-                (uint64_t)g * power(p, L) * ((g * L + 14) / CPW + 1) >
-                    TABLE_WORDS))
-            g--;
-    }
-
-    // Pivot rows per table of a block that updates `rows` rows
-    unsigned bits(uint64_t p, uint64_t rows) const
-    {
-        if (pk_elim_override[0])
-            return L;
-        const unsigned l = table_bits(p, rows);
-        return l < L ? l : L;
-    }
-};
-
-// Words of the tables of a plan on rows of `width` words: g tables of full
-// rows, or what TABLE_WORDS holds
-size_t table_words(uint64_t p, const Plan & plan, size_t width)
-{
-    const size_t e = (size_t)plan.g * power(p, plan.L);
-    return e * width <= TABLE_WORDS ? e * width : TABLE_WORDS / e * e;
-}
-
-// Words per row in the elimination: rows of a word or more each
-inline size_t row_words(uint32_t ncols)
-{
-    return pk_words(CPW, ncols);
-}
-
-inline uint64_t cell(const uint64_t * row, uint32_t j)
-{
-    return (row[j / CPW] >> (j % CPW * Pk::B)) & Pk::MASK;
-}
-
-inline void set_cell(uint64_t * row, uint32_t j, uint64_t x)
-{
-    uint64_t &     w = row[j / CPW];
-    const unsigned s = j % CPW * Pk::B;
-    w = (w & ~(Pk::MASK << s)) | x << s;
 }
 
 // Rows of s words each from w on
@@ -152,7 +85,282 @@ struct Rows {
     }
 };
 
+/****************************************************************************
+**
+**  The seams of PK: cells of 4 bits, 16 a word
+*/
+
+struct PkSeams {
+    typedef Pk::Scalar Scalar;
+
+    static const uint32_t CPW = Pk::CPW;    // cells per unit
+    static const unsigned UNIT = 1;         // words per unit
+    static const unsigned MULTIPLES = 8;    // room for the multiples of a row
+
+    // Pivot rows per table for blocks that update `rows` rows, measured on
+    // munk (WP18): larger tables pay only for many rows, later for p = 7,
+    // whose tables are larger
+    static unsigned table_bits(uint64_t p, uint64_t rows)
+    {
+        if (p == 5)
+            return rows < 20 ? 1 : rows < 400 ? 2 : 3;
+        return rows < 40 ? 1 : rows < 2000 ? 2 : 3;
+    }
+
+    // Tables per block
+    static unsigned tables(uint64_t, bool)
+    {
+        return 2;
+    }
+
+    // Rows of at most 4 words take the narrow code
+    static bool narrow(size_t s, uint64_t, bool)
+    {
+        return s <= 4;
+    }
+
+    static uint64_t cell(const uint64_t * row, uint32_t j)
+    {
+        return (row[j / CPW] >> (j % CPW * Pk::B)) & Pk::MASK;
+    }
+
+    static void set_cell(uint64_t * row, uint32_t j, uint64_t x)
+    {
+        uint64_t &     w = row[j / CPW];
+        const unsigned s = j % CPW * Pk::B;
+        w = (w & ~(Pk::MASK << s)) | x << s;
+    }
+
+    static uint32_t
+    digits(uint64_t p, const uint64_t * row, uint32_t c, unsigned len)
+    {
+        return pk_digits(p, row, c, len);
+    }
+
+    /************************************************************************
+    **
+    **  Layout
+    */
+
+    // Words per row in the elimination: rows of a word or more each
+    static size_t row_words(uint32_t ncols)
+    {
+        return pk_words(CPW, ncols);
+    }
+
+    // The first word of the unit of column c
+    static size_t word_of(uint32_t c)
+    {
+        return c / CPW;
+    }
+
+    // Words that `cols` consecutive columns span at most
+    static size_t span_words(uint64_t cols)
+    {
+        return (size_t)((cols + 14) / CPW + 1);
+    }
+
+    // n words, rounded down to whole units
+    static size_t whole(size_t n)
+    {
+        return n;
+    }
+
+    // Rows of a word or more of a, at d with s = row_words(a.ncols) words
+    // each; ticks the words, true if the caller must stop
+    static bool copy_rows(Rows d, packmat_mat a, Poll & p)
+    {
+        if (layout_rpw(CPW, a.ncols) > 1) {
+            for (uint32_t i = 0; i < a.nrows; i++)
+                d.w[i] = Pk::shared_row(a, i);
+        }
+        else if (a.nrows > 0 && d.s > 0) {
+            memcpy(d.w, a.w, (size_t)a.nrows * d.s * sizeof(uint64_t));
+        }
+        return p.tick((uint64_t)a.nrows * d.s);
+    }
+
+    // The inverse of copy_rows
+    static void store_rows(packmat_mat dst, Rows s)
+    {
+        const uint32_t rpw = layout_rpw(CPW, dst.ncols);
+        if (rpw == 1) {
+            if (dst.nrows > 0 && s.s > 0)
+                memcpy(dst.w, s.w,
+                       (size_t)dst.nrows * s.s * sizeof(uint64_t));
+            return;
+        }
+        Generic<Pk>::zero(dst);
+        for (uint32_t i = 0; i < dst.nrows; i++)
+            dst.w[i / rpw] |= s.w[i] << (i % rpw * dst.ncols * Pk::B);
+    }
+
+    /************************************************************************
+    **
+    **  Word arithmetic. Tables of p = 7 hold their entries in excess form
+    **  (Pk::add_excess7).
+    */
+
+    static Scalar scalar(const packmat_field & f, uint64_t s)
+    {
+        return Pk::scalar(f, s);
+    }
+
+    // d += c a, or d = c d, on n words; short rows inline
+    static void addmul_words(const packmat_field & f,
+                             uint64_t *            d,
+                             const uint64_t *      a,
+                             size_t                n,
+                             const Scalar &        c)
+    {
+        const packmat_field g = f;
+        if (n > 4) {
+            Pk::addmul_words(g, d, a, n, c);
+            return;
+        }
+        for (size_t k = 0; k < n; k++)
+            d[k] = Pk::addmul(g, d[k], a[k], c);
+    }
+
+    static void mul_words(const packmat_field & f,
+                          uint64_t *            d,
+                          size_t                n,
+                          const Scalar &        c)
+    {
+        const packmat_field g = f;
+        if (n > 4) {
+            Pk::mul_words(g, d, d, n, c);
+            return;
+        }
+        for (size_t k = 0; k < n; k++)
+            d[k] = Pk::mul(g, d[k], c);
+    }
+
+    static bool excess(uint64_t p)
+    {
+        return p == 7;
+    }
+
+    // Word k < n of table entry 0
+    static void table_zero(uint64_t * T, size_t n, bool ex)
+    {
+        for (size_t k = 0; k < n; k++)
+            T[k] = ex ? Pk::LOW : 0;
+    }
+
+    // d = s - row on n words
+    static void table_entry(const packmat_field & g,
+                            uint64_t *            d,
+                            const uint64_t *      s,
+                            const uint64_t *      row,
+                            size_t                n,
+                            bool                  ex)
+    {
+        if (ex)
+            for (size_t k = 0; k < n; k++)
+                d[k] = Pk::sub(g, s[k] - Pk::LOW, row[k]) + Pk::LOW;
+        else
+            for (size_t k = 0; k < n; k++)
+                d[k] = Pk::sub(g, s[k], row[k]);
+    }
+
+    // d += the entries s[0..G) on n words
+    template <unsigned G, bool EX>
+    static void add_entries(const packmat_field &    g,
+                            uint64_t *               d,
+                            const uint64_t * const * s,
+                            size_t                   n)
+    {
+        for (size_t k = 0; k < n; k++) {
+            uint64_t w = d[k];
+            for (unsigned y = 0; y < G; y++)
+                w = EX ? Pk::add_excess7(w, s[y][k]) : Pk::add(g, w, s[y][k]);
+            d[k] = w;
+        }
+    }
+
+    // Unit k of the narrow code: d *= s; d = a - b; d += a
+    static void mul_at(const packmat_field & g,
+                       uint64_t *            d,
+                       unsigned              k,
+                       const Scalar &        s)
+    {
+        d[k] = Pk::mul(g, d[k], s);
+    }
+
+    static void sub_at(const packmat_field & g,
+                       uint64_t *            d,
+                       const uint64_t *      a,
+                       const uint64_t *      b,
+                       unsigned              k)
+    {
+        d[k] = Pk::sub(g, a[k], b[k]);
+    }
+
+    static void add_at(const packmat_field & g,
+                       uint64_t *            d,
+                       const uint64_t *      a,
+                       unsigned              k)
+    {
+        d[k] = Pk::add(g, d[k], a[k]);
+    }
+};
+
+/****************************************************************************
+**
+**  The block algorithm
+*/
+
+// The plan of a call whose blocks update at most `rows` rows and that
+// finds at most `most` pivots: L, the most pivot rows per table, and g
+// tables per block, no more than the pivots fill, with entries of at least
+// the words that a block's pivot columns span
+template <class K>
+struct Plan {
+    unsigned L, g;
+
+    Plan(uint64_t p, uint64_t rows, uint64_t most, bool inverse = false)
+        : L(K::table_bits(p, rows)), g(K::tables(rows, inverse))
+    {
+        if (pk_elim_override[0])
+            L = pk_elim_override[0] < BITS_MAX ? pk_elim_override[0]
+                                               : BITS_MAX;
+        while (L > 1 && 2 * (uint64_t)power(p, L) > TABLE_WORDS)
+            L--;
+        if (pk_elim_override[1])
+            g = pk_elim_override[1] < TABLES_MAX ? pk_elim_override[1]
+                                                 : TABLES_MAX;
+        while (g > 1 &&
+               ((uint64_t)(g - 1) * L >= most ||
+                (uint64_t)g * power(p, L) * K::span_words((uint64_t)g * L) >
+                    TABLE_WORDS))
+            g--;
+    }
+
+    // Pivot rows per table of a block that updates `rows` rows
+    unsigned bits(uint64_t p, uint64_t rows) const
+    {
+        if (pk_elim_override[0])
+            return L;
+        const unsigned l = K::table_bits(p, rows);
+        return l < L ? l : L;
+    }
+};
+
+// Words of the tables of a plan on rows of `width` words: g tables of full
+// rows, or what TABLE_WORDS holds
+template <class K>
+size_t table_words(uint64_t p, const Plan<K> & plan, size_t width)
+{
+    const size_t e = (size_t)plan.g * power(p, plan.L);
+    return e * width <= TABLE_WORDS ? e * width
+                                    : K::whole(TABLE_WORDS / e) * e;
+}
+
+template <class K>
 struct Elim {
+    typedef typename K::Scalar Scalar;
+
     const packmat_field f;
     const SmallMod      mod;
     const uint64_t      p;
@@ -160,7 +368,7 @@ struct Elim {
     const uint32_t      nr, nc;
     uint64_t * const    tab;
     const size_t        tab_words;
-    const Plan &        plan;
+    const Plan<K> &     plan;
     Poll                poll;
     bool                anywhere, stop;
 
@@ -177,7 +385,7 @@ struct Elim {
          Rows                  tt,
          void *                scratch,
          size_t                words,
-         const Plan &          pl,
+         const Plan<K> &       pl,
          Poll &                pp)
         : f(ff), mod(ff.n), p(ff.n), m(mm), t(tt), nr(nrows), nc(ncols),
           tab(static_cast<uint64_t *>(scratch)), tab_words(words), plan(pl),
@@ -213,49 +421,23 @@ struct Elim {
         }
     }
 
-    // d += c a, or d = c d, on n words; short rows inline
-    void addmul_words(uint64_t *         d,
-                      const uint64_t *   a,
-                      size_t             n,
-                      const Pk::Scalar & c) const
-    {
-        const packmat_field g = f;
-        if (n > 4) {
-            Pk::addmul_words(g, d, a, n, c);
-            return;
-        }
-        for (size_t k = 0; k < n; k++)
-            d[k] = Pk::addmul(g, d[k], a[k], c);
-    }
-
-    void mul_words(uint64_t * d, size_t n, const Pk::Scalar & c) const
-    {
-        const packmat_field g = f;
-        if (n > 4) {
-            Pk::mul_words(g, d, d, n, c);
-            return;
-        }
-        for (size_t k = 0; k < n; k++)
-            d[k] = Pk::mul(g, d[k], c);
-    }
-
     // Row d += s row a, in m from word lo on and in all of t; true if the
     // caller must stop now
     bool addmul(uint32_t d, uint32_t a, uint64_t s, size_t lo)
     {
-        const Pk::Scalar c = Pk::scalar(f, s);
-        addmul_words(m.row(d) + lo, m.row(a) + lo, m.s - lo, c);
+        const Scalar c = K::scalar(f, s);
+        K::addmul_words(f, m.row(d) + lo, m.row(a) + lo, m.s - lo, c);
         if (t.w)
-            addmul_words(t.row(d), t.row(a), t.s, c);
+            K::addmul_words(f, t.row(d), t.row(a), t.s, c);
         return tick(m.s - lo + (t.w ? t.s : 0));
     }
 
     bool scale(uint32_t d, uint64_t s, size_t lo)
     {
-        const Pk::Scalar c = Pk::scalar(f, s);
-        mul_words(m.row(d) + lo, m.s - lo, c);
+        const Scalar c = K::scalar(f, s);
+        K::mul_words(f, m.row(d) + lo, m.s - lo, c);
         if (t.w)
-            mul_words(t.row(d), t.s, c);
+            K::mul_words(f, t.row(d), t.s, c);
         return tick(m.s - lo + (t.w ? t.s : 0));
     }
 
@@ -264,9 +446,9 @@ struct Elim {
     uint64_t reduced_entry(uint32_t i, const uint64_t * q) const
     {
         const uint64_t * ri = m.row(i);
-        uint64_t         v = cell(ri, c0 + b);
+        uint64_t         v = K::cell(ri, c0 + b);
         for (uint32_t x = 0; x < b; x++)
-            v += (p - cell(ri, c0 + x)) * q[x];
+            v += (p - K::cell(ri, c0 + x)) * q[x];
         return mod(v);
     }
 
@@ -276,7 +458,7 @@ struct Elim {
     {
         uint64_t q[BLOCK_MAX];
         for (uint32_t x = 0; x < b; x++)
-            q[x] = cell(m.row(r + x), c0 + b);
+            q[x] = K::cell(m.row(r + x), c0 + b);
         for (uint32_t i = r + b; i < nr; i++) {
             *v = reduced_entry(i, q);
             if (tick(1))
@@ -298,31 +480,31 @@ struct Elim {
         uint64_t *     row = m.row(R);
         uint64_t       z[BLOCK_MAX];
         for (uint32_t x = 0; x < b; x++) {
-            z[x] = cell(row, c0 + x);
+            z[x] = K::cell(row, c0 + x);
             if (inverse)
-                set_cell(row, c0 + x, 0);
+                K::set_cell(row, c0 + x, 0);
         }
         for (uint32_t x = 0; x < b; x++)
             if (z[x] && addmul(R, r + x, p - z[x], lo))
                 return true;
         uint64_t  inv = 0;
         const int unit = mod_inv(f, v, &inv);
-        PACKMAT_ASSERT(unit == PACKMAT_OK && cell(row, j) == v);
+        PACKMAT_ASSERT(unit == PACKMAT_OK && K::cell(row, j) == v);
         (void)unit;
         if (inverse)
-            set_cell(row, j, 1);
+            K::set_cell(row, j, 1);
         if (inv != 1 && scale(R, inv, lo))
             return true;
         if (record)
             for (uint32_t y = 0; y < w; y++)
-                U[b][y] = (uint8_t)cell(row, c0 + y);
+                U[b][y] = (uint8_t)K::cell(row, c0 + y);
         for (uint32_t x = 0; x < b; x++) {
             uint64_t *     px = m.row(r + x);
-            const uint64_t y = cell(px, j);
+            const uint64_t y = K::cell(px, j);
             if (y == 0)
                 continue;
             if (inverse)
-                set_cell(px, j, 0);
+                K::set_cell(px, j, 0);
             if (addmul(r + x, R, p - y, lo))
                 return true;
         }
@@ -365,7 +547,7 @@ struct Elim {
             for (unsigned y = 0; y < G; y++) {
                 const uint32_t c = y * l;
                 const uint32_t z =
-                    pk_digits(p, mi, c0 + c, b - c < l ? b - c : l);
+                    K::digits(p, mi, c0 + c, b - c < l ? b - c : l);
                 any = any || z != 0;
                 s[y] = tab + y * e + (size_t)z * n;
             }
@@ -376,15 +558,8 @@ struct Elim {
             }
             if (zero)
                 for (uint32_t y = 0; y < b; y++)
-                    set_cell(mi, c0 + y, 0);
-            uint64_t * d = x.row(i) + o;
-            for (size_t k = 0; k < n; k++) {
-                uint64_t w = d[k];
-                for (unsigned y = 0; y < G; y++)
-                    w = EX ? Pk::add_excess7(w, s[y][k])
-                           : Pk::add(g, w, s[y][k]);
-                d[k] = w;
-            }
+                    K::set_cell(mi, c0 + y, 0);
+            K::template add_entries<G, EX>(g, x.row(i) + o, s, n);
             if (tick((uint64_t)G * n))
                 return true;
         }
@@ -392,35 +567,25 @@ struct Elim {
     }
 
     // Words [o, o + n) of the rows of x: the tables of the negated
-    // combinations of the pivot rows, for p = 7 in excess form
-    // (Pk::add_excess7), then the rows pass. True if the caller must stop
-    // now.
+    // combinations of the pivot rows, for PK's p = 7 in excess form, then
+    // the rows pass. True if the caller must stop now.
     bool slice(const Rows & x, size_t o, size_t n, uint32_t from, bool zero)
     {
         const packmat_field g = f;
         const unsigned      cnt = (b + l - 1) / l;
         const size_t        e = (size_t)power(p, l) * n;
         PACKMAT_ASSERT(cnt * e <= tab_words);
-        const bool ex = p == 7;
+        const bool ex = K::excess(p);
         for (unsigned y = 0; y < cnt; y++) {
             uint64_t * T = tab + y * e;
-            for (size_t k = 0; k < n; k++)
-                T[k] = ex ? Pk::LOW : 0;
+            K::table_zero(T, n, ex);
             const uint32_t len = b - y * l < l ? b - y * l : l;
             for (uint32_t q = 0, base = 1; q < len;
                  q++, base *= (uint32_t)p) {
                 const uint64_t * row = x.row(r + y * l + q) + o;
-                for (uint32_t z = base; z < base * p; z++) {
-                    uint64_t *       d = T + (size_t)z * n;
-                    const uint64_t * s = T + (size_t)(z - base) * n;
-                    if (ex)
-                        for (size_t k = 0; k < n; k++)
-                            d[k] =
-                                Pk::sub(g, s[k] - Pk::LOW, row[k]) + Pk::LOW;
-                    else
-                        for (size_t k = 0; k < n; k++)
-                            d[k] = Pk::sub(g, s[k], row[k]);
-                }
+                for (uint32_t z = base; z < base * p; z++)
+                    K::table_entry(g, T + (size_t)z * n,
+                                   T + (size_t)(z - base) * n, row, n, ex);
             }
         }
         if (tick(cnt * e))
@@ -466,10 +631,11 @@ struct Elim {
     // pivot columns first. True if the caller must stop now.
     bool bulk(uint32_t from, size_t lo, bool inverse)
     {
-        const size_t sl = tab_words / ((b + l - 1) / l * (size_t)power(p, l));
-        const size_t w0 = c0 / CPW;
+        const size_t sl =
+            K::whole(tab_words / ((b + l - 1) / l * (size_t)power(p, l)));
+        const size_t w0 = K::word_of(c0);
         const size_t ww = m.s - w0 < sl ? m.s - w0 : sl;    // window slice
-        PACKMAT_ASSERT((c0 + b - 1) / CPW < w0 + ww);
+        PACKMAT_ASSERT(K::word_of(c0 + b - 1) < w0 + ww);
         if (t.w && slices(t, 0, t.s, sl, from))
             return true;
         if (slices(m, lo, w0, sl, from) || slices(m, w0 + ww, m.s, sl, from))
@@ -494,7 +660,7 @@ struct Elim {
             c0 = c;
             l = plan.bits(p, reduced ? nr : nr - r);
             const uint32_t W = nc - c0 < plan.g * l ? nc - c0 : plan.g * l;
-            const size_t   lo = c0 / CPW;
+            const size_t   lo = K::word_of(c0);
             bool           gap = false;
             b = 0;
             while (b < W && r + b < nr) {
@@ -577,10 +743,7 @@ struct Elim {
 
 const uint32_t NARROW_WORDS = 8;
 
-// Rows of at most this many words take the narrow code
-const size_t narrow_words = 4;
-
-template <unsigned W>
+template <class K, unsigned W>
 struct Narrow {
     const packmat_field f;
     const SmallMod      mod;
@@ -588,7 +751,7 @@ struct Narrow {
     const Rows          m;
     const uint32_t      nr, nc;
     Poll                poll;
-    uint64_t            T[8][W];
+    uint64_t            T[K::MULTIPLES][W];
 
     Narrow(
         const packmat_field & ff, Rows mm, uint32_t r, uint32_t c, Poll & pp)
@@ -611,7 +774,7 @@ struct Narrow {
     int64_t search(uint32_t r, uint32_t c, uint64_t * v)
     {
         for (uint32_t i = r; i < nr; i++) {
-            *v = cell(m.row(i), c);
+            *v = K::cell(m.row(i), c);
             if (poll.tick(1))
                 return -1;
             if (*v)
@@ -630,17 +793,17 @@ struct Narrow {
         (void)unit;
         const packmat_field g = f;
         if (inv != 1) {
-            const Pk::Scalar s = Pk::scalar(g, inv);
-            for (unsigned k = lo; k < W; k++)
-                row[k] = Pk::mul(g, row[k], s);
+            const typename K::Scalar s = K::scalar(g, inv);
+            for (unsigned k = lo; k < W; k += K::UNIT)
+                K::mul_at(g, row, k, s);
             if (poll.tick(W - lo))
                 return true;
         }
         for (unsigned k = lo; k < W; k++)
             T[0][k] = 0;
         for (uint64_t z = 1; z < g.n; z++)
-            for (unsigned k = lo; k < W; k++)
-                T[z][k] = Pk::sub(g, T[z - 1][k], row[k]);
+            for (unsigned k = lo; k < W; k += K::UNIT)
+                K::sub_at(g, T[z], T[z - 1], row, k);
         return poll.tick(g.n * (W - lo));
     }
 
@@ -649,14 +812,14 @@ struct Narrow {
     bool clear(uint32_t i, uint32_t c, unsigned lo, bool zero)
     {
         uint64_t *     x = m.row(i);
-        const uint64_t z = cell(x, c);
+        const uint64_t z = K::cell(x, c);
         if (z == 0)
             return poll.tick(1);
         if (zero)
-            set_cell(x, c, 0);
+            K::set_cell(x, c, 0);
         const packmat_field g = f;
-        for (unsigned k = lo; k < W; k++)
-            x[k] = Pk::add(g, x[k], T[z][k]);
+        for (unsigned k = lo; k < W; k += K::UNIT)
+            K::add_at(g, x, T[z], k);
         return poll.tick(W - lo);
     }
 
@@ -666,7 +829,7 @@ struct Narrow {
         uint64_t d = 1;
         bool     odd = false;
         for (uint32_t c = 0; c < nc && r < nr; c++) {
-            const unsigned lo = c / CPW;
+            const unsigned lo = (unsigned)K::word_of(c);
             uint64_t       v = 0;
             const int64_t  i = search(r, c, &v);
             if (i < 0)
@@ -707,7 +870,7 @@ struct Narrow {
             perm[k] = (uint32_t)i;
             if (i != k)
                 swap((uint32_t)i, k);
-            set_cell(m.row(k), k, 1);
+            K::set_cell(m.row(k), k, 1);
             if (pivot(k, v, 0))
                 return PACKMAT_INTERRUPTED;
             for (uint32_t j = 0; j < nr; j++)
@@ -718,44 +881,70 @@ struct Narrow {
     }
 };
 
-// The narrow code for rows of s words, if it takes them: up to
-// narrow_words; pk_elim_override[2] = 1 turns it off, w + 1 takes up to w
-inline bool narrow(size_t s)
+// The narrow code for `rows` rows of s words, if it takes them:
+// K::narrow's rule; pk_elim_override[2] = 1 turns it off, w + 1 takes up
+// to w words
+template <class K>
+inline bool narrow(size_t s, uint64_t rows, bool inverse)
 {
     const uint32_t o = pk_elim_override[2];
-    const size_t   most = o == 0 ? narrow_words : o - 1;
-    return s >= 1 && s <= most && s <= NARROW_WORDS;
+    const bool     rule = o == 0 ? K::narrow(s, rows, inverse) : s <= o - 1;
+    return s >= 1 && rule && s <= NARROW_WORDS;
 }
 
-template <unsigned W>
-int narrow_echelon_w(const packmat_field & f,
-                     Rows                  m,
-                     uint32_t              nr,
-                     uint32_t              nc,
-                     bool                  singular,
-                     uint32_t *            rank,
-                     uint64_t *            det,
-                     Poll &                p)
-{
-    if (m.s < W)
-        return narrow_echelon_w<W - 1>(f, m, nr, nc, singular, rank, det, p);
-    return Narrow<W>(f, m, nr, nc, p).echelon(singular, rank, det);
-}
+template <class K, unsigned W>
+struct NarrowW {
+    static int echelon(const packmat_field & f,
+                       Rows                  m,
+                       uint32_t              nr,
+                       uint32_t              nc,
+                       bool                  singular,
+                       uint32_t *            rank,
+                       uint64_t *            det,
+                       Poll &                p)
+    {
+        if (m.s < W)
+            return NarrowW<K, W - K::UNIT>::echelon(f, m, nr, nc, singular,
+                                                    rank, det, p);
+        return Narrow<K, W>(f, m, nr, nc, p).echelon(singular, rank, det);
+    }
 
-template <>
-int narrow_echelon_w<0>(const packmat_field &,
-                        Rows,
-                        uint32_t,
-                        uint32_t,
-                        bool,
-                        uint32_t *,
-                        uint64_t *,
-                        Poll &)
-{
-    PACKMAT_ASSERT(0);
-    return PACKMAT_INVALID;
-}
+    static int invert(const packmat_field & f,
+                      Rows                  m,
+                      uint32_t              n,
+                      uint32_t *            perm,
+                      Poll &                p)
+    {
+        if (m.s < W)
+            return NarrowW<K, W - K::UNIT>::invert(f, m, n, perm, p);
+        return Narrow<K, W>(f, m, n, n, p).invert(perm);
+    }
+};
 
+template <class K>
+struct NarrowW<K, 0> {
+    static int echelon(const packmat_field &,
+                       Rows,
+                       uint32_t,
+                       uint32_t,
+                       bool,
+                       uint32_t *,
+                       uint64_t *,
+                       Poll &)
+    {
+        PACKMAT_ASSERT(0);
+        return PACKMAT_INVALID;
+    }
+
+    static int
+    invert(const packmat_field &, Rows, uint32_t, uint32_t *, Poll &)
+    {
+        PACKMAT_ASSERT(0);
+        return PACKMAT_INVALID;
+    }
+};
+
+template <class K>
 int narrow_echelon(const packmat_field & f,
                    Rows                  m,
                    uint32_t              nr,
@@ -765,34 +954,27 @@ int narrow_echelon(const packmat_field & f,
                    uint64_t *            det,
                    Poll &                p)
 {
-    return narrow_echelon_w<NARROW_WORDS>(f, m, nr, nc, singular, rank, det,
-                                          p);
+    return NarrowW<K, NARROW_WORDS>::echelon(f, m, nr, nc, singular, rank,
+                                             det, p);
 }
 
-template <unsigned W>
-int narrow_invert_w(
+// Out of line: inlined into the inverse, its register pressure made PK's
+// narrow inverse 1.1-1.2 times slower (Apple clang, WP19)
+#if defined(__GNUC__)
+#define ELIM_NOINLINE __attribute__((noinline))
+#else
+#define ELIM_NOINLINE
+#endif
+
+template <class K>
+ELIM_NOINLINE int narrow_invert(
     const packmat_field & f, Rows m, uint32_t n, uint32_t * perm, Poll & p)
 {
-    if (m.s < W)
-        return narrow_invert_w<W - 1>(f, m, n, perm, p);
-    return Narrow<W>(f, m, n, n, p).invert(perm);
-}
-
-template <>
-int narrow_invert_w<0>(
-    const packmat_field &, Rows, uint32_t, uint32_t *, Poll &)
-{
-    PACKMAT_ASSERT(0);
-    return PACKMAT_INVALID;
-}
-
-int narrow_invert(
-    const packmat_field & f, Rows m, uint32_t n, uint32_t * perm, Poll & p)
-{
-    return narrow_invert_w<NARROW_WORDS>(f, m, n, perm, p);
+    return NarrowW<K, NARROW_WORDS>::invert(f, m, n, perm, p);
 }
 
 // Column swaps of the inverse, in reverse order, on rows of s words
+template <class K>
 void swap_columns(Rows m, uint32_t n, const uint32_t * perm)
 {
     for (uint32_t k = n; k-- > 0;) {
@@ -801,58 +983,34 @@ void swap_columns(Rows m, uint32_t n, const uint32_t * perm)
             continue;
         for (uint32_t i = 0; i < n; i++) {
             uint64_t *     row = m.row(i);
-            const uint64_t x = cell(row, k);
-            set_cell(row, k, cell(row, j));
-            set_cell(row, j, x);
+            const uint64_t x = K::cell(row, k);
+            K::set_cell(row, k, K::cell(row, j));
+            K::set_cell(row, j, x);
         }
     }
 }
 
-// Rows of a word or more of a, at d with s = row_words(a.ncols) words each;
-// ticks the words, true if the caller must stop
-bool copy_rows(Rows d, packmat_mat a, Poll & p)
-{
-    if (layout_rpw(CPW, a.ncols) > 1) {
-        for (uint32_t i = 0; i < a.nrows; i++)
-            d.w[i] = Pk::shared_row(a, i);
-    }
-    else if (a.nrows > 0 && d.s > 0) {
-        memcpy(d.w, a.w, (size_t)a.nrows * d.s * sizeof(uint64_t));
-    }
-    return p.tick((uint64_t)a.nrows * d.s);
-}
-
-// The inverse of copy_rows
-void store_rows(packmat_mat dst, Rows s)
-{
-    const uint32_t rpw = layout_rpw(CPW, dst.ncols);
-    if (rpw == 1) {
-        if (dst.nrows > 0 && s.s > 0)
-            memcpy(dst.w, s.w, (size_t)dst.nrows * s.s * sizeof(uint64_t));
-        return;
-    }
-    Generic<Pk>::zero(dst);
-    for (uint32_t i = 0; i < dst.nrows; i++)
-        dst.w[i / rpw] |= s.w[i] << (i % rpw * dst.ncols * Pk::B);
-}
-
 // Table words of rank, determinant and packmat_echelon of nrows x ncols,
 // and of the inverse of n x n, by their plans
+template <class K>
 size_t echelon_tables(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
     if (nrows == 0 || ncols == 0)
         return 0;
-    return table_words(f->n, Plan(f->n, nrows, nrows < ncols ? nrows : ncols),
-                       row_words(ncols));
+    return table_words(f->n,
+                       Plan<K>(f->n, nrows, nrows < ncols ? nrows : ncols),
+                       K::row_words(ncols));
 }
 
+template <class K>
 size_t invert_tables(const packmat_field * f, uint32_t n)
 {
     if (n == 0)
         return 0;
-    return table_words(f->n, Plan(f->n, n, n), row_words(n));
+    return table_words(f->n, Plan<K>(f->n, n, n, true), K::row_words(n));
 }
 
+template <class K>
 int run_echelon(Rows                  m,
                 uint32_t              nr,
                 uint32_t              nc,
@@ -865,13 +1023,168 @@ int run_echelon(Rows                  m,
                 Poll &                p,
                 const packmat_field & f)
 {
-    const Rows tr = { t ? t->w : 0, t ? row_words(t->ncols) : 0 };
-    const Plan plan(f.n, nr, nr < nc ? nr : nc);
-    Elim       e(f, m, nr, nc, t && t->ncols ? tr : Rows{ 0, 0 }, scratch,
-           nr && nc ? table_words(f.n, plan, row_words(nc)) : 0, plan, p);
-    const int  st = e.echelon(flags, pivots, rank, det);
+    const Rows    tr = { t ? t->w : 0, t ? K::row_words(t->ncols) : 0 };
+    const Plan<K> plan(f.n, nr, nr < nc ? nr : nc);
+    Elim<K>       e(f, m, nr, nc, t && t->ncols ? tr : Rows{ 0, 0 }, scratch,
+              nr && nc ? table_words(f.n, plan, K::row_words(nc)) : 0, plan,
+                    p);
+    const int     st = e.echelon(flags, pivots, rank, det);
     p = e.poll;
     return st;
+}
+
+/****************************************************************************
+**
+**  The entries of the kernel tables, for a kind K
+*/
+
+template <class K>
+size_t
+echelon_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    if (layout_rpw(K::CPW, ncols) > 1)
+        return generic_echelon_scratch(f, nrows, ncols);
+    return echelon_tables<K>(f, nrows, ncols) * sizeof(uint64_t);
+}
+
+template <class K>
+int echelon(packmat_mat   m,
+            packmat_mat * t,
+            unsigned      flags,
+            uint32_t *    pivots,
+            uint32_t *    rank,
+            uint64_t *    det,
+            void *        scratch,
+            packmat_poll  poll,
+            void *        data)
+{
+    PACKMAT_ASSERT(m.f->prime);
+    PACKMAT_ASSERT(!t ||
+                   (t->f == m.f && t->nrows == m.nrows && disjoint(*t, m)));
+    PACKMAT_ASSERT(!det || m.nrows == m.ncols);
+    if (layout_rpw(K::CPW, m.ncols) > 1 ||
+        (t && layout_rpw(K::CPW, t->ncols) > 1))
+        return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
+                               data);
+    Poll       p(poll, data);
+    const Rows mr = { m.w, K::row_words(m.ncols) };
+    return run_echelon<K>(mr, m.nrows, m.ncols, t, flags, pivots, rank, det,
+                          scratch, p, *m.f);
+}
+
+// Rank and determinant: rows of a unit or more in a copy, then the tables
+template <class K>
+size_t rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    const size_t s = K::row_words(ncols);
+    return ((size_t)nrows * s + (narrow<K>(s, nrows, false)
+                                     ? 0
+                                     : echelon_tables<K>(f, nrows, ncols))) *
+           sizeof(uint64_t);
+}
+
+template <class K>
+int rank(packmat_mat  a,
+         uint32_t *   rank,
+         void *       scratch,
+         packmat_poll poll,
+         void *       data)
+{
+    Poll       p(poll, data);
+    const Rows c = { static_cast<uint64_t *>(scratch),
+                     K::row_words(a.ncols) };
+    if (K::copy_rows(c, a, p))
+        return PACKMAT_INTERRUPTED;
+    if (narrow<K>(c.s, a.nrows, false))
+        return narrow_echelon<K>(*a.f, c, a.nrows, a.ncols, false, rank, 0,
+                                 p);
+    return run_echelon<K>(c, a.nrows, a.ncols, 0, ECHELON_STOP_ANYWHERE, 0,
+                          rank, 0, c.w + (size_t)a.nrows * c.s, p, *a.f);
+}
+
+template <class K>
+size_t determinant_scratch(const packmat_field * f, uint32_t n)
+{
+    return rank_scratch<K>(f, n, n);
+}
+
+template <class K>
+int determinant(packmat_mat  a,
+                uint64_t *   det,
+                void *       scratch,
+                packmat_poll poll,
+                void *       data)
+{
+    Poll       p(poll, data);
+    const Rows c = { static_cast<uint64_t *>(scratch),
+                     K::row_words(a.ncols) };
+    if (K::copy_rows(c, a, p))
+        return PACKMAT_INTERRUPTED;
+    const int st =
+        narrow<K>(c.s, a.nrows, false)
+            ? narrow_echelon<K>(*a.f, c, a.nrows, a.ncols, true, 0, det, p)
+            : run_echelon<K>(c, a.nrows, a.ncols, 0,
+                             ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE, 0,
+                             0, det, c.w + (size_t)a.nrows * c.s, p, *a.f);
+    if (st != PACKMAT_SINGULAR)
+        return st;
+    *det = 0;
+    return PACKMAT_OK;
+}
+
+// The inverse: n indices, rows of a unit in a copy if a's share units, then
+// the tables
+inline size_t perm_words(uint32_t n)
+{
+    return ((size_t)n * sizeof(uint32_t) + 7) / 8;
+}
+
+template <class K>
+size_t inverse_scratch(const packmat_field * f, uint32_t n)
+{
+    const size_t copy = layout_rpw(K::CPW, n) > 1 ? K::row_words(n) * n : 0;
+    const size_t tables =
+        narrow<K>(K::row_words(n), n, true) ? 0 : invert_tables<K>(f, n);
+    return (perm_words(n) + copy + tables) * sizeof(uint64_t);
+}
+
+template <class K>
+int inverse(packmat_mat  dst,
+            packmat_mat  a,
+            void *       scratch,
+            packmat_poll poll,
+            void *       data)
+{
+    PACKMAT_ASSERT(a.f->prime && a.nrows == a.ncols);
+    const uint32_t n = a.nrows;
+    Poll           p(poll, data);
+    uint32_t *     perm = static_cast<uint32_t *>(scratch);
+    uint64_t *     rest = static_cast<uint64_t *>(scratch) + perm_words(n);
+    // a's rows go to dst, or to a copy of a unit each
+    const bool shared = layout_rpw(K::CPW, n) > 1;
+    Rows       c = { dst.w, K::row_words(n) };
+    if (shared) {
+        c.w = rest;
+        rest += K::row_words(n) * n;
+        memset(dst.w, 0, num_words(dst) * sizeof(uint64_t));
+    }
+    if (K::copy_rows(c, a, p))
+        return PACKMAT_INTERRUPTED;
+    int st;
+    if (narrow<K>(c.s, n, true))
+        st = narrow_invert<K>(*a.f, c, n, perm, p);
+    else {
+        const Plan<K> plan(a.f->n, n, n, true);
+        Elim<K> e(*a.f, c, n, n, Rows{ 0, 0 }, rest, invert_tables<K>(a.f, n),
+                  plan, p);
+        st = e.invert(perm);
+    }
+    if (st != PACKMAT_OK)
+        return st;
+    swap_columns<K>(c, n, perm);
+    if (shared)
+        K::store_rows(dst, c);
+    return PACKMAT_OK;
 }
 
 }    // namespace
@@ -879,9 +1192,7 @@ int run_echelon(Rows                  m,
 size_t
 pk_echelon_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
-    if (layout_rpw(CPW, ncols) > 1)
-        return generic_echelon_scratch(f, nrows, ncols);
-    return echelon_tables(f, nrows, ncols) * sizeof(uint64_t);
+    return echelon_scratch<PkSeams>(f, nrows, ncols);
 }
 
 int pk_echelon(packmat_mat   m,
@@ -894,79 +1205,18 @@ int pk_echelon(packmat_mat   m,
                packmat_poll  poll,
                void *        data)
 {
-    PACKMAT_ASSERT(m.f->prime);
-    PACKMAT_ASSERT(!t ||
-                   (t->f == m.f && t->nrows == m.nrows && disjoint(*t, m)));
-    PACKMAT_ASSERT(!det || m.nrows == m.ncols);
-    if (layout_rpw(CPW, m.ncols) > 1 || (t && layout_rpw(CPW, t->ncols) > 1))
-        return generic_echelon(m, t, flags, pivots, rank, det, scratch, poll,
-                               data);
-    Poll       p(poll, data);
-    const Rows mr = { m.w, row_words(m.ncols) };
-    return run_echelon(mr, m.nrows, m.ncols, t, flags, pivots, rank, det,
-                       scratch, p, *m.f);
-}
-
-// Rank and determinant: rows of a word or more in a copy, then the tables
-static size_t
-pk_rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
-{
-    const size_t s = row_words(ncols);
-    return ((size_t)nrows * s +
-            (narrow(s) ? 0 : echelon_tables(f, nrows, ncols))) *
-           sizeof(uint64_t);
-}
-
-static int pk_rank(packmat_mat  a,
-                   uint32_t *   rank,
-                   void *       scratch,
-                   packmat_poll poll,
-                   void *       data)
-{
-    Poll       p(poll, data);
-    const Rows c = { static_cast<uint64_t *>(scratch), row_words(a.ncols) };
-    if (copy_rows(c, a, p))
-        return PACKMAT_INTERRUPTED;
-    if (narrow(c.s))
-        return narrow_echelon(*a.f, c, a.nrows, a.ncols, false, rank, 0, p);
-    return run_echelon(c, a.nrows, a.ncols, 0, ECHELON_STOP_ANYWHERE, 0, rank,
-                       0, c.w + (size_t)a.nrows * c.s, p, *a.f);
-}
-
-static size_t pk_determinant_scratch(const packmat_field * f, uint32_t n)
-{
-    return pk_rank_scratch(f, n, n);
-}
-
-static int pk_determinant(packmat_mat  a,
-                          uint64_t *   det,
-                          void *       scratch,
-                          packmat_poll poll,
-                          void *       data)
-{
-    Poll       p(poll, data);
-    const Rows c = { static_cast<uint64_t *>(scratch), row_words(a.ncols) };
-    if (copy_rows(c, a, p))
-        return PACKMAT_INTERRUPTED;
-    const int st =
-        narrow(c.s)
-            ? narrow_echelon(*a.f, c, a.nrows, a.ncols, true, 0, det, p)
-            : run_echelon(c, a.nrows, a.ncols, 0,
-                          ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE, 0, 0,
-                          det, c.w + (size_t)a.nrows * c.s, p, *a.f);
-    if (st != PACKMAT_SINGULAR)
-        return st;
-    *det = 0;
-    return PACKMAT_OK;
+    return echelon<PkSeams>(m, t, flags, pivots, rank, det, scratch, poll,
+                            data);
 }
 
 namespace {
 
 /****************************************************************************
 **
-**  From 65 to 175 rows M8's lanes invert faster (munk, WP18: 1.04-1.37
-**  times at 100 and 128 rows): the inverse goes through a copy in M8
-**  cells, about twice the bytes, whose conversions tick the caller's poll.
+**  From 65 to 175 rows M8's lanes invert faster than PK's tables (munk,
+**  WP18: 1.04-1.37 times at 100 and 128 rows): the inverse goes through a
+**  copy in M8 cells, about twice the bytes, whose conversions tick the
+**  caller's poll.
 */
 
 inline bool m8_inverse(uint32_t n)
@@ -1000,7 +1250,7 @@ int m8_invert(packmat_mat  dst,
               void *       data)
 {
     const uint32_t      n = a.nrows;
-    const size_t        s = row_words(n), s8 = layout_stride(8, n);
+    const size_t        s = PkSeams::row_words(n), s8 = layout_stride(8, n);
     const packmat_field f8 = m8_of(*a.f);
     Poll                p(poll, data);
     for (uint32_t i = 0; i < n; i++) {
@@ -1030,66 +1280,35 @@ int m8_invert(packmat_mat  dst,
     return PACKMAT_OK;
 }
 
-}    // namespace
-
-// The inverse: n indices, rows of a word in a copy if a's share words, then
-// the tables; or n indices and a copy in M8 cells
-static size_t pk_inverse_scratch(const packmat_field * f, uint32_t n)
+size_t pk_inverse_scratch(const packmat_field * f, uint32_t n)
 {
-    const size_t perm = ((size_t)n * sizeof(uint32_t) + 7) / 8;
     if (m8_inverse(n)) {
         const packmat_field f8 = m8_of(*f);
-        return (perm + m8_words(n)) * sizeof(uint64_t) +
+        return (perm_words(n) + m8_words(n)) * sizeof(uint64_t) +
                ops(&f8).invert_scratch(&f8, n);
     }
-    const size_t copy = layout_rpw(CPW, n) > 1 ? n : 0;
-    const size_t tables = narrow(row_words(n)) ? 0 : invert_tables(f, n);
-    return (perm + copy + tables) * sizeof(uint64_t);
+    return inverse_scratch<PkSeams>(f, n);
 }
 
-static int pk_inverse(packmat_mat  dst,
-                      packmat_mat  a,
-                      void *       scratch,
-                      packmat_poll poll,
-                      void *       data)
+int pk_inverse(packmat_mat  dst,
+               packmat_mat  a,
+               void *       scratch,
+               packmat_poll poll,
+               void *       data)
 {
-    PACKMAT_ASSERT(a.f->prime && a.nrows == a.ncols);
     const uint32_t n = a.nrows;
-    Poll           p(poll, data);
-    uint32_t *     perm = static_cast<uint32_t *>(scratch);
-    uint64_t *     rest = static_cast<uint64_t *>(scratch) +
-                      ((size_t)n * sizeof(uint32_t) + 7) / 8;
     if (m8_inverse(n))
-        return m8_invert(dst, a, perm, rest, poll, data);
-    // a's rows go to dst, or to a copy of a word each
-    const bool shared = layout_rpw(CPW, n) > 1;
-    Rows       c = { dst.w, row_words(n) };
-    if (shared) {
-        c.w = rest;
-        rest += n;
-        Generic<Pk>::zero(dst);
-    }
-    if (copy_rows(c, a, p))
-        return PACKMAT_INTERRUPTED;
-    int st;
-    if (narrow(c.s))
-        st = narrow_invert(*a.f, c, n, perm, p);
-    else {
-        const Plan plan(a.f->n, n, n);
-        Elim e(*a.f, c, n, n, Rows{ 0, 0 }, rest, invert_tables(a.f, n), plan,
-               p);
-        st = e.invert(perm);
-    }
-    if (st != PACKMAT_OK)
-        return st;
-    swap_columns(c, n, perm);
-    if (shared)
-        store_rows(dst, c);
-    return PACKMAT_OK;
+        return m8_invert(dst, a, static_cast<uint32_t *>(scratch),
+                         static_cast<uint64_t *>(scratch) + perm_words(n),
+                         poll, data);
+    return inverse<PkSeams>(dst, a, scratch, poll, data);
 }
 
-const WholeElim pk_whole_elim = { pk_rank_scratch,        pk_rank,
-                                  pk_determinant_scratch, pk_determinant,
-                                  pk_inverse_scratch,     pk_inverse };
+}    // namespace
+
+const WholeElim pk_whole_elim = {
+    rank_scratch<PkSeams>, rank<PkSeams>,      determinant_scratch<PkSeams>,
+    determinant<PkSeams>,  pk_inverse_scratch, pk_inverse
+};
 
 }    // namespace packmat
