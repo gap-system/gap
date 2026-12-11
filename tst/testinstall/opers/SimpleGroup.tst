@@ -278,11 +278,11 @@ PSU(3,3)
 rec( name := "2A(2,3) = U(3,3)", parameter := [ 2, 3 ], series := "2A", 
   shortname := "U3(3)" )
 gap> SimpleGroup("G2(3)"); Size(last); IsomorphismTypeInfoFiniteSimpleGroup(last2);
-G(2, 3)
+G(2,3)
 4245696
 rec( name := "G(2,3)", parameter := 3, series := "G", shortname := "G2(3)" )
 gap> SimpleGroup("G2(4)"); Size(last); IsomorphismTypeInfoFiniteSimpleGroup(last2);
-G(2, 4)
+G(2,4)
 251596800
 rec( name := "G(2,4)", parameter := 4, series := "G", shortname := "G2(4)" )
 gap> SimpleGroup("G2(5)"); Size(last); IsomorphismTypeInfoFiniteSimpleGroup(last2);
@@ -296,7 +296,7 @@ gap> SimpleGroup("3D(3,4)");
 Error, 3D(n,q) needs n=4
 #@if IsPackageMarkedForLoading( "primgrp", "" )
 gap> SimpleGroup("3D(4,2)"); Size(last); IsomorphismTypeInfoFiniteSimpleGroup(last2);
-3D(4, 2)
+3D(4,2)
 211341312
 rec( name := "3D(4,2)", parameter := 2, series := "3D", shortname := "3D4(2)" 
  )

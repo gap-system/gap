@@ -480,7 +480,7 @@ We now define our group, which is isomorphic to PSL<M>_4(3)</M>.
 <P/>
 <Example><![CDATA[
 gap> g:= PrimitiveGroup(40,5);
-PSL(4, 3)
+PSL(4,3)
 gap> Size(g);
 6065280
 gap> d:= DixonInit( g );;
@@ -536,7 +536,7 @@ before feeding them in the machinery of the Dixon-algorithm.
 <P/>
 <Example><![CDATA[
 gap> l.irreducibles[1];
-Character( CharacterTable( PSL(4, 3) ),
+Character( CharacterTable( PSL(4,3) ),
  [ 640, -8, -8, -8, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, E(13)^7+E(13)^8+E(13)^11, E(13)^4+E(13)^10+E(13)^12,
   E(13)^2+E(13)^5+E(13)^6, E(13)+E(13)^3+E(13)^9, 0 ] )
