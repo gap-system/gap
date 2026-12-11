@@ -167,7 +167,7 @@ InstallGlobalFunction( SetPackageInfo, function( record )
 ##  directory pkgdir, return a list of their paths.
 ##
 BindGlobal( "FindPackageInfosInSubdirectories", function( pkgdir, name )
-    local pkgpath, file, files, subdir;
+    local pkgpath, file, files, subdirs, subdir;
     pkgpath:= Filename( [ pkgdir ], name );
     # This can be 'fail' if 'name' is a void link.
     if pkgpath = fail then
@@ -185,8 +185,13 @@ BindGlobal( "FindPackageInfosInSubdirectories", function( pkgdir, name )
                       Concatenation( name, "/PackageInfo.g" ) );
     if file = fail then
       files := [];
+      subdirs:= DirectoryContents( pkgpath );
+      if subdirs = fail then
+        # 'pkgpath' is unreadable
+        return [];
+      fi;
       # Perhaps some subdirectories contain `PackageInfo.g' files.
-      for subdir in Set( DirectoryContents( pkgpath ) ) do
+      for subdir in Set( subdirs ) do
         if not subdir in [ ".", ".." ] then
           pkgpath:= Filename( [ pkgdir ],
                               Concatenation( name, "/", subdir ) );
