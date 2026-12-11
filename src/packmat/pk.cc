@@ -304,9 +304,9 @@ int vec_mul_lanes(const packmat_field & f,
     const uint32_t k = m.nrows;
     Poll           q = p;
     uint16_t       lo[8 * W] = {}, hi[8 * W] = {};
-    for (uint32_t t0 = 0; t0 < k; t0 += LANE_ROWS) {
-        const uint32_t t1 = k - t0 < LANE_ROWS ? k : t0 + LANE_ROWS;
-        for (uint32_t t = t0; t < t1; t++) {
+    for (uint64_t t0 = 0; t0 < k; t0 += LANE_ROWS) {
+        const uint64_t t1 = k - t0 < LANE_ROWS ? k : t0 + LANE_ROWS;
+        for (uint64_t t = t0; t < t1; t++) {
             const uint16_t c =
                 (uint16_t)((v.w[t / Pk::CPW] >> (t % Pk::CPW * Pk::B)) &
                            Pk::MASK);
@@ -493,12 +493,12 @@ void Generic<Pk>::transpose(packmat_mat d, packmat_mat a)
     // once
     if (rd > 1)
         zero(d);
-    for (uint32_t i0 = 0; i0 < nr; i0 += CPW) {
+    for (uint64_t i0 = 0; i0 < nr; i0 += CPW) {
         for (size_t k = 0; k < sa; k++) {
             uint64_t x[16];
             for (uint32_t r = 0; r < 16; r++)
                 x[r] = i0 + r >= nr ? 0
-                       : ra > 1     ? Pk::shared_row(a, i0 + r)
+                       : ra > 1     ? Pk::shared_row(a, (uint32_t)(i0 + r))
                                     : a.w[(i0 + r) * sa + k];
             transpose16(x);
             for (uint32_t c = 0; c < 16 && k * CPW + c < nc; c++) {
@@ -570,11 +570,11 @@ int Pk::mat_mul_vec(packmat_mat  d,
         return PACKMAT_OK;
     if (nc <= CPW / 2) {
         const SwarVec sv(v.w[0]);
-        for (uint32_t i0 = 0; i0 < nr; i0 += CPW) {
-            const uint32_t i1 = nr - i0 < CPW ? nr : i0 + CPW;
+        for (uint64_t i0 = 0; i0 < nr; i0 += CPW) {
+            const uint64_t i1 = nr - i0 < CPW ? nr : i0 + CPW;
             uint64_t       w = 0;
-            for (uint32_t i = i0; i < i1; i++) {
-                const uint64_t row = Pk::shared_row(m, i);
+            for (uint64_t i = i0; i < i1; i++) {
+                const uint64_t row = Pk::shared_row(m, (uint32_t)i);
                 w |= mod(sv.dot(row)) << ((i - i0) * B);
                 if (p.tick(2))
                     return PACKMAT_INTERRUPTED;
@@ -588,11 +588,11 @@ int Pk::mat_mul_vec(packmat_mat  d,
         const size_t  cw = s - k0 < DOT_CHUNK ? s - k0 : DOT_CHUNK;
         unsigned char lo[8 * DOT_CHUNK], hi[8 * DOT_CHUNK];
         split(lo, hi, v.w + k0, cw);
-        for (uint32_t i0 = 0; i0 < nr; i0 += CPW) {
-            const uint32_t i1 = nr - i0 < CPW ? nr : i0 + CPW;
+        for (uint64_t i0 = 0; i0 < nr; i0 += CPW) {
+            const uint64_t i1 = nr - i0 < CPW ? nr : i0 + CPW;
             const uint64_t old = d.w[i0 / CPW];
             uint64_t       w = 0;
-            for (uint32_t i = i0; i < i1; i++) {
+            for (uint64_t i = i0; i < i1; i++) {
                 const unsigned sh = (i - i0) * B;
                 const uint64_t r = mod(((old >> sh) & MASK) +
                                        nib_dot(m.w + i * s + k0, lo, hi, cw));

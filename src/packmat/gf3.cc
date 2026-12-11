@@ -921,7 +921,7 @@ bool vec_mul(
         // in v are the bits [t0, t0 + r) of its planes
         const uint64_t mask = bit_range(0, n);
         uint64_t       z0 = 0, z1 = 0;
-        for (uint32_t t0 = 0, u = 0; t0 < k; t0 += r, u++) {
+        for (uint64_t t0 = 0, u = 0; t0 < k; t0 += r, u++) {
             const uint64_t * vu0 = v + 2 * (t0 / 64);
             const unsigned   sh = t0 % 64;
             uint64_t         e0 = vu0[0] >> sh, e1 = vu0[1] >> sh;
@@ -1349,10 +1349,10 @@ int mat_mul_vec(packmat_mat  d,
         const uint64_t mask = bit_range(0, nc);
         const uint64_t v0 = v.w[0], vn = v.w[0] | v.w[1];
         uint64_t       w0 = 0, w1 = 0;
-        for (uint32_t i0 = 0, u = 0; i0 < nr; i0 += r, u++) {
+        for (uint64_t i0 = 0, u = 0; i0 < nr; i0 += r, u++) {
             const uint64_t a0 = m.w[2 * u], a1 = m.w[2 * u + 1];
             for (uint32_t l = 0; l < r && i0 + l < nr; l++) {
-                const uint32_t i = i0 + l;
+                const uint64_t i = i0 + l;
                 const uint64_t r0 = (a0 >> (l * nc)) & mask;
                 const uint64_t r1 = (a1 >> (l * nc)) & mask;
                 const uint64_t nz = (r0 | r1) & vn;
@@ -1377,10 +1377,10 @@ int mat_mul_vec(packmat_mat  d,
         return PACKMAT_OK;
     }
     const size_t s = layout_stride(CPW, nc);
-    for (uint32_t i0 = 0; i0 < nr; i0 += 64) {
-        const uint32_t i1 = nr - i0 < 64 ? nr : i0 + 64;
+    for (uint64_t i0 = 0; i0 < nr; i0 += 64) {
+        const uint64_t i1 = nr - i0 < 64 ? nr : i0 + 64;
         uint64_t       w0 = 0, w1 = 0;
-        for (uint32_t i = i0; i < i1; i++) {
+        for (uint64_t i = i0; i < i1; i++) {
             const uint64_t x = dot_units(m.w + 2 * (size_t)i * s, v.w, s);
             w0 |= (x & 1) << (i - i0);
             w1 |= (x >> 1) << (i - i0);

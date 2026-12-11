@@ -757,11 +757,11 @@ int vec_mul(const packmat_field & f,
     const Y * const        x[1] = { xs };
     T * const              dr[1] = { dst };
     const T * const        ir[1] = { dst };
-    for (uint32_t t0 = 0; t0 < k; t0 += VM_ROWS) {
-        const uint32_t t1 = k - t0 < VM_ROWS ? k : t0 + VM_ROWS;
+    for (uint64_t t0 = 0; t0 < k; t0 += VM_ROWS) {
+        const uint64_t t1 = k - t0 < VM_ROWS ? k : t0 + VM_ROWS;
         uint32_t       cnt = 0;
-        for (uint32_t t = t0; t < t1; t++) {
-            const T c = vv.get(0, t);
+        for (uint64_t t = t0; t < t1; t++) {
+            const T c = vv.get(0, (uint32_t)t);
             if (c == 0)
                 continue;
             xs[cnt] = c;
