@@ -99,7 +99,7 @@ const uint32_t CPW = Gf3::CPW;
 
 inline size_t units_of(packmat_mat m)
 {
-    return (size_t)layout_words(CPW, m.nrows, m.ncols);
+    return (size_t)layout_units(CPW, m.nrows, m.ncols);
 }
 
 inline void zero(packmat_mat m)
@@ -191,6 +191,8 @@ inline uint64_t last_cell_end(const uint64_t * w, uint64_t lo, uint64_t hi)
 inline void copy_plane(
     uint64_t * d, uint64_t d0, const uint64_t * s, uint64_t s0, uint64_t n)
 {
+    if (n == 0)
+        return;
     d += 2 * (d0 / 64);
     s += 2 * (s0 / 64);
     unsigned ds = (unsigned)(d0 % 64), ss = (unsigned)(s0 % 64);
@@ -287,7 +289,7 @@ void gf3_identity(const packmat_field *,
                   uint32_t   nrows,
                   uint32_t   ncols)
 {
-    const size_t words = 2 * (size_t)layout_words(CPW, nrows, ncols);
+    const size_t words = 2 * (size_t)layout_units(CPW, nrows, ncols);
     if (words)
         memset(m, 0, words * sizeof(uint64_t));
     const uint32_t d = nrows < ncols ? nrows : ncols;
@@ -308,7 +310,7 @@ int gf3_is_identity(const packmat_field *,
     const uint32_t n = nrows;
     const uint32_t r = layout_rpw(CPW, n);
     if (r > 1) {
-        const size_t units = (size_t)layout_words(CPW, n, n);
+        const size_t units = (size_t)layout_units(CPW, n, n);
         for (size_t k = 0; k < units; k++) {
             if (m[2 * k + 1] != 0 ||
                 m[2 * k] != CellKernels<1>::identity_word(n, r, k))
@@ -368,7 +370,7 @@ int gf3_check(const packmat_field *,
         return 1;
     const uint32_t r = layout_rpw(CPW, ncols);
     if (r > 1) {
-        const size_t units = (size_t)layout_words(CPW, nrows, ncols);
+        const size_t units = (size_t)layout_units(CPW, nrows, ncols);
         for (size_t k = 0; k < units; k++) {
             const uint64_t left = nrows - (uint64_t)k * r;
             const uint32_t rows = left < r ? (uint32_t)left : r;

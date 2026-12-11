@@ -158,10 +158,12 @@ int packmat_field_check(const packmat_field * f);
 **  Layout
 */
 
-// Rows per unit: floor(cpw/ncols) if 0 < ncols <= cpw/2, else 1.
+// Rows per unit (a word, for GF3 two): floor(cpw/ncols) if 0 < ncols <=
+// cpw/2, else 1.
 uint32_t packmat_rows_per_word(const packmat_field * f, uint32_t ncols);
 
-// Words per row: ceil(ncols/cpw) units if rows_per_word is 1, else 0.
+// Words per row: those of ceil(ncols/cpw) units if rows_per_word is 1,
+// else 0.
 uint32_t packmat_stride(const packmat_field * f, uint32_t ncols);
 
 // Words of an nrows x ncols matrix, and of a vector of length len.

@@ -36,8 +36,8 @@ inline uint32_t layout_stride(uint32_t cpw, uint32_t ncols)
     return ncols / cpw + (ncols % cpw != 0);
 }
 
-// Units of a matrix, a word each but for GF3
-inline uint64_t layout_words(uint32_t cpw, uint32_t nrows, uint32_t ncols)
+// Units of an nrows x ncols matrix; field_words gives its words
+inline uint64_t layout_units(uint32_t cpw, uint32_t nrows, uint32_t ncols)
 {
     const uint32_t r = layout_rpw(cpw, ncols);
     if (r > 1)
@@ -54,7 +54,7 @@ inline uint32_t unit_words(const packmat_field * f)
 inline uint64_t
 field_words(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
-    return unit_words(f) * layout_words(f->cpw, nrows, ncols);
+    return unit_words(f) * layout_units(f->cpw, nrows, ncols);
 }
 
 inline const uint16_t * rank_table(const packmat_field * f)
@@ -249,7 +249,7 @@ struct CellKernels {
                          uint32_t              nrows,
                          uint32_t              ncols)
     {
-        const size_t words = (size_t)layout_words(CPW, nrows, ncols);
+        const size_t words = (size_t)layout_units(CPW, nrows, ncols);
         for (size_t k = 0; k < words; k++)
             m[k] = 0;
         const uint32_t d = nrows < ncols ? nrows : ncols;
@@ -267,7 +267,7 @@ struct CellKernels {
         const uint32_t n = nrows;
         const uint32_t r = layout_rpw(CPW, n);
         if (r > 1) {
-            const size_t words = (size_t)layout_words(CPW, n, n);
+            const size_t words = (size_t)layout_units(CPW, n, n);
             for (size_t k = 0; k < words; k++) {
                 if (m[k] != identity_word(n, r, k))
                     return 0;
@@ -339,7 +339,7 @@ struct CellKernels {
             return 1;
         const uint32_t r = layout_rpw(CPW, ncols);
         if (r > 1) {
-            const size_t words = (size_t)layout_words(CPW, nrows, ncols);
+            const size_t words = (size_t)layout_units(CPW, nrows, ncols);
             for (size_t k = 0; k < words; k++) {
                 const uint64_t left = nrows - (uint64_t)k * r;
                 const uint32_t rows = left < r ? (uint32_t)left : r;
