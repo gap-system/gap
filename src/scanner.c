@@ -20,15 +20,121 @@
 #include "gapstate.h"
 #include "gaputils.h"
 #include "io.h"
+#include "integer.h"
 #include "lists.h"
 #include "plist.h"
+#include "precord.h"
+#include "records.h"
 #include "stringobj.h"
 #include "sysstr.h"
+
+
+// Keep the values discoverable without making their encoding part of the API.
+Obj ScannerSymbolInfo(void)
+{
+    Obj result = NEW_PREC(0);
+#define EXPORT_SYMBOL(symbol) \
+    AssPRec(result, RNamName(#symbol), ObjInt_UInt((UInt)symbol))
+    EXPORT_SYMBOL(S_ILLEGAL);
+    EXPORT_SYMBOL(S_IDENT);
+    EXPORT_SYMBOL(S_UNBIND);
+    EXPORT_SYMBOL(S_ISBOUND);
+    EXPORT_SYMBOL(S_TRYNEXT);
+    EXPORT_SYMBOL(S_INFO);
+    EXPORT_SYMBOL(S_ASSERT);
+    EXPORT_SYMBOL(S_LBRACK);
+    EXPORT_SYMBOL(S_LBRACE);
+    EXPORT_SYMBOL(S_BLBRACK);
+    EXPORT_SYMBOL(S_RBRACK);
+    EXPORT_SYMBOL(S_RBRACE);
+    EXPORT_SYMBOL(S_DOT);
+    EXPORT_SYMBOL(S_BDOT);
+    EXPORT_SYMBOL(S_LPAREN);
+    EXPORT_SYMBOL(S_RPAREN);
+    EXPORT_SYMBOL(S_COMMA);
+    EXPORT_SYMBOL(S_DOTDOT);
+    EXPORT_SYMBOL(S_COLON);
+    EXPORT_SYMBOL(S_READWRITE);
+    EXPORT_SYMBOL(S_READONLY);
+    EXPORT_SYMBOL(S_DOTDOTDOT);
+    EXPORT_SYMBOL(S_INT);
+    EXPORT_SYMBOL(S_FLOAT);
+    EXPORT_SYMBOL(S_TRUE);
+    EXPORT_SYMBOL(S_FALSE);
+    EXPORT_SYMBOL(S_CHAR);
+    EXPORT_SYMBOL(S_STRING);
+    EXPORT_SYMBOL(S_TILDE);
+    EXPORT_SYMBOL(S_HELP);
+    EXPORT_SYMBOL(S_PRAGMA);
+    EXPORT_SYMBOL(S_REC);
+    EXPORT_SYMBOL(S_FUNCTION);
+    EXPORT_SYMBOL(S_LOCAL);
+    EXPORT_SYMBOL(S_END);
+    EXPORT_SYMBOL(S_MAPTO);
+    EXPORT_SYMBOL(S_MULT);
+    EXPORT_SYMBOL(S_DIV);
+    EXPORT_SYMBOL(S_MOD);
+    EXPORT_SYMBOL(S_POW);
+    EXPORT_SYMBOL(S_PLUS);
+    EXPORT_SYMBOL(S_MINUS);
+    EXPORT_SYMBOL(S_EQ);
+    EXPORT_SYMBOL(S_LT);
+    EXPORT_SYMBOL(S_GT);
+    EXPORT_SYMBOL(S_NE);
+    EXPORT_SYMBOL(S_LE);
+    EXPORT_SYMBOL(S_GE);
+    EXPORT_SYMBOL(S_IN);
+    EXPORT_SYMBOL(S_NOT);
+    EXPORT_SYMBOL(S_AND);
+    EXPORT_SYMBOL(S_OR);
+    EXPORT_SYMBOL(S_ASSIGN);
+    EXPORT_SYMBOL(S_IF);
+    EXPORT_SYMBOL(S_FOR);
+    EXPORT_SYMBOL(S_WHILE);
+    EXPORT_SYMBOL(S_REPEAT);
+    EXPORT_SYMBOL(S_ATOMIC);
+    EXPORT_SYMBOL(S_THEN);
+    EXPORT_SYMBOL(S_ELIF);
+    EXPORT_SYMBOL(S_ELSE);
+    EXPORT_SYMBOL(S_FI);
+    EXPORT_SYMBOL(S_DO);
+    EXPORT_SYMBOL(S_OD);
+    EXPORT_SYMBOL(S_UNTIL);
+    EXPORT_SYMBOL(S_BREAK);
+    EXPORT_SYMBOL(S_RETURN);
+    EXPORT_SYMBOL(S_QUIT);
+    EXPORT_SYMBOL(S_QQUIT);
+    EXPORT_SYMBOL(S_CONTINUE);
+    EXPORT_SYMBOL(S_SEMICOLON);
+    EXPORT_SYMBOL(S_DUALSEMICOLON);
+    EXPORT_SYMBOL(S_EOF);
+#undef EXPORT_SYMBOL
+    MakeImmutable(result);
+    return result;
+}
 
 
 static UInt NextSymbol(ScannerState * s);
 
 #define GET_NEXT_CHAR() GetNextChar(s->input)
+
+// 'IsIdent' for ASCII, which every locale classifies the same way; a table
+// beats comparisons in the identifier loop
+static const UInt1 AsciiIdentTable[256] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    // 0x00
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    // 0x10
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    // 0x20
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,    // 0x30  0-9
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,    // 0x40  @ A-O
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,    // 0x50  P-Z _
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,    // 0x60  a-o
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,    // 0x70  p-z
+};
+
+static inline BOOL IsAsciiIdent(Char c)
+{
+    return AsciiIdentTable[(UChar)c];
+}
 
 /****************************************************************************
 **
@@ -279,6 +385,22 @@ static UInt GetIdent(ScannerState * s, Int i, Char c)
     // read all characters into 's->Value'
     for (; IsIdent(c) || c == '\\'; i++) {
 
+        // copy a run of ASCII identifier characters in one go
+        if (IsAsciiIdent(c)) {
+            const Char * p = GetInputBufferPos(s->input);
+            GAP_ASSERT(*p == c);
+            UInt n = 1;
+            while (IsAsciiIdent(p[n]))
+                n++;
+            if (i < MAX_VALUE_LEN - 1) {
+                UInt room = MAX_VALUE_LEN - 1 - i;
+                memcpy(s->Value + i, p, n < room ? n : room);
+            }
+            i += n - 1;
+            c = SkipInputChars(s->input, n);
+            continue;
+        }
+
         // handle escape sequences
         if (c == '\\') {
             c = GET_NEXT_CHAR();
@@ -388,6 +510,29 @@ static UInt AddCharToBuf(Obj * string, Char * buf, UInt bufsize, UInt pos, Char 
         pos = 0;
     }
     buf[pos++] = c;
+    return pos;
+}
+
+static UInt AddCharsToBuf(Obj *        string,
+                          Char *       buf,
+                          UInt         bufsize,
+                          UInt         pos,
+                          const Char * src,
+                          UInt         n)
+{
+    while (n > 0) {
+        if (pos >= bufsize) {
+            *string = AppendBufToString(*string, buf, pos);
+            pos = 0;
+        }
+        UInt k = bufsize - pos;
+        if (k > n)
+            k = n;
+        memcpy(buf + pos, src, k);
+        pos += k;
+        src += k;
+        n -= k;
+    }
     return pos;
 }
 
@@ -643,6 +788,11 @@ static Char GetEscapedChar(ScannerState * s)
 }
 
 
+static BOOL IsPlainStrChar(Char c)
+{
+    return c != '"' && c != '\n' && c != '\377' && c != '\\' && c != 0;
+}
+
 /****************************************************************************
 **
 *F  GetStr()  . . . . . . . . . . . . . . . . . . . . .  get a string, local
@@ -666,9 +816,19 @@ static Char GetStr(ScannerState * s, Char c)
     UInt i = 0;
 
     while (c != '"' && c != '\n' && c != '\377') {
-        if (c == '\\') {
-            c = GetEscapedChar(s);
+        // copy a run of characters without escapes in one go
+        if (c != '\\') {
+            const Char * p = GetInputBufferPos(s->input);
+            GAP_ASSERT(*p == c);
+            UInt n = 1;
+            while (IsPlainStrChar(p[n]))
+                n++;
+            i = AddCharsToBuf(&string, buf, sizeof(buf), i, p, n);
+            c = SkipInputChars(s->input, n);
+            continue;
         }
+
+        c = GetEscapedChar(s);
         i = AddCharToBuf(&string, buf, sizeof(buf), i, c);
 
         // read the next character

@@ -50,6 +50,9 @@
 
 #ifdef SYS_IS_MINGW
 #include <io.h>                         // for _mktemp
+// omit rarely used parts of windows.h, whose names clash with GAP's
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>                    // for GetFinalPathNameByHandleA
 #endif
 
 #ifndef HAVE_MKDTEMP
@@ -153,10 +156,8 @@ static UInt OpenInputFileOrStream(const char *   funcname,
 **  - The fifth entry contains the captured output as a string, if <capture>
 **    is 'true'.
 **
-**  This function is currently used in interactive tools such as the GAP
-**  Jupyter kernel to execute cells and is likely to be replaced by a function
-**  that can read a single command from a stream without losing the rest of
-**  its content.
+**  'READ_EVAL_COMMANDS' gives more control, such as stopping at the first
+**  error.
 */
 Obj READ_ALL_COMMANDS(Obj instream, Obj echo, Obj capture, Obj resultCallback)
 {
@@ -248,6 +249,203 @@ static Obj FuncREAD_ALL_COMMANDS(
     Obj self, Obj instream, Obj echo, Obj capture, Obj resultCallback)
 {
     return READ_ALL_COMMANDS(instream, echo, capture, resultCallback);
+}
+
+
+/****************************************************************************
+**
+*F  FuncREAD_EVAL_COMMANDS( <self>, <instream>, <options>, <callback> )
+**
+**  Reads and executes the statements in <instream> one at a time. After each
+**  statement, <callback> is called with a record with these components:
+**
+**  - 'status': "ok", "error", "return", "quit" or "QUIT". A top-level
+**    'return' is reported to the callback, which decides whether to continue;
+**    after "quit" or "QUIT", nothing more is read.
+**  - 'value': the value of an "ok" or "return" statement, if it has one.
+**  - 'dualSemicolon': whether an "ok" or "return" statement ended in ';;'.
+**  - 'symbol': the first scanner symbol, as an integer. Named values are in
+**    'GAPInfo.KernelInfo.ScannerSymbols'; they may change between versions.
+**  - 'output': if <options>.captureOutput is 'true', what the statement
+**    printed.
+**  - 'errors': if <options>.captureErrors is 'true', what the statement
+**    printed to 'ERROR_OUTPUT', which includes error messages.
+**
+**  <callback> returns 'true' to continue, or 'false' to stop. Captures cover
+**  the statement only, not <callback>, and are not broken into lines. If
+**  <options>.echo is 'true', the statements are echoed as for
+**  'READ_ALL_COMMANDS'.
+**
+**  This function does not suppress the break loop. The caller must start
+**  GAP with '-T' or set 'BreakOnError := false' (restoring its previous value
+**  afterwards). 'CALL_WITH_CATCH' catches escaping errors but does not
+**  disable the break loop. '--quitonbreak' instead exits GAP on an error.
+**
+**  Returns 'fail' if <instream> cannot be opened, and 'true' otherwise.
+*/
+static BOOL ReadEvalCommandsOption(Obj options, const char * name)
+{
+    UInt rnam = RNamName(name);
+    if (!IsbPRec(options, rnam))
+        return FALSE;
+    Obj val = ElmPRec(options, rnam);
+    if (val != True && val != False) {
+        char argname[40];
+        snprintf(argname, sizeof(argname), "<options>.%s", name);
+        RequireArgumentEx("READ_EVAL_COMMANDS", val, argname,
+                          "must be 'true' or 'false'");
+    }
+    return val == True;
+}
+
+// Read and evaluate one command, with its output and ERROR_OUTPUT redirected
+// to <outStream> and <errStream> where these are non-zero. The redirections
+// are undone however the command ends.
+static ExecStatus ReadEvalCaptured(TypInputFile * input,
+                                   Obj            outStream,
+                                   Obj            errStream,
+                                   Obj *          evalResult,
+                                   BOOL *         dualSemicolon,
+                                   UInt *         symbol)
+{
+    TypOutputFile output;
+    if (outStream && !OpenOutputStream(&output, outStream))
+        ErrorQuit("READ_EVAL_COMMANDS: cannot open output capture", 0, 0);
+    UInt         errGVar = GVarName("ERROR_OUTPUT");
+    volatile Obj savedErr = ValGVar(errGVar);
+    if (errStream)
+        AssGVarWithoutReadOnlyCheck(errGVar, errStream);
+
+    volatile ExecStatus status = STATUS_END;
+    volatile Obj        result = 0;
+    volatile BOOL       dual = FALSE;
+    BOOL                thrown = FALSE;
+    GAP_TRY
+    {
+        Obj  res;
+        BOOL d;
+        status = ReadEvalCommandWithSymbol(0, input, &res, &d, symbol);
+        result = res;
+        dual = d;
+    }
+    GAP_CATCH
+    {
+        thrown = TRUE;
+    }
+    if (outStream) {
+        Pr("\03", 0, 0);
+        CloseOutput(&output);
+    }
+    if (errStream)
+        AssGVarWithoutReadOnlyCheck(errGVar, savedErr);
+    if (thrown)
+        GAP_THROW();
+
+    *evalResult = result;
+    *dualSemicolon = dual;
+    return status;
+}
+
+static Obj
+FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
+{
+    RequireInputStream(SELF_NAME, instream);
+    RequireArgumentCondition(SELF_NAME, options, IS_PREC(options),
+                             "must be a plain record");
+    RequireFunction(SELF_NAME, callback);
+
+    BOOL echo = ReadEvalCommandsOption(options, "echo");
+    BOOL captureOutput = ReadEvalCommandsOption(options, "captureOutput");
+    BOOL captureErrors = ReadEvalCommandsOption(options, "captureErrors");
+
+    TypInputFile input;
+    if (!OpenInputStream(&input, instream, echo)) {
+        return Fail;
+    }
+
+    volatile Obj outString = 0;
+    volatile Obj outStream = 0;
+    volatile Obj errString = 0;
+    volatile Obj errStream = 0;
+    // Captured text is for programs, so no line breaking at the screen width.
+    Obj setFormatting = ValGVar(GVarName("SetPrintFormattingStatus"));
+    if (captureOutput) {
+        outString = NEW_STRING(0);
+        outStream = DoOperation2Args(ValGVar(GVarName("OutputTextString")),
+                                     outString, True);
+        DoOperation2Args(setFormatting, outStream, False);
+    }
+    if (captureErrors) {
+        errString = NEW_STRING(0);
+        errStream = DoOperation2Args(ValGVar(GVarName("OutputTextString")),
+                                     errString, True);
+        DoOperation2Args(setFormatting, errStream, False);
+    }
+    BOOL rethrow = FALSE;
+    GAP_TRY
+    {
+        while (1) {
+            if (outStream)
+                SET_LEN_STRING(outString, 0);
+            if (errStream)
+                SET_LEN_STRING(errString, 0);
+            Obj        evalResult;
+            BOOL       dualSemicolon;
+            UInt       symbol;
+            ExecStatus status = ReadEvalCaptured(&input, outStream, errStream,
+                                                 &evalResult, &dualSemicolon,
+                                                 &symbol);
+
+            if (status == STATUS_EOF)
+                break;
+
+            Obj          record = NEW_PREC(6);
+            const char * statusName;
+            if (status == STATUS_ERROR)
+                statusName = "error";
+            else if (status == STATUS_RETURN)
+                statusName = "return";
+            else if (status == STATUS_QUIT)
+                statusName = "quit";
+            else if (status == STATUS_QQUIT)
+                statusName = "QUIT";
+            else
+                statusName = "ok";
+            AssPRec(record, RNamName("status"), MakeImmString(statusName));
+            AssPRec(record, RNamName("symbol"), ObjInt_UInt(symbol));
+            if (status == STATUS_END || status == STATUS_RETURN) {
+                if (evalResult)
+                    AssPRec(record, RNamName("value"), evalResult);
+                AssPRec(record, RNamName("dualSemicolon"),
+                        dualSemicolon ? True : False);
+            }
+            if (outStream)
+                AssPRec(record, RNamName("output"),
+                        CopyToStringRep(outString));
+            if (errStream)
+                AssPRec(record, RNamName("errors"),
+                        CopyToStringRep(errString));
+
+            Obj cont = CALL_1ARGS(callback, record);
+            if (cont != True && cont != False)
+                RequireArgumentEx("READ_EVAL_COMMANDS", cont, "<callback>",
+                                  "must return 'true' or 'false'");
+            if (cont == False || status == STATUS_QUIT ||
+                status == STATUS_QQUIT)
+                break;
+        }
+    }
+    GAP_CATCH
+    {
+        rethrow = TRUE;
+    }
+
+    CloseInput(&input);
+
+    if (rethrow)
+        GAP_THROW();
+
+    return True;
 }
 
 
@@ -1008,21 +1206,47 @@ static Obj FuncREAD_GAP_ROOT(Obj self, Obj filename)
 }
 
 
+#ifdef SYS_IS_MINGW
+// the Windows temp directory from TEMP or TMP; NULL if neither is set
+static const char * syWinTempDir(void)
+{
+    static char  buf[GAP_PATH_MAX];
+    const char * tmp = getenv("TEMP");
+    if (tmp == NULL || *tmp == '\0')
+        tmp = getenv("TMP");
+    if (tmp == NULL || *tmp == '\0')
+        return NULL;
+    gap_strlcpy(buf, tmp, sizeof(buf));
+    SyWinConvertBackslashes(buf);
+    return buf;
+}
+#endif
+
 /****************************************************************************
 **
 *F  FuncTmpName( <self> ) . . . . . . . . . . . . . . return a temporary name
 */
 static Obj FuncTmpName(Obj self)
 {
-    char name[100] = "/tmp/gaptempfile.XXXXXX";
+    char name[GAP_PATH_MAX] = "/tmp/gaptempfile.XXXXXX";
 #ifdef SYS_IS_WINDOWS
-    // If /tmp is missing, write into Window's temp directory
-    DIR* dir = opendir("/tmp");
-    if(dir) {
-        closedir(dir);
+    const char * wintmp = NULL;
+#ifdef SYS_IS_MINGW
+    wintmp = syWinTempDir();
+#endif
+    if (wintmp) {
+        gap_strlcpy(name, wintmp, sizeof(name));
+        gap_strlcat(name, "/gaptempfile.XXXXXX", sizeof(name));
     }
     else {
-        strcpy(name, "C:/WINDOWS/Temp/gaptempfile.XXXXXX");
+        // If /tmp is missing, write into Window's temp directory
+        DIR* dir = opendir("/tmp");
+        if(dir) {
+            closedir(dir);
+        }
+        else {
+            strcpy(name, "C:/WINDOWS/Temp/gaptempfile.XXXXXX");
+        }
     }
 #endif
     int fd = mkstemp(name);
@@ -1046,14 +1270,23 @@ static Obj FuncTmpDirectory(Obj self)
     }
     else {
 #ifdef SYS_IS_WINDOWS
-        // If /tmp is missing, write into Window's temp directory
-        DIR* dir = opendir("/tmp");
-        if(dir) {
-            closedir(dir);
-            name = MakeString("/tmp");
+        const char * wintmp = NULL;
+#ifdef SYS_IS_MINGW
+        wintmp = syWinTempDir();
+#endif
+        if (wintmp) {
+            name = MakeString(wintmp);
         }
         else {
-            name = MakeString("C:/WINDOWS/Temp/");
+            // If /tmp is missing, write into Window's temp directory
+            DIR* dir = opendir("/tmp");
+            if(dir) {
+                closedir(dir);
+                name = MakeString("/tmp");
+            }
+            else {
+                name = MakeString("C:/WINDOWS/Temp/");
+            }
         }
 #else
         name = MakeString("/tmp");
@@ -1135,6 +1368,9 @@ static Obj FuncGAP_getcwd(Obj self)
         SySetErrorNo();
         return Fail;
     }
+#ifdef SYS_IS_MINGW
+    SyWinConvertBackslashes(buf);
+#endif
     return MakeImmString(buf);
 }
 
@@ -1154,6 +1390,59 @@ static Obj FuncGAP_chdir(Obj self, Obj path)
     return True;
 }
 
+#ifdef SYS_IS_MINGW
+// Emulate realpath, which Windows lacks: store in <resolved>, of <size>
+// bytes, the absolute path of the existing file or directory <path>, with
+// links resolved. Return <resolved>, or NULL on failure.
+//
+// GetFullPathName only rewrites the string: it neither resolves links nor
+// checks that the file exists. So open the file instead and ask Windows for
+// the path of the open handle, which it reports with all links resolved.
+static char * syWinRealpath(const char * path, char * resolved, DWORD size)
+{
+    // access mode 0 only queries the file, so no read permission is needed,
+    // and sharing everything works even if other programs have it open;
+    // FILE_FLAG_BACKUP_SEMANTICS is required to open a directory
+    HANDLE h = CreateFileA(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE |
+                               FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+                           NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = ENOENT;
+        return NULL;
+    }
+    DWORD len = GetFinalPathNameByHandleA(
+        h, resolved, size, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
+    if (len == 0 || len >= size) {
+        errno = ENAMETOOLONG;
+        return NULL;
+    }
+
+    // Windows returns \\?\C:\dir\file, or \\?\UNC\server\share\file for a
+    // network share. Windows passes paths with this prefix to the file
+    // system verbatim, without turning slashes into backslashes, so the
+    // paths the GAP library builds from it by appending "/name" would not
+    // work. Strip the prefix to get C:\dir\file and \\server\share\file.
+    static const char prefix[] = "\\\\?\\";
+    static const char uncPrefix[] = "\\\\?\\UNC\\";
+    const size_t      prefixLen = sizeof(prefix) - 1;
+    const size_t      uncPrefixLen = sizeof(uncPrefix) - 1;
+    if (strncmp(resolved, uncPrefix, uncPrefixLen) == 0) {
+        // keep two of the leading backslashes
+        memmove(resolved + 2, resolved + uncPrefixLen,
+                len - uncPrefixLen + 1);
+    }
+    else if (strncmp(resolved, prefix, prefixLen) == 0) {
+        memmove(resolved, resolved + prefixLen, len - prefixLen + 1);
+    }
+
+    SyWinConvertBackslashes(resolved);
+    return resolved;
+}
+#endif
+
 /****************************************************************************
 **
 *F  FuncGAP_realpath( <self>, <path> ) . . . .  TODO
@@ -1163,7 +1452,11 @@ static Obj FuncGAP_realpath(Obj self, Obj path)
     RequireStringRep(SELF_NAME, path);
     char resolved_path[GAP_PATH_MAX];
 
-    if (NULL == SyRealpath(CONST_CSTR_STRING(path), resolved_path)) {
+#ifdef SYS_IS_MINGW
+    if (NULL == syWinRealpath(CONST_CSTR_STRING(path), resolved_path, sizeof(resolved_path))) {
+#else
+    if (NULL == realpath(CONST_CSTR_STRING(path), resolved_path)) {
+#endif
         SySetErrorNo();
         return Fail;
     }
@@ -1793,6 +2086,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_1ARGS(READ, input),
     GVAR_FUNC_4ARGS(
         READ_ALL_COMMANDS, instream, echo, capture, resultCallback),
+    GVAR_FUNC_3ARGS(READ_EVAL_COMMANDS, instream, options, callback),
     GVAR_FUNC_2ARGS(READ_COMMAND_REAL, stream, echo),
     GVAR_FUNC_3ARGS(READ_STREAM_LOOP, stream, catchstderrout, context),
     GVAR_FUNC_1ARGS(READ_AS_FUNC, input),

@@ -61,6 +61,7 @@ gap> [ [], [ 1 ], [ 1, 2 ] ];  # a list may contain other lists
 <P/>
 Each list constructed this way is mutable
 (see&nbsp;<Ref Sect="Mutability and Copyability"/>).
+A list literal can refer to itself, see <Ref Subsect="Tilde Expressions"/>.
 
 <#Include Label="IsList">
 <#Include Label="IsDenseList">

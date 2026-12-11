@@ -277,6 +277,32 @@ else # UNIX but not macOS
     );
   fi;
 
+  # Cygwin with POSIX tools, as in the Windows installer. Windows programs
+  # need Windows paths; `cygstart` converts a Cygwin path and opens it the
+  # way the Windows "Run" dialog does, which also finds browsers that are
+  # not in PATH.
+  if POSITION_SUBSTRING(GAPInfo.Architecture, "cygwin", 0) <> fail then
+    HELP_VIEWER_INFO.browser := rec(
+    type := "url",
+    show := function(url)
+      # Windows drops the anchor when it opens a file by its type
+      RunProcess("cygstart", SplitString(url, "#")[1]);
+    end
+    );
+
+    HELP_VIEWER_INFO.firefox := rec(
+    type := "url",
+    show := function(url)
+      local parts;
+      parts := SplitString(url, "#");
+      parts[1] := Chomp(RunProcess("cygpath", "-m", parts[1]).output);
+      # `cygstart` joins its arguments with spaces
+      url := ReplacedString(JoinStringsWithSeparator(parts, "#"), " ", "%20");
+      RunProcess("cygstart", "firefox", Concatenation("file:///", url));
+    end
+    );
+  fi;
+
   # The following viewers are interactive, so they are given GAP's terminal,
   # which they used to inherit implicitly via `Exec`.
 

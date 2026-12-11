@@ -837,8 +837,7 @@ DeclareGlobalFunction( "OutputTextUser" );
 
 ##  <#GAPDoc Label="[2]{streams}">
 ##  Input-output streams capture bidirectional
-##  communications between &GAP; and another process, either locally
-##  or (@as yet unimplemented@) remotely.
+##  communications between &GAP; and another local process.
 ##  <P/>
 ##  Such streams support the basic operations of both input and output
 ##  streams. They should provide some buffering, allowing output data to be
@@ -905,9 +904,13 @@ DeclareCategory( "IsInputOutputStream", IsInputStream and
 ##  <P/>
 ##  When the stream is closed, the signal SIGTERM is delivered to the child
 ##  process, which is expected to exit.
+##  <P/>
+##  On native Windows the child is connected to pipes, not a terminal, so it
+##  must flush its output itself, and the <C>\r\n</C> line endings it writes
+##  are read as <C>\n</C>.
 ##  <Log><![CDATA[
 ##  gap> d := DirectoryCurrent();
-##  dir("./")
+##  dir("/home/user/")
 ##  gap> f := PathSystemProgram("rev");
 ##  "/usr/bin/rev"
 ##  gap> s := InputOutputLocalProcess(d,f,[]);

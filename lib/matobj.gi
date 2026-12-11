@@ -731,6 +731,11 @@ InstallMethod( TraceMat,
     return s;
   end );
 
+InstallMethod( Trace,
+    "for a matrix or matrix object",
+    [ IsMatrixOrMatrixObj ],
+    TraceMat );
+
 InstallMethod( PositionNonZero,
     "generic method for a vector object",
     [ IsVectorObj ],

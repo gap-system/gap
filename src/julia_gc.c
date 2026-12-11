@@ -32,12 +32,15 @@
 
 #include "config.h"
 
-#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef SYS_IS_MINGW
+#include "gaptime.h"
+#else
 #include <sys/resource.h>
-#include <unistd.h>
+#endif
 
 #include <julia.h>
 #include <julia_gcext.h>
@@ -67,8 +70,11 @@
 // should not be enabled by default.
 // #define VALIDATE_MARKING
 
-// if DISABLE_STACK_SCAN is defined, all stack scanning is disabled
-// #define DISABLE_STACK_SCAN
+// if DISABLE_STACK_SCAN is defined, all stack scanning is disabled; precise
+// mode does so, since its GC frames take the place of the scan
+#ifdef GAP_ENABLE_PRECISE_GC
+#define DISABLE_STACK_SCAN
+#endif
 
 // if USE_GAP_INSIDE_JULIA is defined, then some hacks which are needed
 // to make julia-inside-gap work are disabled. This is mainly for use in
@@ -260,11 +266,11 @@ static inline int JMarkTyped(jl_ptls_t ptls, void * obj, jl_datatype_t * ty)
 }
 
 // Return whether `v` is never freed, as indicated by bits in its header:
-// it lives in a system or package image, or (since Julia 1.15) was
+// it lives in a system or package image, or (since Julia 1.14) was
 // allocated by `jl_gc_permobj`.
 static inline int IsPermanentObj(jl_value_t * v)
 {
-#if JULIA_VERSION_MAJOR == 1 && JULIA_VERSION_MINOR < 15
+#if JULIA_VERSION_MAJOR == 1 && JULIA_VERSION_MINOR < 14
     return jl_astaggedvalue(v)->bits.in_image;
 #else
     return jl_astaggedvalue(v)->bits.perm;
@@ -628,13 +634,18 @@ static void GapRootScanner(int full)
 // SyTime raises a GAP error when the clock cannot be read, which a GC hook
 // must not do: entering the error handler mid-collection runs GAP code. Read
 // the clock directly instead, and report 0 if it is unavailable. The Julia GC
-// is only supported on systems providing getrusage.
+// is only supported on systems providing getrusage, and on native Windows.
 static UInt GCTime(void)
 {
+#ifdef SYS_IS_MINGW
+    // cannot fail on Windows
+    return SyTime();
+#else
     struct rusage buf;
     if (getrusage(RUSAGE_SELF, &buf))
         return 0;
     return buf.ru_utime.tv_sec * 1000 + buf.ru_utime.tv_usec / 1000;
+#endif
 }
 
 // Julia callback

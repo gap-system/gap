@@ -43,6 +43,8 @@ gap> List([1..10], PrimeDivisors);
 [ [  ], [ 2 ], [ 3 ], [ 2 ], [ 5 ], [ 2, 3 ], [ 7 ], [ 2 ], [ 3 ], [ 2, 5 ] ]
 gap> last = List([1..10], n->PrimeDivisors(-n));
 true
+gap> l := PrimeDivisors(12);; Add(l, 5); l;
+[ 2, 3, 5 ]
 
 #
 gap> n:=(2^31-1)*(2^61-1);; # product of two "small" primes

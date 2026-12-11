@@ -56,17 +56,19 @@
 ##    for example <M>-9</M> for <C>SIGKILL</C>.
 ##  </Item>
 ##  </List>
+##  On native Windows the exit code of the program is returned, a non-negative
+##  integer less than <M>2^{32}</M>; a program that crashed has a large one,
+##  such as 3221225477.
 ##  <P/>
 ##  The first argument <A>dir</A> is a directory object (see&nbsp;<Ref Sect="Directories"/>)
-##  which will be the current directory (in the usual UNIX or MS-DOS sense)
+##  which will be the current directory
 ##  when the program is run.
 ##  This will only matter if the program accesses files (including running
 ##  other programs) via relative path names.
 ##  In particular, it has nothing to do with finding the binary to run.
 ##  <P/>
 ##  In general the directory will either be the current directory, which is
-##  returned by <Ref Func="DirectoryCurrent"/>
-##  &ndash;this was the behaviour of &GAP;&nbsp;3&ndash;
+##  returned by <Ref Func="DirectoryCurrent"/>,
 ##  or a temporary directory returned by <Ref Func="DirectoryTemporary"/>.
 ##  If one expects that the process creates temporary or log files the latter
 ##  should be used because &GAP; will attempt to remove these directories
@@ -91,13 +93,13 @@
 ##  gap> ls := PathSystemProgram( "ls" );;
 ##  gap> stdin := InputTextUser();;
 ##  gap> stdout := OutputTextUser();;
-##  gap> path := DirectoriesSystemPrograms();;
-##  gap> Process( path[1], ls, stdin, stdout, ["-c"] );;
-##  awk    ls     mkdir
-##  gap> # current directory, here the root directory
-##  gap> Process( DirectoryCurrent(), ls, stdin, stdout, ["-c"] );;
-##  bin    lib    trans  tst    CVS    grp    prim   thr    two
-##  src    dev    etc    tbl    doc    pkg    small  tom
+##  gap> # the directory with GAP's vim support files
+##  gap> Process( DirectoriesLibrary( "etc/vim" )[1], ls, stdin, stdout, [] );;
+##  README.vim-utils
+##  debug.vim
+##  debugvim.txt
+##  gap.vim
+##  gap_indent.vim
 ##  gap> # create a temporary directory
 ##  gap> tmpdir := DirectoryTemporary();;
 ##  gap> Process( tmpdir, ls, stdin, stdout, ["-c"] );;
@@ -158,7 +160,7 @@
 ##  0
 ##  gap> CloseStream(a);
 ##  gap> Print(str);
-##  Fri Jul 11 09:04:23 MET DST 1997
+##  Mon Nov 16 13:50:23 CET 2026
 ##  ]]></Log>
 ##  </Description>
 ##  </ManSection>

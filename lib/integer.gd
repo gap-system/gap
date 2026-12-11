@@ -364,7 +364,7 @@ DeclareGlobalFunction( "DivisorsInt");
 ##  entries will all be positive except for the first one in case of
 ##  a negative <A>n</A>.
 ##  <P/>
-##  See <Ref Attr="PrimeDivisors"/> for a function that returns a set of
+##  See <Ref Oper="PrimeDivisors"/> for a function that returns a set of
 ##  (probable) primes dividing <A>n</A>.
 ##  <P/>
 ##  Note that <Ref Func="FactorsInt"/> uses a probable-primality test
@@ -429,12 +429,15 @@ DeclareGlobalFunction( "FactorsInt" );
 ##
 ##  <#GAPDoc Label="PrimeDivisors">
 ##  <ManSection>
-##  <Attr Name="PrimeDivisors" Arg='n'/>
+##  <Oper Name="PrimeDivisors" Arg='n'/>
 ##  <Description>
-##  <Ref Attr="PrimeDivisors"/> returns for a non-zero integer <A>n</A> a set
-##  of its positive (probable) prime divisors. In rare cases the result could
-##  contain a composite number which passed certain primality tests, see
-##  <Ref Func="IsProbablyPrimeInt"/> and <Ref Func="FactorsInt"/> for more details.
+##  <Ref Oper="PrimeDivisors"/> returns for a non-zero integer <A>n</A> a new
+##  mutable set of its positive (probable) prime divisors. In rare cases the
+##  result could contain a composite number which passed certain primality
+##  tests, see <Ref Func="IsProbablyPrimeInt"/> and <Ref Func="FactorsInt"/>
+##  for more details.
+##  Before &GAP; 4.17, <Ref Oper="PrimeDivisors"/> was an attribute and
+##  returned an immutable list.
 ##  <Example>
 ##  gap> PrimeDivisors(-12);
 ##  [ 2, 3 ]
@@ -445,7 +448,7 @@ DeclareGlobalFunction( "FactorsInt" );
 ##  </ManSection>
 ##  <#/GAPDoc>
 ##
-DeclareAttribute("PrimeDivisors", IsInt);
+DeclareOperation("PrimeDivisors", [ IsInt ]);
 
 #############################################################################
 ##
@@ -696,13 +699,14 @@ DeclareGlobalFunction( "LcmInt" );
 ##
 ##  <Description>
 ##  <Ref Func="LogInt"/> returns the integer part of the logarithm of the
-##  positive integer <A>n</A> with respect to the positive integer
-##  <A>base</A>, i.e.,
+##  positive integer <A>n</A> with respect to the integer
+##  <A>base</A> <M>&gt; 1</M>, i.e.,
 ##  the largest nonnegative integer <M>e</M> such that
 ##  <M><A>base</A>^e \leq <A>n</A></M>.
 ##  The function
 ##  <Ref Func="LogInt"/>
-##  will signal an error if either <A>n</A> or <A>base</A> is not positive.
+##  will signal an error if <A>n</A> is not positive or <A>base</A> is
+##  less than 2.
 ##  <P/>
 ##  For <A>base</A> <M>= 2</M> this is very efficient because the internal
 ##  binary representation of the integer is used.

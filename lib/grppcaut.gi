@@ -304,6 +304,13 @@ local translate, gens, oper, tmp;
     # can we get a permrep?
     if IsBound(C!.permrep) then
       translate:=C!.permrep;
+      # The one stored by the generator reduction in
+      # AutomorphismGroupSolvableGroup has a large degree; for a small
+      # space, the orbit algorithm on the pairs is faster than reducing it.
+      if IsBound(translate.unreduced)
+        and Size(Image(cohom.cohom))<=1000 then
+        translate:=false;
+      fi;
     else
       translate:=EXPermutationActionPairs(C);
     fi;
@@ -1310,9 +1317,18 @@ InstallGlobalFunction(AutomorphismGroupSolvableGroup,function( G )
           B:=SubgroupNC(B,SmallGeneratingSet(B));
         fi;
 
+        # Drop redundant generators of the group <gp> of pairs if it has
+        # more than <cnt>, and store a permutation representation in
+        # gp!.permrep. Without it, StabilizerByMatrixOperation in
+        # InduciblePairs falls back to an orbit algorithm on the pairs,
+        # which can take hours.
         reducegens:=function(gp,cnt)
-        local imgs,sel,i,new;
-          if Length(GeneratorsOfGroup(gp))<=cnt then return gp;fi;
+        local gens,imgs,sel,i,new;
+          gens:=GeneratorsOfGroup(gp);
+          if Length(gens)=0
+            or (Length(gens)<=cnt and IsBound(gp!.permrep)) then
+            return gp;
+          fi;
           if eDP=fail then
             eDP:=EXPermutationActionPairs(DP);
             eDP.dir:=DirectProduct(Image(eDP.p1iso),Image(eDP.p2iso));
@@ -1323,7 +1339,7 @@ InstallGlobalFunction(AutomorphismGroupSolvableGroup,function( G )
               ImagesRepresentative(eDP.p2iso,elm[2]));
             end;
           fi;
-          imgs:=List(GeneratorsOfGroup(gp),eDP.mapper);
+          imgs:=List(gens,eDP.mapper);
           new:=Group(imgs[1]);
           sel:=[1];
           for i in [2..Length(imgs)] do
@@ -1332,8 +1348,12 @@ InstallGlobalFunction(AutomorphismGroupSolvableGroup,function( G )
               Add(sel,i);
             fi;
           od;
-          gp:=Group(GeneratorsOfGroup(gp){sel});
+          if Length(gens)>cnt then
+            gp:=Group(gens{sel});
+          fi;
           SetSize(gp,Size(new));
+          gp!.permrep:=rec(pairgens:=gens{sel},permgens:=imgs{sel},
+                           permgroup:=new,unreduced:=true);
           return gp;
         end;
         eDP:=fail;
@@ -1387,7 +1407,7 @@ InstallGlobalFunction(AutomorphismGroupSolvableGroup,function( G )
                 Info( InfoAutGrp, 2,
                       "compute compatible pairs in group of size ",
                        Size(A), " x ",Size(B),", ",
-                       Length(GeneratorsOfGroup(D))," generators");
+                       Length(GeneratorsOfGroup(DP))," generators");
                 D := CompatiblePairs( F, M, DP );
               D:=reducegens(D,2);
             else

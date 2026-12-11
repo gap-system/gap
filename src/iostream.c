@@ -40,10 +40,32 @@
 
 #include "config.h"
 
+#include <errno.h>
+
+#ifdef SYS_IS_MINGW
+#include <fcntl.h>                      // for _O_RDONLY, _O_BINARY
+#include <io.h>                         // for _get_osfhandle
+#include <signal.h>                     // for SIGTERM, SIGINT
+#include <stdlib.h>                     // for malloc, free
+#ifndef SIGKILL
+#define SIGKILL 9                       // POSIX value, not known to mingw
+#endif
+#include <string.h>                     // for strlen, strpbrk
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
+// How a child process ended. At most one of <termSignal> and <execError> is
+// nonzero, and <exitCode> is meaningful only if both are zero.
+typedef struct {
+    UInt4 exitCode;    // Windows exit codes use all 32 bits
+    int termSignal;    // signal that killed the child
+    int execError;     // errno if the child could not be started
+} SyProcessResult;
+
 // the POSIX implementation, on top of fork and pseudo terminals
 #if !defined(GAP_DISABLE_SUBPROCESS_CODE) && !defined(SYS_IS_MINGW)
 
-#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <termios.h>
@@ -586,14 +608,6 @@ cleanup:
 
 
 #ifndef GAP_DISABLE_SUBPROCESS_CODE
-
-// How a child process ended. At most one of <termSignal> and <execError> is
-// nonzero, and <exitCode> is meaningful only if both are zero.
-typedef struct {
-    int exitCode;
-    int termSignal;    // signal that killed the child
-    int execError;     // errno if the child could not be started
-} SyProcessResult;
 
 /****************************************************************************
 **
@@ -1170,6 +1184,610 @@ static Obj FuncFD_OF_IOSTREAM(Obj self, Obj stream)
     return result;
 }
 
+#else // !defined(GAP_DISABLE_SUBPROCESS_CODE) && !defined(SYS_IS_MINGW)
+
+int CheckChildStatusChanged(int childPID, int status)
+{
+    return 0;
+}
+
+#if defined(SYS_IS_MINGW) && !defined(GAP_DISABLE_SUBPROCESS_CODE)
+
+/****************************************************************************
+**
+**  IOStreams on native Windows, on top of anonymous pipes: standard output
+**  and error share one pipe as they share the pty elsewhere. The child
+**  does not see a terminal, so it must flush its own output.
+*/
+
+enum { MAX_PIPE_STREAMS = 64 };
+
+typedef struct {
+    BOOL   inuse;
+    BOOL   eof;         // the read side saw end of file
+    BOOL   crlast;      // a chunk-final \r is held back, not yet delivered
+    HANDLE hProcess;    // the child process
+    HANDLE hWrite;      // to the child's standard input
+    int    readFD;      // C runtime view of the read side
+} WinPipeStream;
+
+static WinPipeStream WinStreams[MAX_PIPE_STREAMS];
+
+static UInt syWinQuoteArg(char * dst, UInt pos, const char * arg);
+
+// Start <prg> with command line <cmdline> in directory <dir>, attached to
+// the inheritable handles <in>, <out> and <err>, and store its handles in
+// <pi>. Unlike plain CreateProcess, the child inherits only these three:
+// any other inheritable handle, such as a file GAP has open, would stay
+// open, hence undeletable, for as long as the child runs.
+static BOOL syWinCreateProcess(const char *          prg,
+                               char *                cmdline,
+                               const char *          dir,
+                               HANDLE                in,
+                               HANDLE                out,
+                               HANDLE                err,
+                               DWORD                 flags,
+                               PROCESS_INFORMATION * pi)
+{
+    // the list must not contain duplicates, nor a missing standard error
+    HANDLE list[3];
+    int    n = 0;
+    list[n++] = in;
+    if (out != in)
+        list[n++] = out;
+    if (err != NULL && err != INVALID_HANDLE_VALUE && err != in && err != out)
+        list[n++] = err;
+
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = malloc(size);
+    if (attrs == NULL)
+        return FALSE;
+    if (!InitializeProcThreadAttributeList(attrs, 1, 0, &size)) {
+        free(attrs);
+        return FALSE;
+    }
+
+    BOOL ok =
+        UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                  list, n * sizeof(HANDLE), NULL, NULL);
+    if (ok) {
+        STARTUPINFOEXA si;
+        memset(&si, 0, sizeof(si));
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = in;
+        si.StartupInfo.hStdOutput = out;
+        si.StartupInfo.hStdError = err;
+        si.lpAttributeList = attrs;
+        ok = CreateProcessA(prg, cmdline, NULL, NULL, TRUE,
+                            flags | EXTENDED_STARTUPINFO_PRESENT, NULL, dir,
+                            &si.StartupInfo, pi);
+    }
+    // callers report failure by GetLastError
+    DWORD error = GetLastError();
+    DeleteProcThreadAttributeList(attrs);
+    free(attrs);
+    SetLastError(error);
+    return ok;
+}
+
+static UInt WinStreamCheck(Obj stream)
+{
+    Int i = GetSmallInt("IOSTREAM", stream);
+    if (i < 0 || i >= MAX_PIPE_STREAMS || !WinStreams[i].inuse)
+        ErrorQuit("IOSTREAM %d is not in use", i, 0);
+    return i;
+}
+
+static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
+{
+    UInt                slot, i, len, pos;
+    char *              cmdline;
+    HANDLE              hInRead, hInWrite, hOutRead, hOutWrite;
+    PROCESS_INFORMATION pi;
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+
+    RequirePlainList(SELF_NAME, args);
+    ConvString(dir);
+    ConvString(prog);
+    len = LEN_PLIST(args);
+    for (i = 1; i <= len; i++)
+        ConvString(ELM_PLIST(args, i));
+
+    for (slot = 0; slot < MAX_PIPE_STREAMS; slot++)
+        if (!WinStreams[slot].inuse)
+            break;
+    if (slot == MAX_PIPE_STREAMS)
+        return Fail;
+
+    // build the command line as in SyExecuteProcess; no garbage
+    // collection may happen from here until the strings are consumed
+    pos = 1 + 2 * GET_LEN_STRING(prog) + 4;
+    for (i = 1; i <= len; i++)
+        pos += 2 * GET_LEN_STRING(ELM_PLIST(args, i)) + 4;
+    cmdline = malloc(pos);
+    if (cmdline == NULL)
+        return Fail;
+    pos = 0;
+    cmdline[pos++] = '"';
+    for (const char * p = CONST_CSTR_STRING(prog); *p; p++)
+        cmdline[pos++] = *p == '/' ? '\\' : *p;
+    cmdline[pos++] = '"';
+    for (i = 1; i <= len; i++) {
+        cmdline[pos++] = ' ';
+        pos = syWinQuoteArg(cmdline, pos, CONST_CSTR_STRING(ELM_PLIST(args, i)));
+    }
+    cmdline[pos] = '\0';
+
+    if (!CreatePipe(&hInRead, &hInWrite, &sa, 0) ) {
+        free(cmdline);
+        return Fail;
+    }
+    if (!CreatePipe(&hOutRead, &hOutWrite, &sa, 0)) {
+        CloseHandle(hInRead);
+        CloseHandle(hInWrite);
+        free(cmdline);
+        return Fail;
+    }
+    // only the child side of each pipe may be inherited
+    SetHandleInformation(hInWrite, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(hOutRead, HANDLE_FLAG_INHERIT, 0);
+
+    // distinct handles: a child rearranging its standard error must not
+    // close standard output with it
+    HANDLE hErrWrite;
+    if (!DuplicateHandle(GetCurrentProcess(), hOutWrite, GetCurrentProcess(),
+                         &hErrWrite, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+        CloseHandle(hInRead);
+        CloseHandle(hInWrite);
+        CloseHandle(hOutRead);
+        CloseHandle(hOutWrite);
+        free(cmdline);
+        return Fail;
+    }
+
+    // a new process group keeps the <ctr>-C typed into GAP's console from
+    // reaching the child, as its own pty does on POSIX
+    BOOL ok = syWinCreateProcess(CONST_CSTR_STRING(prog), cmdline,
+                                 CONST_CSTR_STRING(dir), hInRead, hOutWrite,
+                                 hErrWrite, CREATE_NEW_PROCESS_GROUP, &pi);
+    free(cmdline);
+    CloseHandle(hInRead);
+    CloseHandle(hOutWrite);
+    CloseHandle(hErrWrite);
+    if (!ok) {
+        CloseHandle(hInWrite);
+        CloseHandle(hOutRead);
+        return Fail;
+    }
+    CloseHandle(pi.hThread);
+
+    int readFD = _open_osfhandle((intptr_t)hOutRead, _O_RDONLY | _O_BINARY);
+    if (readFD == -1) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        CloseHandle(hInWrite);
+        CloseHandle(hOutRead);
+        return Fail;
+    }
+
+    WinStreams[slot].inuse = TRUE;
+    WinStreams[slot].eof = FALSE;
+    WinStreams[slot].crlast = FALSE;
+    WinStreams[slot].hProcess = pi.hProcess;
+    WinStreams[slot].hWrite = hInWrite;
+    WinStreams[slot].readFD = readFD;
+
+    return ObjInt_Int(slot);
+}
+
+// read at most maxlen bytes into buf; if block is non-zero, wait for at
+// least one byte. Return the number of bytes read, or -1 for "nothing
+// available"; a blocking return of zero bytes indicates end of file.
+static Int WinReadFromPipe(UInt s, char * buf, Int maxlen, UInt block)
+{
+    WinPipeStream * ws = &WinStreams[s];
+    HANDLE          h = (HANDLE)_get_osfhandle(ws->readFD);
+    DWORD           avail, got;
+    char            next;
+    Int             nread = 0;
+
+    while (nread < maxlen) {
+        // poll rather than block in ReadFile, to keep GAP responsive
+        while (1) {
+            if (!PeekNamedPipe(h, &next, 1, &got, &avail, NULL)) {
+                // pipe broken: end of file; deliver a held back \r first
+                ws->eof = TRUE;
+                if (ws->crlast) {
+                    buf[nread++] = '\r';
+                    ws->crlast = FALSE;
+                }
+                return nread;
+            }
+            if (avail > 0)
+                break;
+            if (!block || nread > 0)
+                return nread ? nread : -1;
+            // fail on <ctr>-C, as an interrupted read does on POSIX; the
+            // executor then enters the break loop
+            if (SyIsIntr())
+                return -1;
+            Sleep(10);
+        }
+
+        // native children emit \r\n where a pty delivers the bytes verbatim:
+        // squash \r\n to \n, keep a lone \r, and hold back a chunk-final \r
+        // until its successor is known
+        if (ws->crlast) {
+            ws->crlast = FALSE;
+            if (next != '\n') {
+                buf[nread++] = '\r';
+                continue;
+            }
+            ReadFile(h, &next, 1, &got, NULL);
+            buf[nread++] = '\n';
+            continue;
+        }
+        if (!ReadFile(h, buf + nread, maxlen - nread, &got, NULL) || got == 0) {
+            ws->eof = TRUE;
+            return nread;
+        }
+        char * chunk = buf + nread;
+        DWORD  in, out;
+        for (in = out = 0; in < got; in++) {
+            if (chunk[in] == '\r') {
+                if (in + 1 == got) {
+                    ws->crlast = TRUE;
+                    break;
+                }
+                if (chunk[in + 1] == '\n')
+                    continue;
+            }
+            chunk[out++] = chunk[in];
+        }
+        nread += out;
+        // a chunk of just a held back \r yields nothing: keep waiting
+    }
+    return nread;
+}
+
+static Obj FuncWRITE_IOSTREAM(Obj self, Obj stream, Obj string, Obj len)
+{
+    UInt   s = WinStreamCheck(stream);
+    DWORD  written;
+    Int    todo = INT_INTOBJ(len);
+    Int    done = 0;
+
+    ConvString(string);
+    while (done < todo) {
+        // report the bytes written so far, which WriteAll compares with
+        // the length of its text
+        if (!WriteFile(WinStreams[s].hWrite, CSTR_STRING(string) + done,
+                       todo - done, &written, NULL))
+            break;
+        done += written;
+    }
+    return ObjInt_Int(done);
+}
+
+static Obj FuncREAD_IOSTREAM(Obj self, Obj stream, Obj len)
+{
+    UInt s = WinStreamCheck(stream);
+    Obj  string = NEW_STRING(INT_INTOBJ(len));
+    Int  ret = WinReadFromPipe(s, CSTR_STRING(string), INT_INTOBJ(len), 1);
+    if (ret == -1)
+        return Fail;
+    SET_LEN_STRING(string, ret);
+    ResizeBag(string, SIZEBAG_STRINGLEN(ret));
+    return string;
+}
+
+static Obj FuncREAD_IOSTREAM_NOWAIT(Obj self, Obj stream, Obj len)
+{
+    UInt s = WinStreamCheck(stream);
+    Obj  string = NEW_STRING(INT_INTOBJ(len));
+    Int  ret = WinReadFromPipe(s, CSTR_STRING(string), INT_INTOBJ(len), 0);
+    if (ret == -1)
+        return Fail;
+    SET_LEN_STRING(string, ret);
+    ResizeBag(string, SIZEBAG_STRINGLEN(ret));
+    return string;
+}
+
+static Obj FuncKILL_CHILD_IOSTREAM(Obj self, Obj stream)
+{
+    UInt s = WinStreamCheck(stream);
+    TerminateProcess(WinStreams[s].hProcess, 1);
+    return 0;
+}
+
+static Obj FuncSIGNAL_CHILD_IOSTREAM(Obj self, Obj stream, Obj sig)
+{
+    UInt s = WinStreamCheck(stream);
+    Int  signr = GetSmallInt(SELF_NAME, sig);
+    // there are no signals; treat the fatal ones as termination and
+    // ignore the rest
+    if (signr == SIGTERM || signr == SIGINT || signr == SIGKILL)
+        TerminateProcess(WinStreams[s].hProcess, 1);
+    return 0;
+}
+
+static Obj FuncCLOSE_PTY_IOSTREAM(Obj self, Obj stream)
+{
+    UInt s = WinStreamCheck(stream);
+
+    // closing its input gives the child a chance to exit on its own
+    CloseHandle(WinStreams[s].hWrite);
+    if (WaitForSingleObject(WinStreams[s].hProcess, 1000) != WAIT_OBJECT_0) {
+        TerminateProcess(WinStreams[s].hProcess, 1);
+        WaitForSingleObject(WinStreams[s].hProcess, INFINITE);
+    }
+    CloseHandle(WinStreams[s].hProcess);
+    _close(WinStreams[s].readFD);
+    WinStreams[s].inuse = FALSE;
+    return 0;
+}
+
+static Obj FuncIS_BLOCKED_IOSTREAM(Obj self, Obj stream)
+{
+    UInt s = WinStreamCheck(stream);
+    return (WinStreams[s].eof ||
+            WaitForSingleObject(WinStreams[s].hProcess, 0) == WAIT_OBJECT_0)
+               ? True
+               : False;
+}
+
+static Obj FuncFD_OF_IOSTREAM(Obj self, Obj stream)
+{
+    UInt s = WinStreamCheck(stream);
+    return ObjInt_Int(WinStreams[s].readFD);
+}
+
+#else
+
+static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
+{
+    return Fail;
+}
+
+static Obj FuncWRITE_IOSTREAM(Obj self, Obj stream, Obj string, Obj len)
+{
+    return Fail;
+}
+
+static Obj FuncREAD_IOSTREAM(Obj self, Obj stream, Obj len)
+{
+    return Fail;
+}
+
+static Obj FuncREAD_IOSTREAM_NOWAIT(Obj self, Obj stream, Obj len)
+{
+    return Fail;
+}
+
+static Obj FuncKILL_CHILD_IOSTREAM(Obj self, Obj stream)
+{
+    return 0;
+}
+
+static Obj FuncSIGNAL_CHILD_IOSTREAM(Obj self, Obj stream, Obj sig)
+{
+    return 0;
+}
+
+static Obj FuncCLOSE_PTY_IOSTREAM(Obj self, Obj stream)
+{
+    return 0;
+}
+
+static Obj FuncIS_BLOCKED_IOSTREAM(Obj self, Obj stream)
+{
+    return Fail;
+}
+
+static Obj FuncFD_OF_IOSTREAM(Obj self, Obj stream)
+{
+    return Fail;
+}
+
+#endif
+
+#endif
+
+#if defined(SYS_IS_MINGW) && !defined(GAP_DISABLE_SUBPROCESS_CODE)
+
+// append <arg> to the command line <dst> at position <pos>, quoted
+// following the MSVCRT command line parsing rules; returns the new position.
+// MSYS2 programs differ in one case: inside quotes they turn \\ into \,
+// unless the argument starts like a Windows path (C: or \\server\), so
+// "a\\b c" reaches them as a\b c.
+static UInt syWinQuoteArg(char * dst, UInt pos, const char * arg)
+{
+    UInt nbs;    // number of pending backslashes
+
+    // MSYS2 programs also take ' as a quote, and expand ~ and globs in
+    // unquoted arguments
+    if (*arg != '\0' && *arg != '~' &&
+        strpbrk(arg, " \t\"'*?[{}()") == NULL) {
+        // no quoting needed
+        while (*arg)
+            dst[pos++] = *arg++;
+        return pos;
+    }
+
+    dst[pos++] = '"';
+    while (*arg) {
+        nbs = 0;
+        while (*arg == '\\') {
+            nbs++;
+            arg++;
+        }
+        if (*arg == '\0') {
+            // backslashes before the closing quote must be doubled
+            for (nbs *= 2; nbs > 0; nbs--)
+                dst[pos++] = '\\';
+        }
+        else if (*arg == '"') {
+            // backslashes before a quote must be doubled, the quote escaped
+            for (nbs = 2 * nbs + 1; nbs > 0; nbs--)
+                dst[pos++] = '\\';
+            dst[pos++] = '"';
+            arg++;
+        }
+        else {
+            for (; nbs > 0; nbs--)
+                dst[pos++] = '\\';
+            dst[pos++] = *arg++;
+        }
+    }
+    dst[pos++] = '"';
+    return pos;
+}
+
+// append <arg> for cmd.exe, which has no escapes: `/C "cp "a b" c"` runs
+// `cp "a b" c`
+static UInt syWinQuoteCmdArg(char * dst, UInt pos, const char * arg)
+{
+    BOOL quote = *arg == '\0' || strpbrk(arg, " \t") != NULL;
+
+    if (quote)
+        dst[pos++] = '"';
+    while (*arg)
+        dst[pos++] = *arg++;
+    if (quote)
+        dst[pos++] = '"';
+    return pos;
+}
+
+static BOOL syWinIsCmd(const char * prg)
+{
+    const char * base = prg;
+
+    for (const char * p = prg; *p; p++) {
+        if (*p == '/' || *p == '\\')
+            base = p + 1;
+    }
+    return _stricmp(base, "cmd.exe") == 0;
+}
+
+static SyProcessResult
+SyExecuteProcess(Char * dir, Char * prg, Int in, Int out, Char * args[])
+{
+    UInt   i, pos, len;
+    char * cmdline;
+    HANDLE hin, hout, herr;
+    BOOL   closein = FALSE, closeout = FALSE;
+
+    SyProcessResult result = { 0, 0, EBADF };
+
+    // inheritable handles for the null device
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+
+    // build the command line; worst case doubles every character
+    len = 1;
+    for (i = 0; args[i] != NULL; i++)
+        len += 2 * strlen(args[i]) + 4;
+    cmdline = malloc(len);
+    if (cmdline == NULL) {
+        result.execError = ENOMEM;
+        return result;
+    }
+    // program name quoted, with backslashes: cmd.exe parses its own command
+    // line and takes a forward slash path for switches
+    pos = 0;
+    cmdline[pos++] = '"';
+    for (const char * p = args[0]; *p; p++)
+        cmdline[pos++] = *p == '/' ? '\\' : *p;
+    cmdline[pos++] = '"';
+
+    BOOL iscmd = syWinIsCmd(prg);
+    for (i = 1; args[i] != NULL; i++) {
+        cmdline[pos++] = ' ';
+        pos = iscmd ? syWinQuoteCmdArg(cmdline, pos, args[i])
+                    : syWinQuoteArg(cmdline, pos, args[i]);
+    }
+    cmdline[pos] = '\0';
+
+    // standard input and output for the child; -1 means the null device
+    if (in == -1) {
+        hin = CreateFileA("NUL", GENERIC_READ,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                          OPEN_EXISTING, 0, NULL);
+        closein = TRUE;
+    }
+    else {
+        hin = (HANDLE)_get_osfhandle(SyBufFileno(in));
+        SetHandleInformation(hin, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
+    if (out == -1) {
+        hout = CreateFileA("NUL", GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                           OPEN_EXISTING, 0, NULL);
+        closeout = TRUE;
+    }
+    else {
+        hout = (HANDLE)_get_osfhandle(SyBufFileno(out));
+        SetHandleInformation(hout, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
+    herr = GetStdHandle(STD_ERROR_HANDLE);
+    SetHandleInformation(herr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+
+    if (hin != INVALID_HANDLE_VALUE && hout != INVALID_HANDLE_VALUE) {
+        PROCESS_INFORMATION pi;
+
+        if (syWinCreateProcess(prg, cmdline, dir, hin, hout, herr, 0, &pi)) {
+            DWORD code;
+
+            // stop reading our own standard input while the child runs, and
+            // leave a <ctr>-C to the child, which shares our console
+            FreezeStdin = 1;
+            void (*oldIntr)(int) = signal(SIGINT, SIG_IGN);
+            WaitForSingleObject(pi.hProcess, INFINITE);
+            signal(SIGINT, oldIntr);
+            FreezeStdin = 0;
+
+            // there are no signals; a crashed program exits with an NTSTATUS
+            // value such as 0xC0000005
+            if (GetExitCodeProcess(pi.hProcess, &code)) {
+                result.execError = 0;
+                result.exitCode = code;
+            }
+            else {
+                result.execError = EIO;
+            }
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
+        else {
+            DWORD err = GetLastError();
+            result.execError =
+                (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+                    ? ENOENT
+                    : EIO;
+        }
+    }
+
+    free(cmdline);
+    if (closein && hin != INVALID_HANDLE_VALUE)
+        CloseHandle(hin);
+    if (closeout && hout != INVALID_HANDLE_VALUE)
+        CloseHandle(hout);
+    return result;
+}
+#endif
+
+#if defined(GAP_DISABLE_SUBPROCESS_CODE) ||                                   \
+    !(defined(SYS_IS_MINGW) || defined(HAVE_FORK) || defined(HAVE_VFORK))
+// no way to start a subprocess: signal failure
+static SyProcessResult
+SyExecuteProcess(Char * dir, Char * prg, Int in, Int out, Char * args[])
+{
+    SyProcessResult result = { 0, 0, ENOSYS };
+    return result;
+}
+#endif
+
 static Obj
 FuncExecuteProcess(Obj self, Obj dir, Obj prg, Obj in, Obj out, Obj args)
 {
@@ -1217,78 +1835,8 @@ FuncExecuteProcess(Obj self, Obj dir, Obj prg, Obj in, Obj out, Obj args)
     if (res.termSignal != 0)
         return INTOBJ_INT(-res.termSignal);
 
-    return INTOBJ_INT(res.exitCode);
+    return ObjInt_UInt(res.exitCode);
 }
-
-#else // !defined(GAP_DISABLE_SUBPROCESS_CODE) && !defined(SYS_IS_MINGW)
-
-int CheckChildStatusChanged(int childPID, int status)
-{
-    return 0;
-}
-
-static Obj FuncCREATE_PTY_IOSTREAM(Obj self, Obj dir, Obj prog, Obj args)
-{
-    return Fail;
-}
-
-static Obj FuncWRITE_IOSTREAM(Obj self, Obj stream, Obj string, Obj len)
-{
-    return Fail;
-}
-
-static Obj FuncREAD_IOSTREAM(Obj self, Obj stream, Obj len)
-{
-    return Fail;
-}
-
-static Obj FuncREAD_IOSTREAM_NOWAIT(Obj self, Obj stream, Obj len)
-{
-    return Fail;
-}
-
-static Obj FuncKILL_CHILD_IOSTREAM(Obj self, Obj stream)
-{
-    return 0;
-}
-
-static Obj FuncSIGNAL_CHILD_IOSTREAM(Obj self, Obj stream, Obj sig)
-{
-    return 0;
-}
-
-static Obj FuncCLOSE_PTY_IOSTREAM(Obj self, Obj stream)
-{
-    return 0;
-}
-
-static Obj FuncIS_BLOCKED_IOSTREAM(Obj self, Obj stream)
-{
-    return Fail;
-}
-
-static Obj FuncFD_OF_IOSTREAM(Obj self, Obj stream)
-{
-    return Fail;
-}
-
-static Obj
-FuncExecuteProcess(Obj self, Obj dir, Obj prg, Obj in, Obj out, Obj args)
-{
-    // validate the arguments exactly as the real implementation does
-    RequireStringRep(SELF_NAME, dir);
-    RequireStringRep(SELF_NAME, prg);
-    GetSmallInt(SELF_NAME, in);
-    GetSmallInt(SELF_NAME, out);
-    RequirePlainList(SELF_NAME, args);
-    for (Int i = 1; i <= LEN_PLIST(args); i++) {
-        Obj tmp = ELM_PLIST(args, i);
-        RequireStringRep(SELF_NAME, tmp);
-    }
-    return Fail;
-}
-
-#endif
 
 
 /****************************************************************************

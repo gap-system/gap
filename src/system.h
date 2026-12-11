@@ -109,6 +109,19 @@ enum {
 void SyExit(UInt ret) NORETURN;
 
 
+#ifdef SYS_IS_MINGW
+/****************************************************************************
+**
+*F  SyWinConvertBackslashes( <path> ) . . . . use slashes in a Windows path
+**
+**  Windows and its C runtime return paths with backslashes as directory
+**  separators. 'SyWinConvertBackslashes' replaces them in place by the
+**  slashes the GAP library expects.
+*/
+void SyWinConvertBackslashes(char * path);
+#endif
+
+
 /****************************************************************************
 **
 *F  Panic( <msg> )

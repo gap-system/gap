@@ -67,6 +67,18 @@ struct TypInputFile {
     // pointer to the current character within the current line
     char * ptr;
 
+    // start of the current line within 'line'; the byte before it is the
+    // pushback buffer
+    char * lineStart;
+
+    // if 'inPlace' is set, 'line' holds the data read from the file so far,
+    // up to 'dataEnd', and the scanner reads the current line in place: it
+    // ends with a NUL at 'lineEnd', which hides the character 'lineEndChar'
+    BOOL   inPlace;
+    char * lineEnd;
+    char * dataEnd;
+    char   lineEndChar;
+
     // the number of the current line; used in error messages
     UInt number;
 
@@ -389,23 +401,70 @@ UInt CloseOutput(TypOutputFile * output);
 
 TypInputFile * GetCurrentInput(void);
 
-Char GetNextChar(TypInputFile * input);
+// handle the character at 'input->ptr' if it is the end of the buffered
+// data or a backslash, which may start a line continuation
+Char GetNextCharSlow(TypInputFile * input);
+
+// the scanner calls this once per input character, so keep it inline
+EXPORT_INLINE Char GetNextChar(TypInputFile * input)
+{
+    Char c = *++input->ptr;
+    if (c != '\\' && c != 0)
+        return c;
+    return GetNextCharSlow(input);
+}
+
+// the buffered input, starting at the current character and terminated by
+// NUL; lets the scanner find a run of plain characters without fetching
+// them one by one
+EXPORT_INLINE const Char * GetInputBufferPos(TypInputFile * input)
+{
+    return input->ptr;
+}
+
+// move past the current character and the 'n - 1' after it, which must all
+// be in the buffered input, and return the next character
+EXPORT_INLINE Char SkipInputChars(TypInputFile * input, UInt n)
+{
+    input->ptr += n - 1;
+    return GetNextChar(input);
+}
+
 Char GET_NEXT_CHAR_NO_LC(TypInputFile * input);
 Char PEEK_NEXT_CHAR(TypInputFile * input);
-Char PEEK_CURR_CHAR(TypInputFile * input);
+
+// the scanner calls this once per symbol, so keep it inline
+EXPORT_INLINE Char PEEK_CURR_CHAR(TypInputFile * input)
+{
+    Char c = *input->ptr;
+    if (c != 0)
+        return c;
+    return GetNextCharSlow(input);
+}
 
 // skip the rest of the current line, ignoring line continuations
 // (used to handle comments)
 void SKIP_TO_END_OF_LINE(TypInputFile * input);
 
 // get the number of the current line in the current thread's input
-Int GetInputLineNumber(TypInputFile * input);
+EXPORT_INLINE Int GetInputLineNumber(TypInputFile * input)
+{
+    return input ? input->number : 0;
+}
 
 //
-const Char * GetInputLineBuffer(TypInputFile * input);
+EXPORT_INLINE const Char * GetInputLineBuffer(TypInputFile * input)
+{
+    GAP_ASSERT(input);
+    return input->lineStart;
+}
 
 //
-Int GetInputLinePosition(TypInputFile * input);
+EXPORT_INLINE Int GetInputLinePosition(TypInputFile * input)
+{
+    GAP_ASSERT(input);
+    return input->ptr - GetInputLineBuffer(input);
+}
 
 // get the filenameid (if any) of the current input
 UInt GetInputFilenameID(TypInputFile * input);

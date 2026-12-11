@@ -256,12 +256,10 @@ static Obj FuncHASH_FLAGS(Obj self, Obj flags)
 static Obj FuncTRUES_FLAGS(Obj self, Obj flags)
 {
     Obj                 sub;            // handle of the result
-    Int                 len;            // logical length of the list
-    UInt *              ptr;            // pointer to flags
+    const UInt *        ptr;            // pointer to flags
     UInt                nrb;            // number of blocks in flags
     UInt                n;              // number of bits in flags
     UInt                nn;
-    UInt                i;              // loop variable
 
     RequireFlags(SELF_NAME, flags);
     if ( TRUES_FLAGS(flags) != 0 ) {
@@ -277,12 +275,14 @@ static Obj FuncTRUES_FLAGS(Obj self, Obj flags)
     sub = NEW_PLIST_IMM( T_PLIST, n );
     SET_LEN_PLIST( sub, n );
 
-    // loop over the boolean list and stuff elements into <sub>
-    len = LEN_FLAGS( flags );
-    nn  = 1;
-    for ( i = 1; nn <= n && i <= len;  i++ ) {
-        if ( C_ELM_FLAGS( flags, i ) ) {
-            SET_ELM_PLIST( sub, nn, INTOBJ_INT(i) );
+    // visit the set bits only, lowest first; the allocation above may have
+    // moved the blocks
+    ptr = BLOCKS_FLAGS(flags);
+    nn = 1;
+    for (UInt b = 0; b < nrb; b++) {
+        for (UInt block = ptr[b]; block; block &= block - 1) {
+            UInt bit = COUNT_TRUES_BLOCK((block & -block) - 1);
+            SET_ELM_PLIST_RAW(sub, nn, INTOBJ_INT(b * BIPEB + bit + 1));
             nn++;
         }
     }
@@ -320,6 +320,33 @@ static Obj FuncSIZE_FLAGS(Obj self, Obj flags)
 
     // return the number of bits
     return INTOBJ_INT( n );
+}
+
+
+/****************************************************************************
+**
+*F  FuncSUM_LIST_FLAGS( <self>, <list>, <flags> ) . sum of list at flags trues
+**
+**  returns the sum of '<list>[i]' over the true positions 'i' of <flags>.
+**  'RankFilter' uses it to add up filter ranks.
+*/
+static Obj FuncSUM_LIST_FLAGS(Obj self, Obj list, Obj flags)
+{
+    RequireSmallList(SELF_NAME, list);
+    RequireFlags(SELF_NAME, flags);
+
+    Obj  sum = INTOBJ_INT(0);
+    UInt nrb = NRB_FLAGS(flags);
+    for (UInt b = 0; b < nrb; b++) {
+        // 'ELM_LIST' and 'SUM' may run GAP code and move the blocks
+        for (UInt block = BLOCKS_FLAGS(flags)[b]; block; block &= block - 1) {
+            UInt bit = COUNT_TRUES_BLOCK((block & -block) - 1);
+            Obj  val = ELM_LIST(list, b * BIPEB + bit + 1);
+            if (!ARE_INTOBJS(sum, val) || !SUM_INTOBJS(sum, sum, val))
+                sum = SUM(sum, val);
+        }
+    }
+    return sum;
 }
 
 
@@ -686,8 +713,31 @@ static Obj HIDDEN_IMPS;
 static Obj WITH_HIDDEN_IMPS_FLAGS_CACHE;
 enum { HIDDEN_IMPS_CACHE_LENGTH = 20003 };
 
+// contains every value ever stored in WITH_HIDDEN_IMPS_FLAGS_CACHE
+static Obj HIDDEN_IMPS_CACHE_UNION;
+
+// HIDDEN_IMPS_BY_FLAG[f+1] lists the positions i of the hidden implications
+// whose requirement HIDDEN_IMPS[2*i] contains flag f, and
+// HIDDEN_IMPS_BY_FLAG[1] those with an empty requirement. Its length exceeds
+// every flag occurring in HIDDEN_IMPS.
+static Obj HIDDEN_IMPS_BY_FLAG;
+
 // Forward declaration of FuncFLAGS_FILTER
 static Obj FuncFLAGS_FILTER(Obj self, Obj oper);
+
+static void AddHiddenImpToIndex(UInt slot, UInt pos)
+{
+    Obj list = ELM_PLIST(HIDDEN_IMPS_BY_FLAG, slot);
+    if (!list) {
+        list = NEW_PLIST(T_PLIST, 1);
+#ifdef HPCGAP
+        MakeBagPublic(list);
+#endif
+        SET_ELM_PLIST(HIDDEN_IMPS_BY_FLAG, slot, list);
+        CHANGED_BAG(HIDDEN_IMPS_BY_FLAG);
+    }
+    PushPlist(list, INTOBJ_INT(pos));
+}
 
 /****************************************************************************
 **
@@ -697,6 +747,7 @@ static Obj FuncInstallHiddenTrueMethod(Obj self, Obj filter, Obj filters)
 {
     Obj imp = FuncFLAGS_FILTER(0, filter);
     Obj imps = FuncFLAGS_FILTER(0, filters);
+    Obj trues = FuncTRUES_FLAGS(0, imps);
 #ifdef HPCGAP
     RegionWriteLock(REGION(HIDDEN_IMPS));
 #endif
@@ -705,10 +756,34 @@ static Obj FuncInstallHiddenTrueMethod(Obj self, Obj filter, Obj filters)
     SET_LEN_PLIST(HIDDEN_IMPS, len + 2);
     SET_ELM_PLIST(HIDDEN_IMPS, len + 1, imp);
     SET_ELM_PLIST(HIDDEN_IMPS, len + 2, imps);
+
+    UInt need = 1 + LEN_FLAGS(imp);
+    if (need < 1 + LEN_FLAGS(imps))
+        need = 1 + LEN_FLAGS(imps);
+    if (LEN_PLIST(HIDDEN_IMPS_BY_FLAG) < need) {
+        GROW_PLIST(HIDDEN_IMPS_BY_FLAG, need);
+        SET_LEN_PLIST(HIDDEN_IMPS_BY_FLAG, need);
+    }
+    UInt pos = len / 2 + 1;
+    if (LEN_PLIST(trues) == 0)
+        AddHiddenImpToIndex(1, pos);
+    for (UInt i = 1; i <= LEN_PLIST(trues); i++)
+        AddHiddenImpToIndex(INT_INTOBJ(ELM_PLIST(trues, i)) + 1, pos);
 #ifdef HPCGAP
     RegionWriteUnlock(REGION(HIDDEN_IMPS));
 #endif
     return 0;
+}
+
+static void AddToHiddenImpsCacheUnion(Obj flags)
+{
+    UInt nrb = NRB_FLAGS(flags);
+    if (NRB_FLAGS(HIDDEN_IMPS_CACHE_UNION) < nrb)
+        ResizeBag(HIDDEN_IMPS_CACHE_UNION, (3 + nrb) * sizeof(Obj));
+    UInt *       pu = BLOCKS_FLAGS(HIDDEN_IMPS_CACHE_UNION);
+    const UInt * pf = BLOCKS_FLAGS(flags);
+    for (UInt k = 0; k < nrb; k++)
+        pu[k] |= pf[k];
 }
 
 /****************************************************************************
@@ -717,24 +792,107 @@ static Obj FuncInstallHiddenTrueMethod(Obj self, Obj filter, Obj filters)
 */
 static Obj FuncCLEAR_HIDDEN_IMP_CACHE(Obj self, Obj filter)
 {
-  Int i;
-  Obj flags = FuncFLAGS_FILTER(0, filter);
+    Int i;
+    Obj flags = FuncFLAGS_FILTER(0, filter);
 #ifdef HPCGAP
-  RegionWriteLock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
+    RegionWriteLock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
 #endif
-  for(i = 1; i < HIDDEN_IMPS_CACHE_LENGTH * 2 - 1; i += 2)
-  {
-    if(ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, i) &&
-       IS_SUBSET_FLAGS(ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, i+1), flags))
-    {
-        SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, i, 0);
-        SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, i + 1, 0);
+    // most calls are for filters that occur in no cached value
+    if (IS_SUBSET_FLAGS(HIDDEN_IMPS_CACHE_UNION, flags)) {
+        for (i = 0; i < HIDDEN_IMPS_CACHE_LENGTH; i++) {
+            if (ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 1) &&
+                IS_SUBSET_FLAGS(
+                    ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 2),
+                    flags)) {
+                SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 1, 0);
+                SET_ELM_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, 2 * i + 2, 0);
+            }
+        }
     }
-  }
 #ifdef HPCGAP
-  RegionWriteUnlock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
+    RegionWriteUnlock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
 #endif
-  return 0;
+    return 0;
+}
+
+/****************************************************************************
+**
+*F  HiddenImpsClosure( <flags> ) . . . . . . . . . . add hidden imps to flags
+**
+**  Forward chaining: each flag is visited once it is known to be true, and
+**  only the implications whose requirement contains it are checked. So an
+**  implication is applied at the latest when the last flag of its
+**  requirement is visited.
+*/
+static Obj HiddenImpsClosure(Obj flags)
+{
+    UInt len = LEN_FLAGS(flags);
+    if (len < LEN_PLIST(HIDDEN_IMPS_BY_FLAG))
+        len = LEN_PLIST(HIDDEN_IMPS_BY_FLAG);
+
+    // the flags that are true, and among them those not visited yet
+    Obj  with = NEW_FLAGS(len);
+    Obj  todo = NEW_FLAGS(len);
+    UInt nrb = NRB_FLAGS(with);
+    memcpy(BLOCKS_FLAGS(with), BLOCKS_FLAGS(flags),
+           NRB_FLAGS(flags) * sizeof(UInt));
+    memcpy(BLOCKS_FLAGS(todo), BLOCKS_FLAGS(flags),
+           NRB_FLAGS(flags) * sizeof(UInt));
+
+    // number of blocks of the result, as repeated 'AND_FLAGS' would give it
+    UInt resnrb = NRB_FLAGS(flags);
+    BOOL changed = FALSE;
+
+    // no allocations from here on, so the block pointers stay valid
+    UInt * pwith = BLOCKS_FLAGS(with);
+    UInt * ptodo = BLOCKS_FLAGS(todo);
+
+    // start with the pseudo flag 0, for the empty requirements
+    UInt f = 0;
+    UInt w = 0;
+    while (1) {
+        Obj list = f < LEN_PLIST(HIDDEN_IMPS_BY_FLAG)
+                       ? ELM_PLIST(HIDDEN_IMPS_BY_FLAG, f + 1)
+                       : 0;
+        for (UInt j = 1; list && j <= LEN_PLIST(list); j++) {
+            UInt i = INT_INTOBJ(ELM_PLIST(list, j));
+            if (!IS_SUBSET_FLAGS(with, ELM_PLIST(HIDDEN_IMPS, 2 * i)))
+                continue;
+            Obj          imp = ELM_PLIST(HIDDEN_IMPS, 2 * i - 1);
+            const UInt * pimp = BLOCKS_FLAGS(imp);
+            BOOL         grew = FALSE;
+            GAP_ASSERT(NRB_FLAGS(imp) <= nrb);
+            for (UInt k = 0; k < NRB_FLAGS(imp); k++) {
+                UInt new_bits = pimp[k] & ~pwith[k];
+                if (!new_bits)
+                    continue;
+                pwith[k] |= new_bits;
+                ptodo[k] |= new_bits;
+                grew = TRUE;
+                if (k < w)
+                    w = k;
+            }
+            if (grew) {
+                changed = TRUE;
+                if (resnrb < NRB_FLAGS(imp))
+                    resnrb = NRB_FLAGS(imp);
+            }
+        }
+
+        // visit the lowest unvisited flag next
+        while (w < nrb && ptodo[w] == 0)
+            w++;
+        if (w == nrb)
+            break;
+        UInt bit = ptodo[w] & -ptodo[w];
+        ptodo[w] ^= bit;
+        f = w * BIPEB + COUNT_TRUES_BLOCK(bit - 1) + 1;
+    }
+
+    if (!changed)
+        return flags;
+    ResizeBag(with, (3 + resnrb) * sizeof(Obj));
+    return with;
 }
 
 /****************************************************************************
@@ -753,13 +911,10 @@ static Obj FuncWITH_HIDDEN_IMPS_FLAGS(Obj self, Obj flags)
 #ifdef HPCGAP
     RegionWriteLock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
 #endif
-    BOOL changed;
-    Int i, lastand, stop;
-    Int hidden_imps_length = LEN_PLIST(HIDDEN_IMPS) / 2;
     Int hash =
         INT_INTOBJ(FuncHASH_FLAGS(0, flags)) % HIDDEN_IMPS_CACHE_LENGTH;
     Obj cacheval;
-    Obj with = flags;
+    Obj with;
 
     cacheval = LookupHashTable<HIDDEN_IMPS_CACHE_LENGTH>(
         WITH_HIDDEN_IMPS_FLAGS_CACHE, hash, flags);
@@ -776,26 +931,11 @@ static Obj FuncWITH_HIDDEN_IMPS_FLAGS(Obj self, Obj flags)
 #ifdef COUNT_OPERS
     WITH_HIDDEN_IMPS_MISS++;
 #endif
-    changed = TRUE;
-    lastand = 0;
-    while (changed)
-    {
-      changed = FALSE;
-      for (i = hidden_imps_length, stop = lastand; i > stop; i--)
-      {
-        if( IS_SUBSET_FLAGS(with, ELM_PLIST(HIDDEN_IMPS, i*2)) &&
-           !IS_SUBSET_FLAGS(with, ELM_PLIST(HIDDEN_IMPS, i*2-1)) )
-        {
-          with = FuncAND_FLAGS(0, with, ELM_PLIST(HIDDEN_IMPS, i*2-1));
-          changed = TRUE;
-          stop = 0;
-          lastand = i;
-        }
-      }
-    }
+    with = HiddenImpsClosure(flags);
 
     StoreHashTable<HIDDEN_IMPS_CACHE_LENGTH>(WITH_HIDDEN_IMPS_FLAGS_CACHE,
                                              hash, with, flags);
+    AddToHiddenImpsCacheUnion(with);
 
 #ifdef HPCGAP
     RegionWriteUnlock(REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE));
@@ -815,15 +955,11 @@ enum { IMPS_CACHE_LENGTH = 21001 };
 */
 static Obj FuncCLEAR_IMP_CACHE(Obj self)
 {
-  Int i;
 #ifdef HPCGAP
   RegionWriteLock(REGION(IMPLICATIONS_SIMPLE));
 #endif
-  for(i = 1; i < IMPS_CACHE_LENGTH * 2 - 1; i += 2)
-  {
-    SET_ELM_PLIST(WITH_IMPS_FLAGS_CACHE, i, 0);
-    SET_ELM_PLIST(WITH_IMPS_FLAGS_CACHE, i + 1, 0);
-  }
+  memset(ADDR_OBJ(WITH_IMPS_FLAGS_CACHE) + 1, 0,
+         2 * IMPS_CACHE_LENGTH * sizeof(Obj));
 #ifdef HPCGAP
   RegionWriteUnlock(REGION(IMPLICATIONS_SIMPLE));
 #endif
@@ -1830,7 +1966,7 @@ CallNArgs(Obj method, Obj a1, Obj a2, Obj a3, Obj a4, Obj a5, Obj a6)
     return 0; // redundant, but silences a warning
 }
 
-template <Int n, BOOL verbose, BOOL constructor>
+template <Int n, BOOL verbose, BOOL constructor, BOOL early = TRUE>
 static Obj
 DoOperationNArgs(Obj oper, Obj a1, Obj a2, Obj a3, Obj a4, Obj a5, Obj a6)
 {
@@ -1844,7 +1980,7 @@ DoOperationNArgs(Obj oper, Obj a1, Obj a2, Obj a3, Obj a4, Obj a5, Obj a6)
     Obj method;
     Obj res;
 
-    Obj earlyMethod = CONST_OPER(oper)->earlyMethod[n];
+    Obj earlyMethod = early ? CONST_OPER(oper)->earlyMethod[n] : 0;
     if (earlyMethod) {
         res = CallNArgs<n>(earlyMethod, a1, a2, a3, a4, a5, a6);
         if (res != TRY_NEXT_METHOD)
@@ -2263,6 +2399,35 @@ static Obj NewConstructor(Obj name)
 
 /****************************************************************************
 **
+**  EarlyMethodBeforeType( <attr>, <obj> )
+**
+**  returns the early method of the attribute or property <attr> if it is to
+**  run before the type of <obj> is computed, else 0. That is the case for
+**  internal objects: attributes store no values in them, and their type can
+**  be expensive, a mutable plain list scans its entries every time. For
+**  other objects a stored value takes precedence over the early method.
+**  Either way, method dispatch then skips the early method.
+*/
+static inline Obj EarlyMethodBeforeType(Obj attr, Obj obj)
+{
+    if (TNUM_OBJ(obj) >= FIRST_EXTERNAL_TNUM)
+        return 0;
+    return CONST_OPER(attr)->earlyMethod[1];
+}
+
+static Obj DoOperation1ArgsSkipEarly(Obj oper, Obj a1)
+{
+    return DoOperationNArgs<1, FALSE, FALSE, FALSE>(oper, a1, 0, 0, 0, 0, 0);
+}
+
+static Obj DoVerboseOperation1ArgsSkipEarly(Obj oper, Obj a1)
+{
+    return DoOperationNArgs<1, TRUE, FALSE, FALSE>(oper, a1, 0, 0, 0, 0, 0);
+}
+
+
+/****************************************************************************
+**
 **  DoTestAttribute( <attr>, <obj> )
 */
 Obj DoTestAttribute (
@@ -2303,17 +2468,23 @@ Obj DoAttribute (
     // get the flag for the tester
     flag2 = INT_INTOBJ( FLAG2_FILT( self ) );
 
-    // get type of the object and its flags
-    type  = TYPE_OBJ_FEO( obj );
-    flags = FLAGS_TYPE( type );
+    // try the early method first, see 'EarlyMethodBeforeType'
+    Obj early = EarlyMethodBeforeType(self, obj);
+    val = early ? CALL_1ARGS(early, obj) : TRY_NEXT_METHOD;
+    if (val == TRY_NEXT_METHOD) {
+        // get type of the object and its flags
+        type = TYPE_OBJ_FEO(obj);
+        flags = FLAGS_TYPE(type);
 
-    // if the value of the attribute is already known, simply return it
-    if ( SAFE_C_ELM_FLAGS( flags, flag2 ) ) {
-        return DoOperation1Args( self, obj );
+        // if the value of the attribute is already known, simply return it
+        if (SAFE_C_ELM_FLAGS(flags, flag2)) {
+            return DoOperation1ArgsSkipEarly(self, obj);
+        }
+
+        // call the operation to compute the value
+        val = early ? DoOperation1ArgsSkipEarly(self, obj)
+                    : DoOperation1Args(self, obj);
     }
-
-    // call the operation to compute the value
-    val = DoOperation1Args( self, obj );
     if (val == 0) {
         ErrorMayQuit("Method for an attribute must return a value", 0, 0);
     }
@@ -2354,17 +2525,23 @@ static Obj DoVerboseAttribute(Obj self, Obj obj)
     // get the flag for the tester
     flag2 = INT_INTOBJ( FLAG2_FILT( self ) );
 
-    // get type of the object and its flags
-    type  = TYPE_OBJ_FEO( obj );
-    flags = FLAGS_TYPE( type );
+    // try the early method first, see 'EarlyMethodBeforeType'
+    Obj early = EarlyMethodBeforeType(self, obj);
+    val = early ? CALL_1ARGS(early, obj) : TRY_NEXT_METHOD;
+    if (val == TRY_NEXT_METHOD) {
+        // get type of the object and its flags
+        type = TYPE_OBJ_FEO(obj);
+        flags = FLAGS_TYPE(type);
 
-    // if the value of the attribute is already known, simply return it
-    if ( SAFE_C_ELM_FLAGS( flags, flag2 ) ) {
-        return DoVerboseOperation1Args( self, obj );
+        // if the value of the attribute is already known, simply return it
+        if (SAFE_C_ELM_FLAGS(flags, flag2)) {
+            return DoVerboseOperation1ArgsSkipEarly(self, obj);
+        }
+
+        // call the operation to compute the value
+        val = early ? DoVerboseOperation1ArgsSkipEarly(self, obj)
+                    : DoVerboseOperation1Args(self, obj);
     }
-
-    // call the operation to compute the value
-    val = DoVerboseOperation1Args( self, obj );
     if (val == (Obj)0) {
         ErrorMayQuit("Method for an attribute must return a value", 0, 0);
     }
@@ -2403,17 +2580,23 @@ static Obj DoMutableAttribute(Obj self, Obj obj)
     // get the flag for the tester
     flag2 = INT_INTOBJ( FLAG2_FILT( self ) );
 
-    // get type of the object and its flags
-    type  = TYPE_OBJ_FEO( obj );
-    flags = FLAGS_TYPE( type );
+    // try the early method first, see 'EarlyMethodBeforeType'
+    Obj early = EarlyMethodBeforeType(self, obj);
+    val = early ? CALL_1ARGS(early, obj) : TRY_NEXT_METHOD;
+    if (val == TRY_NEXT_METHOD) {
+        // get type of the object and its flags
+        type = TYPE_OBJ_FEO(obj);
+        flags = FLAGS_TYPE(type);
 
-    // if the value of the attribute is already known, simply return it
-    if ( SAFE_C_ELM_FLAGS( flags, flag2 ) ) {
-        return DoOperation1Args( self, obj );
+        // if the value of the attribute is already known, simply return it
+        if (SAFE_C_ELM_FLAGS(flags, flag2)) {
+            return DoOperation1ArgsSkipEarly(self, obj);
+        }
+
+        // call the operation to compute the value
+        val = early ? DoOperation1ArgsSkipEarly(self, obj)
+                    : DoOperation1Args(self, obj);
     }
-
-    // call the operation to compute the value
-    val = DoOperation1Args( self, obj );
     if (val == 0) {
         ErrorMayQuit("Method for an attribute must return a value", 0, 0);
     }
@@ -2450,17 +2633,23 @@ static Obj DoVerboseMutableAttribute(Obj self, Obj obj)
     // get the flag for the tester
     flag2 = INT_INTOBJ( FLAG2_FILT( self ) );
 
-    // get type of the object and its flags
-    type  = TYPE_OBJ_FEO( obj );
-    flags = FLAGS_TYPE( type );
+    // try the early method first, see 'EarlyMethodBeforeType'
+    Obj early = EarlyMethodBeforeType(self, obj);
+    val = early ? CALL_1ARGS(early, obj) : TRY_NEXT_METHOD;
+    if (val == TRY_NEXT_METHOD) {
+        // get type of the object and its flags
+        type = TYPE_OBJ_FEO(obj);
+        flags = FLAGS_TYPE(type);
 
-    // if the value of the attribute is already known, simply return it
-    if ( SAFE_C_ELM_FLAGS( flags, flag2 ) ) {
-        return DoVerboseOperation1Args( self, obj );
+        // if the value of the attribute is already known, simply return it
+        if (SAFE_C_ELM_FLAGS(flags, flag2)) {
+            return DoVerboseOperation1ArgsSkipEarly(self, obj);
+        }
+
+        // call the operation to compute the value
+        val = early ? DoVerboseOperation1ArgsSkipEarly(self, obj)
+                    : DoVerboseOperation1Args(self, obj);
     }
-
-    // call the operation to compute the value
-    val = DoVerboseOperation1Args( self, obj );
     if (val == 0) {
         ErrorMayQuit("Method for an attribute must return a value", 0, 0);
     }
@@ -2704,17 +2893,23 @@ Obj DoProperty (
     flag1 = INT_INTOBJ( FLAG1_FILT( self ) );
     flag2 = INT_INTOBJ( FLAG2_FILT( self ) );
 
-    // get type of the object and its flags
-    type  = TYPE_OBJ_FEO( obj );
-    flags = FLAGS_TYPE( type );
+    // try the early method first, see 'EarlyMethodBeforeType'
+    Obj early = EarlyMethodBeforeType(self, obj);
+    val = early ? CALL_1ARGS(early, obj) : TRY_NEXT_METHOD;
+    if (val == TRY_NEXT_METHOD) {
+        // get type of the object and its flags
+        type = TYPE_OBJ_FEO(obj);
+        flags = FLAGS_TYPE(type);
 
-    // if the value of the property is already known, simply return it
-    if ( SAFE_C_ELM_FLAGS( flags, flag2 ) ) {
-        return ELM_FLAGS( flags, flag1 );
+        // if the value of the property is already known, simply return it
+        if (SAFE_C_ELM_FLAGS(flags, flag2)) {
+            return ELM_FLAGS(flags, flag1);
+        }
+
+        // call the operation to compute the value
+        val = early ? DoOperation1ArgsSkipEarly(self, obj)
+                    : DoOperation1Args(self, obj);
     }
-
-    // call the operation to compute the value
-    val = DoOperation1Args( self, obj );
     if (val != True && val != False) {
         ErrorMayQuit("Method for a property did not return true or false", 0,
                      0);
@@ -2756,17 +2951,23 @@ static Obj DoVerboseProperty(Obj self, Obj obj)
     flag1 = INT_INTOBJ( FLAG1_FILT( self ) );
     flag2 = INT_INTOBJ( FLAG2_FILT( self ) );
 
-    // get type of the object and its flags
-    type  = TYPE_OBJ_FEO( obj );
-    flags = FLAGS_TYPE( type );
+    // try the early method first, see 'EarlyMethodBeforeType'
+    Obj early = EarlyMethodBeforeType(self, obj);
+    val = early ? CALL_1ARGS(early, obj) : TRY_NEXT_METHOD;
+    if (val == TRY_NEXT_METHOD) {
+        // get type of the object and its flags
+        type = TYPE_OBJ_FEO(obj);
+        flags = FLAGS_TYPE(type);
 
-    // if the value of the property is already known, simply return it
-    if ( SAFE_C_ELM_FLAGS( flags, flag2 ) ) {
-        return ELM_FLAGS( flags, flag1 );
+        // if the value of the property is already known, simply return it
+        if (SAFE_C_ELM_FLAGS(flags, flag2)) {
+            return ELM_FLAGS(flags, flag1);
+        }
+
+        // call the operation to compute the value
+        val = early ? DoVerboseOperation1ArgsSkipEarly(self, obj)
+                    : DoVerboseOperation1Args(self, obj);
     }
-
-    // call the operation to compute the value
-    val = DoVerboseOperation1Args( self, obj );
     if (val != True && val != False) {
         ErrorMayQuit("Method for a property did not return true or false", 0,
                      0);
@@ -3594,6 +3795,7 @@ static StructGVarFunc GVarFuncs [] = {
     GVAR_FUNC_2ARGS(IS_SUBSET_FLAGS, flags1, flags2),
     GVAR_FUNC_1ARGS(TRUES_FLAGS, flags),
     GVAR_FUNC_1ARGS(SIZE_FLAGS, flags),
+    GVAR_FUNC_2ARGS(SUM_LIST_FLAGS, list, flags),
     GVAR_FUNC_1ARGS(FLAG1_FILTER, oper),
     GVAR_FUNC_1ARGS(FLAG2_FILTER, oper),
     GVAR_FUNC_1ARGS(FLAGS_FILTER, oper),
@@ -3724,6 +3926,8 @@ static Int InitKernel (
     // register global bags with the garbage collector
     InitGlobalBag( &WITH_HIDDEN_IMPS_FLAGS_CACHE, "src/opers.c:WITH_HIDDEN_IMPS_FLAGS_CACHE");
     InitGlobalBag( &HIDDEN_IMPS, "src/opers.c:HIDDEN_IMPS");
+    InitGlobalBag( &HIDDEN_IMPS_BY_FLAG, "src/opers.c:HIDDEN_IMPS_BY_FLAG");
+    InitGlobalBag( &HIDDEN_IMPS_CACHE_UNION, "src/opers.c:HIDDEN_IMPS_CACHE_UNION");
     InitGlobalBag( &WITH_IMPS_FLAGS_CACHE, "src/opers.c:WITH_IMPS_FLAGS_CACHE");
     InitGlobalBag( &IMPLICATIONS_SIMPLE, "src/opers.c:IMPLICATIONS_SIMPLE");
     InitGlobalBag( &IMPLICATIONS_COMPOSED, "src/opers.c:IMPLICATIONS_COMPOSED");
@@ -3743,7 +3947,7 @@ static Int InitKernel (
     ImportFuncFromLibrary("CHECK_REPEATED_ATTRIBUTE_SET",
                           &CHECK_REPEATED_ATTRIBUTE_SET);
 
-#ifdef GASMAN
+#ifdef USE_GASMAN
     ImportGVarFromLibrary( "IsType", &IsType );
     ImportFuncFromLibrary( "FLUSH_ALL_METHOD_CACHES", &FLUSH_ALL_METHOD_CACHES );
 #endif
@@ -3808,13 +4012,16 @@ static Int InitLibrary(StructInitInfo * module)
     ExportAsConstantGVar(BASE_SIZE_METHODS_OPER_ENTRY);
 
     HIDDEN_IMPS = NEW_PLIST(T_PLIST, 0);
+    HIDDEN_IMPS_BY_FLAG = NEW_PLIST(T_PLIST, 0);
     WITH_HIDDEN_IMPS_FLAGS_CACHE = NEW_PLIST(T_PLIST, HIDDEN_IMPS_CACHE_LENGTH * 2);
     SET_LEN_PLIST(WITH_HIDDEN_IMPS_FLAGS_CACHE, HIDDEN_IMPS_CACHE_LENGTH * 2);
+    HIDDEN_IMPS_CACHE_UNION = NEW_FLAGS(0);
     AssGVar(GVarName("HIDDEN_IMPS"), HIDDEN_IMPS);
 
 #ifdef HPCGAP
     SET_REGION(HIDDEN_IMPS, NewRegion());
     SET_REGION(WITH_HIDDEN_IMPS_FLAGS_CACHE, REGION(HIDDEN_IMPS));
+    SET_REGION(HIDDEN_IMPS_BY_FLAG, REGION(HIDDEN_IMPS));
 #endif
 
     IMPLICATIONS_SIMPLE = NEW_PLIST(T_PLIST, 0);

@@ -2166,7 +2166,8 @@ DeclareGlobalFunction( "SimultaneousEigenvalues" );
 ##  <Attr Name="Trace" Arg='mat' Label="of a matrix"/>
 ##
 ##  <Description>
-##  The trace of a square matrix is the sum of its diagonal entries.
+##  The trace of a square matrix or matrix object <A>mat</A> is the sum of
+##  its diagonal entries.
 ##  <Example><![CDATA[
 ##  gap> TraceMatrix([[1,2,3],[4,5,6],[7,8,9]]);
 ##  15
@@ -2339,11 +2340,11 @@ DeclareSynonym("OnSubspacesByCanonicalBasisGF2",OnSubspacesByCanonicalBasis);
 ##  <Ref Attr="CharacteristicPolynomial"/> only  allowed to specify one field
 ##  (corresponding to <A>F</A>) as an argument.
 ##  That usage has been disabled because its definition turned out to be
-##  ambiguous and may have lead to unexpected results. (To ensure
+##  ambiguous and may have led to unexpected results. (To ensure
 ##  backward compatibility, it is still possible to use the old form
 ##  if <A>F</A> contains the default field of the matrix,
-##  see&nbsp;<Ref Attr="DefaultFieldOfMatrix"/>,
-##  but this feature will disappear in future versions of &GAP;.)
+##  see&nbsp;<Ref Attr="DefaultFieldOfMatrix"/>;
+##  this prints a message at <Ref InfoClass="InfoObsolete"/> level 1.)
 ##  <Example><![CDATA[
 ##  gap> CharacteristicPolynomial( [ [ 1, 1 ], [ 0, 1 ] ] );
 ##  x^2-2*x+1

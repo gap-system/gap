@@ -447,13 +447,21 @@ end );
 ##  <#/GAPDoc>
 ##
 BIND_GLOBAL( "PathSystemProgram", function( name )
-    local dir, path;
+    local names, dir, path;
+
+    names:= [ name ];
+    if ARCH_IS_NATIVE_WINDOWS() and ( LENGTH( name ) < 4 or
+       name{ [ LENGTH( name ) - 3 .. LENGTH( name ) ] } <> ".exe" ) then
+      ADD_LIST( names, Concatenation( name, ".exe" ) );
+    fi;
 
     for dir in DirectoriesSystemPrograms() do
-      path:= Filename( dir, name );
-      if IsExecutableFile( path ) then
-        return path;
-      fi;
+      for name in names do
+        path:= Filename( dir, name );
+        if IsExecutableFile( path ) then
+          return path;
+        fi;
+      od;
     od;
 
     return fail;
@@ -802,7 +810,6 @@ end );
 ##  <C>SetUserPreference("Editor", <A>path</A>);</C>
 ##  where <A>path</A> is the  path to your editor,
 ##  e.g., <F>/usr/bin/vim</F>.
-##  On Windows you can use <C>edit.com</C>.
 ##  <P/>
 ##  Under macOS, you should use
 ##  <C>SetUserPreference("Editor", "open");</C>, this will open

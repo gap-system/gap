@@ -630,7 +630,24 @@ function( l1, n1, l2, n2 )
         n1 := n1 - 1;
     od;
 
-    # reduce coeffs
+    # ReduceCoeffs is documented to ignore the entries of l2 after
+    # position n2, so both branches below read only l2[1..n2]
+    #
+    # reduce coeffs; for 32 or more coefficients one slice per step is
+    # faster than a loop
+    if n2 >= 32  then
+        l2 := l2{[ 1 .. n2 ]};
+        while n1 >= n2  do
+            q := -l1[n1]/l2[n2];
+            l := [ n1-n2+1 .. n1 ];
+            l1{l} := l1{l} + q*l2;
+            n1 := n1 - 1;
+            while 0 < n1 and l1[n1] = zero  do
+                n1 := n1 - 1;
+            od;
+        od;
+        return n1;
+    fi;
     while n1 >= n2  do
         q := -l1[n1]/l2[n2];
         l := n1-n2;
@@ -904,8 +921,14 @@ InstallMethod( PowerModCoeffs,
 function( l1, n1, exp, l2, n2 )
     local   c,  n3;
 
-    if exp <= 0  then
-        Error( "power <exp> must be positive" );
+    if exp < 0  then
+        Error( "power <exp> must be nonnegative" );
+    elif exp = 0  then
+        # the constant 1 modulo <l2>, in the representation of <l2>
+        c := l2{[1]};
+        c[1] := One(c[1]);
+        n3 := ReduceCoeffs( c, 1, l2, n2 );
+        return c{[1..n3]};
     fi;
     l1 := ShallowCopy(l1);
     n1 := ReduceCoeffs( l1, n1, l2, n2 );
