@@ -769,6 +769,41 @@ struct PlaneWriter {
     }
 };
 
+// The 8 x 8 bit matrix x, row i at bits 8 i, transposed (Hacker's
+// Delight 7-3)
+inline uint64_t transpose8(uint64_t x)
+{
+    uint64_t t = (x ^ (x >> 7)) & 0x00AA00AA00AA00AAull;
+    x ^= t ^ (t << 7);
+    t = (x ^ (x >> 14)) & 0x0000CCCC0000CCCCull;
+    x ^= t ^ (t << 14);
+    t = (x ^ (x >> 28)) & 0x00000000F0F0F0F0ull;
+    return x ^ t ^ (t << 28);
+}
+
+// `rows` rows of n <= 8 bits from bits n i to bits 8 i, or back
+inline uint64_t spread8(uint64_t x, uint32_t n, uint32_t rows)
+{
+    if (n == 8)
+        return x;
+    const uint64_t m = bit_range(0, n);
+    uint64_t       y = 0;
+    for (uint32_t i = 0; i < rows; i++)
+        y |= ((x >> (n * i)) & m) << (8 * i);
+    return y;
+}
+
+inline uint64_t gather8(uint64_t y, uint32_t n, uint32_t rows)
+{
+    if (n == 8)
+        return y;
+    const uint64_t m = bit_range(0, n);
+    uint64_t       x = 0;
+    for (uint32_t i = 0; i < rows; i++)
+        x |= ((y >> (8 * i)) & m) << (n * i);
+    return x;
+}
+
 // Block (i0, j0) of a, 64 rows from i0 and 64 columns from j0, becomes
 // block (j0, i0) of d, plane by plane. If rows of a share units, there is
 // one block column; if rows of d do, one block row, written in order.
@@ -780,6 +815,12 @@ void transpose(packmat_mat d, packmat_mat a)
     // a vector has the same words as a row and as a column
     if (nr == 1 || nc == 1) {
         memcpy(d.w, a.w, 2 * units_of(a) * sizeof(uint64_t));
+        return;
+    }
+    // a and d of at most 8 x 8 cells take one unit each
+    if (nr <= 8 && nc <= 8) {
+        for (unsigned q = 0; q < 2; q++)
+            d.w[q] = gather8(transpose8(spread8(a.w[q], nc, nr)), nr, nc);
         return;
     }
     const bool   ashared = layout_rpw(CPW, nc) > 1;
