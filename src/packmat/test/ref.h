@@ -308,6 +308,24 @@ inline std::vector<uint64_t> pack(const Mat & m, unsigned bits)
     return out.words;
 }
 
+// Words of m over GF(3) on two planes (packmat.h): a pair for each unit of
+// 64 cells, the words of the bits x & 1 and of x >> 1 of the cells x
+inline std::vector<uint64_t> pack_planes(const Mat & m)
+{
+    Mat lo = m, hi = m;
+    for (size_t k = 0; k < m.e.size(); k++) {
+        lo.e[k] = m.e[k] & 1;
+        hi.e[k] = m.e[k] >> 1;
+    }
+    const std::vector<uint64_t> p0 = pack(lo, 1), p1 = pack(hi, 1);
+    std::vector<uint64_t>       w(2 * p0.size());
+    for (size_t k = 0; k < p0.size(); k++) {
+        w[2 * k] = p0[k];
+        w[2 * k + 1] = p1[k];
+    }
+    return w;
+}
+
 }    // namespace ref
 
 #endif    // PACKMAT_TEST_REF_H

@@ -634,31 +634,6 @@ struct Gf2 : WordPasses<Gf2> {
 **  kernel of ops.h
 */
 
-// Entry h: the low j = 2^h bits of every 2j-bit group
-static const uint64_t SWAP_MASK[6] = {
-    0x5555555555555555ull, 0x3333333333333333ull, 0x0f0f0f0f0f0f0f0full,
-    0x00ff00ff00ff00ffull, 0x0000ffff0000ffffull, 0x00000000ffffffffull
-};
-
-// Transpose the s x s bit matrix, s = 2^e <= 64, whose row t is blk[t]
-// with column c in bit c; no bits from s on are set. Eklundh: for j =
-// s/2, ..., 1, swap the off-diagonal j x j quarters of every 2j x 2j
-// block on the diagonal.
-static void transpose_block(uint64_t * blk, unsigned e)
-{
-    const unsigned s = 1u << e;
-    for (unsigned h = e; h-- > 0;) {
-        const unsigned j = 1u << h;
-        const uint64_t m = SWAP_MASK[h];
-        for (unsigned base = 0; base < s; base += 2 * j)
-            for (unsigned t = base; t < base + j; t++) {
-                const uint64_t x = ((blk[t] >> j) ^ blk[t + j]) & m;
-                blk[t] ^= x << j;
-                blk[t + j] ^= x;
-            }
-    }
-}
-
 // Block (i0, j0) of a, 64 rows from i0 and 64 columns from j0, becomes
 // block (j0, i0) of d. If rows of a share words, there is one block
 // column; if rows of d do, one block row, written in order.

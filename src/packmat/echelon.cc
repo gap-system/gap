@@ -169,7 +169,7 @@ int packmat::generic_invert(
 static size_t
 matrix_bytes(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
-    return (size_t)layout_words(f->cpw, nrows, ncols) * sizeof(uint64_t);
+    return (size_t)field_words(f, nrows, ncols) * sizeof(uint64_t);
 }
 
 // A copy of a at the start of scratch, which has matrix_bytes of a

@@ -19,8 +19,8 @@
 using namespace packmat;
 
 static const Kernels * const KERNEL_TABLE[PACKMAT_NUM_KINDS] = {
-    &gf2_kernels, &m64_kernels, &m8_kernels,
-    &m16_kernels, &m32_kernels, &pk_kernels,
+    &gf2_kernels, &m64_kernels, &m8_kernels,  &m16_kernels,
+    &m32_kernels, &pk_kernels,  &gf3_kernels,
 };
 
 static inline const Kernels & kernels(const packmat_field * f)
@@ -31,7 +31,7 @@ static inline const Kernels & kernels(const packmat_field * f)
 
 static inline size_t num_words(packmat_mat m)
 {
-    return (size_t)layout_words(m.f->cpw, m.nrows, m.ncols);
+    return (size_t)field_words(m.f, m.nrows, m.ncols);
 }
 
 // Two operands need the same context and equal dimensions

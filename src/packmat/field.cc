@@ -14,14 +14,19 @@
 
 using namespace packmat;
 
-// Bits per cell, by kind
-static const uint32_t KIND_BITS[PACKMAT_NUM_KINDS] = { 1, 64, 8, 16, 32, 4 };
+// Bits per cell and cells per unit, by kind
+static const uint32_t KIND_BITS[PACKMAT_NUM_KINDS] = {
+    1, 64, 8, 16, 32, 4, 2
+};
+static const uint32_t KIND_CPW[PACKMAT_NUM_KINDS] = {
+    64, 1, 8, 4, 2, 16, 64
+};
 
 // Rank entries are uint16_t
 static const uint64_t MAX_RANKED_N = (uint64_t)1 << 16;
 
 // A narrow kind holds residues up to 2^bits - 1, so n <= 2^bits; PK holds
-// p = 5 and 7
+// p = 5 and 7, GF3 p = 3
 static int valid(int kind, uint64_t n, int ranked)
 {
     if (kind < 0 || kind >= PACKMAT_NUM_KINDS)
@@ -30,6 +35,8 @@ static int valid(int kind, uint64_t n, int ranked)
         return 0;
     if (kind == PACKMAT_PK)
         return n == 5 || n == 7;
+    if (kind == PACKMAT_GF3)
+        return n == 3;
     const uint32_t bits = KIND_BITS[kind];
     if (kind != PACKMAT_GF2 && bits < 64 && n > (uint64_t)1 << bits)
         return 0;
@@ -91,6 +98,8 @@ int packmat_choose_kind(uint64_t n, uint32_t degree)
         return PACKMAT_NO_KIND;
     if (n == 2)
         return PACKMAT_GF2;
+    if (n == 3)
+        return PACKMAT_GF3;
     if (n == 5 || n == 7)
         return PACKMAT_PK;
     if (n <= (uint64_t)1 << 8)
@@ -119,7 +128,7 @@ int packmat_field_init(packmat_field * f, int kind, uint64_t n, int ranked)
     f->kind = (uint32_t)kind;
     f->degree = 1;
     f->bits = KIND_BITS[kind];
-    f->cpw = 64 / f->bits;
+    f->cpw = KIND_CPW[kind];
     f->n = n;
     f->norm = clz64(n);
     f->ninv = preinvert(n << f->norm);
@@ -143,7 +152,7 @@ int packmat_field_check(const packmat_field * f)
         !valid((int)f->kind, f->n, (int)f->ranked))
         return 0;
     if (f->degree != 1 || f->bits != KIND_BITS[f->kind] ||
-        f->cpw != 64 / f->bits)
+        f->cpw != KIND_CPW[f->kind])
         return 0;
     if (f->norm != clz64(f->n) || f->ninv != preinvert(f->n << f->norm))
         return 0;
@@ -173,18 +182,18 @@ uint32_t packmat_rows_per_word(const packmat_field * f, uint32_t ncols)
 
 uint32_t packmat_stride(const packmat_field * f, uint32_t ncols)
 {
-    return layout_stride(f->cpw, ncols);
+    return unit_words(f) * layout_stride(f->cpw, ncols);
 }
 
 uint64_t
 packmat_matrix_words(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
-    return layout_words(f->cpw, nrows, ncols);
+    return field_words(f, nrows, ncols);
 }
 
 uint64_t packmat_vector_words(const packmat_field * f, uint32_t len)
 {
-    return layout_words(f->cpw, 1, len);
+    return field_words(f, 1, len);
 }
 
 }    // extern "C"

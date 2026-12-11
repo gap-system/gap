@@ -55,15 +55,23 @@
 **
 **  Layout:
 **  - A word is a uint64_t on every platform. A cell holds one entry; bits
-**    per cell and cells per word (cpw) depend on the kind of the field.
-**    Cell j of a word occupies bits [j*bits, (j+1)*bits).
-**  - Matrices are row-major, and a row never straddles words. If
-**    0 < ncols <= cpw/2, r = floor(cpw/ncols) rows share a word: row i
-**    starts at cell (i mod r)*ncols of word i/r. Otherwise row i starts at
-**    word i*stride, with stride = ceil(ncols/cpw). A vector of length len
-**    has the layout of both a 1 x len and a len x 1 matrix.
+**    per cell and cells per unit (cpw) depend on the kind of the field.
+**    A unit is one word, and cell j of it occupies bits [j*bits,
+**    (j+1)*bits); for GF3 see below.
+**  - Matrices are row-major, and a row never straddles units. If
+**    0 < ncols <= cpw/2, r = floor(cpw/ncols) rows share a unit: row i
+**    starts at cell (i mod r)*ncols of unit i/r. Otherwise row i starts at
+**    unit i*s, with s = ceil(ncols/cpw). A vector of length len has the
+**    layout of both a 1 x len and a len x 1 matrix.
+**  - GF3 stores residue x on two bit planes, as the bits x & 1 and x >> 1:
+**    0 = (0,0), 1 = (1,0), 2 = (0,1). A unit of 64 cells is the pair of
+**    words 2u (plane 0) and 2u + 1 (plane 1), cell j at bit j of both, so
+**    a row is its units in order. The planes of a unit are adjacent
+**    because an addition reads both, and so that a prefix of the words is
+**    a prefix of the cells, as for the other kinds (vectors of different
+**    lengths compare as views of the shorter one).
 **  - Unused cells and bits are zero, and every cell holds a residue in
-**    0..n-1. Functions expect and preserve this.
+**    0..n-1 (for GF3: no cell (1,1)). Functions expect and preserve this.
 */
 
 #ifndef PACKMAT_PACKMAT_H
@@ -78,7 +86,8 @@ extern "C" {
 
 // Kinds: the storage and arithmetic variants. GF2: n = 2, 1 bit per cell.
 // Mb: one residue mod n per cell of b bits, any 2 <= n <= 2^b (M64: n <
-// 2^64). PK: n = 5 or 7, cells of 4 bits whose top bit is zero.
+// 2^64). PK: n = 5 or 7, cells of 4 bits whose top bit is zero. GF3: n =
+// 3, a bit in each of two planes.
 enum {
     PACKMAT_NO_KIND = -1,
     PACKMAT_GF2 = 0,
@@ -87,6 +96,7 @@ enum {
     PACKMAT_M16 = 3,
     PACKMAT_M32 = 4,
     PACKMAT_PK = 5,
+    PACKMAT_GF3 = 6,
     PACKMAT_NUM_KINDS
 };
 
@@ -106,8 +116,8 @@ enum {
 typedef struct packmat_field {
     uint32_t kind;      // PACKMAT_GF2, PACKMAT_M8, ...
     uint32_t degree;    // 1 (prime fields and Z/nZ)
-    uint32_t bits;      // bits per cell
-    uint32_t cpw;       // cells per word
+    uint32_t bits;      // bits per cell (GF3: 2, one per plane)
+    uint32_t cpw;       // cells per unit (GF3: 64)
     uint64_t n;         // modulus
     uint64_t ninv;      // Moeller-Granlund preinverse of n << norm
     uint32_t norm;      // leading zero bits of n
@@ -122,8 +132,8 @@ typedef struct packmat_field {
 */
 
 // Kind for Z/nZ (degree 1) or GF(n^degree), or PACKMAT_NO_KIND: GF2 for
-// n = 2, PK for n = 5 and 7, else the narrowest of M8, M16, M32 and M64
-// that holds n.
+// n = 2, GF3 for n = 3, PK for n = 5 and 7, else the narrowest of M8, M16,
+// M32 and M64 that holds n.
 int packmat_choose_kind(uint64_t n, uint32_t degree);
 
 // Bytes needed for a context, including the rank table if `ranked`;
@@ -148,10 +158,10 @@ int packmat_field_check(const packmat_field * f);
 **  Layout
 */
 
-// Rows per word: floor(cpw/ncols) if 0 < ncols <= cpw/2, else 1.
+// Rows per unit: floor(cpw/ncols) if 0 < ncols <= cpw/2, else 1.
 uint32_t packmat_rows_per_word(const packmat_field * f, uint32_t ncols);
 
-// Words per row: ceil(ncols/cpw) if rows_per_word is 1, else 0.
+// Words per row: ceil(ncols/cpw) units if rows_per_word is 1, else 0.
 uint32_t packmat_stride(const packmat_field * f, uint32_t ncols);
 
 // Words of an nrows x ncols matrix, and of a vector of length len.

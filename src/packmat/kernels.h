@@ -36,12 +36,25 @@ inline uint32_t layout_stride(uint32_t cpw, uint32_t ncols)
     return ncols / cpw + (ncols % cpw != 0);
 }
 
+// Units of a matrix, a word each but for GF3
 inline uint64_t layout_words(uint32_t cpw, uint32_t nrows, uint32_t ncols)
 {
     const uint32_t r = layout_rpw(cpw, ncols);
     if (r > 1)
         return ((uint64_t)nrows + (r - 1)) / r;
     return (uint64_t)nrows * layout_stride(cpw, ncols);
+}
+
+// Words per unit: GF3's units are pairs of plane words
+inline uint32_t unit_words(const packmat_field * f)
+{
+    return f->kind == PACKMAT_GF3 ? 2 : 1;
+}
+
+inline uint64_t
+field_words(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    return unit_words(f) * layout_words(f->cpw, nrows, ncols);
 }
 
 inline const uint16_t * rank_table(const packmat_field * f)
@@ -118,6 +131,7 @@ extern const Kernels m8_kernels;
 extern const Kernels m16_kernels;
 extern const Kernels m32_kernels;
 extern const Kernels pk_kernels;
+extern const Kernels gf3_kernels;
 
 /****************************************************************************
 **

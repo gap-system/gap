@@ -48,6 +48,8 @@ true
 
 # Uniform entries, so that GAP's order of FFEs by log, not by residue,
 # decides many comparisons
+gap> PackedTestRing( GF(3), 3 : uniform );
+true
 gap> PackedTestRing( GF(5), 3 : uniform );
 true
 gap> PackedTestRing( GF(7), 3 : uniform );
@@ -68,6 +70,15 @@ gap> L := List( [ 1 .. 20 ], i -> List( [ 1 .. 20 ], j -> Z(5)^(i * j) ) );;
 gap> M := Matrix( IsPackedMatrixRep, Integers mod 5, L );;
 gap> N := Matrix( IsPackedMatrixRep, GF(5), L );;
 gap> Unpack( M ) = L and Unpack( N ) = L and Unpack( M * M ) = Unpack( N * N );
+true
+
+# GF(3) takes two bit planes, 64 entries a unit of two
+# words: 20 x 20 shares units three rows each, 14 words; 33 and 65 columns
+# take one and two units a row
+gap> ForAll( [ GF(3) ], R -> List( [ 20, 33, 65 ], c ->
+>      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, R, 20, c ) ) -
+>      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, R, 0, 0 ) ) ) =
+>      [ 14, 40, 80 ] * 8 );
 true
 
 # Collections between entry conversions move the bags under construction
@@ -589,6 +600,22 @@ gap> t := function( q, n, d )
 gap> List( [ 2, 7, 251 ], q -> t( q, 300, 200 ) );
 [ [ true, true ], [ true, true ], [ true, true ] ]
 #@fi
+
+#
+# Integers mod 3, a domain equal to GF(3), packs alike. Collections in
+# conversions over GF(3) come last: their equal copy of GF(3) changes the
+# types that later GF(3) objects take.
+gap> L := List( [ 1 .. 20 ], i -> List( [ 1 .. 70 ], j -> Z(3)^(i * j) ) );;
+gap> L[3][5] := 0 * Z(3);;
+gap> M := Matrix( IsPackedMatrixRep, Integers mod 3, L );;
+gap> N := Matrix( IsPackedMatrixRep, GF(3), L );;
+gap> Unpack( M ) = L and Unpack( N ) = L and
+>    Unpack( M * TransposedMat( M ) ) = Unpack( N * TransposedMat( N ) );
+true
+gap> MemoryUsage( M ) = MemoryUsage( N );
+true
+gap> PackedTestGC( GF(3), 1 );
+true
 
 #
 gap> STOP_TEST( "matobjpacked.tst" );

@@ -45,7 +45,7 @@ static packmat_mat load(const packmat_field * f, Buf & b, const ref::Mat & m)
 // b holds exactly m, its guard words are intact, and invariants hold
 static bool holds(const packmat_field * f, Buf & b, const ref::Mat & m)
 {
-    return b.same(ref::pack(m, f->bits)) && b.guards_ok() &&
+    return b.same(pack_for(f, m)) && b.guards_ok() &&
            packmat_check_invariants(b.view(f, m.nrows, m.ncols));
 }
 
@@ -1195,6 +1195,17 @@ static void test_interrupts()
     }
     test_pk_polls();
 
+    // GF3: products by rows on planes, v * M by sums in chunks of 64 units
+    {
+        Field F(PACKMAT_GF3, 3, 0);
+        test_interrupt(F.f, MUL, 200, 200, 200, 200);
+        test_interrupt(F.f, MUL, 10000, 20, 20, 20);
+        test_interrupt(F.f, VEC_MUL_MAT, 1, 3000, 3000, 5001);
+        test_interrupt(F.f, MAT_MUL_VEC, 30000, 200, 1, 200);
+        test_interrupt(F.f, MAT_MUL_VEC, 100000, 20, 1, 20);
+        test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
+    }
+
     // ticks that the shapes above do not show: the pair sums of row blocks
     // (9 polls without them), and zeroing d (2 without it)
     Field P61(PACKMAT_M64, 2305843009213693967ull, 0), F7(PACKMAT_M64, 7, 0);
@@ -1229,14 +1240,15 @@ static void test_long_sums(const packmat_field * f)
 
     CHECK(packmat_vec_dot(vm, vm) == k % n);
     CHECK(packmat_vec_dot(va, vb) == dot);
-    uint64_t x = n;
-    CHECK(mul_checked(packmat_mat_view(f, &x, 1, 1), vm,
+    // a 1 x 1 matrix is a word, a unit of two for GF3
+    uint64_t          x[2] = { n, n };
+    const packmat_mat vx = packmat_vec_view(f, x, 1);
+    CHECK(mul_checked(packmat_mat_view(f, x, 1, 1), vm,
                       packmat_mat_view(f, m.data(), k, 1), 0,
                       0) == PACKMAT_OK &&
-          x == k % n);
-    CHECK(packmat_mat_mul_vec(packmat_vec_view(f, &x, 1), va, vb, 0, 0) ==
-              PACKMAT_OK &&
-          x == dot);
+          packmat_vec_get(vx, 0) == k % n && packmat_check_invariants(vx));
+    CHECK(packmat_mat_mul_vec(vx, va, vb, 0, 0) == PACKMAT_OK &&
+          packmat_vec_get(vx, 0) == dot && packmat_check_invariants(vx));
 }
 
 // A vector of 2^26 + 5 residues, 512 MiB, has bit positions beyond 2^32.
@@ -2251,6 +2263,46 @@ void test_ops()
                 for (uint32_t z : pk_dims)
                     test_product(F.f, x, y, z);
         test_product(F.f, 200, 201, 202);
+    }
+
+    // GF3: rows per unit change at ncols 32/33, units at 64/65
+    const uint32_t gf3_cols[] = { 0,  1,  2,  3,  5,  8,  9,  21,
+                                  22, 31, 32, 33, 63, 64, 65, 129 };
+    const uint32_t gf3_lens[] = { 0,  1,  2,  3,   5,   31,   32,  33,
+                                  63, 64, 65, 129, 200, 1000, 5000 };
+    const uint32_t gf3_dims[] = { 0, 1, 2, 5, 9, 32, 33, 64, 65 };
+    {
+        Field F(PACKMAT_GF3, 3, 0);
+        for (uint32_t r : narrow_rows)
+            for (uint32_t c : gf3_cols) {
+                snprintf(where, sizeof(where), "whole: GF3, %u x %u", r, c);
+                test_whole(F.f, r, c);
+                test_rows(F.f, r, c);
+                test_cols(F.f, r, c);
+                test_copies(F.f, r, c);
+            }
+        for (uint32_t r : { 64u, 65u, 129u })
+            for (uint32_t c : { 7u, 33u, 64u, 130u }) {
+                snprintf(where, sizeof(where), "whole: GF3, %u x %u", r, c);
+                test_whole(F.f, r, c);
+                test_rows(F.f, r, c);
+                test_cols(F.f, r, c);
+                test_copies(F.f, r, c);
+            }
+        for (uint32_t l : gf3_lens)
+            test_vectors(F.f, l);
+        for (uint32_t x : gf3_dims)
+            for (uint32_t y : gf3_dims)
+                for (uint32_t z : gf3_dims)
+                    test_product(F.f, x, y, z);
+        test_product(F.f, 200, 201, 202);
+        test_product(F.f, 3, 9000, 70);
+        for (size_t w = 0; w < 4; w++)
+            for (size_t x = 0; x < 4; x++)
+                for (size_t y = 0; y < 8; y++)
+                    for (size_t z = 0; z < 8; z++)
+                        test_kronecker(F.f, ka[w], ka[x], kb[y], kb[z]);
+        test_long_sums(F.f);
     }
 
     test_gf2_transposes();

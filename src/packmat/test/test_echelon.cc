@@ -52,7 +52,7 @@ packmat_mat load(const packmat_field * f, Buf & b, const ref::Mat & m)
 // b holds exactly m, its guard words are intact, and invariants hold
 bool holds(const packmat_field * f, Buf & b, const ref::Mat & m)
 {
-    return b.same(ref::pack(m, f->bits)) && b.guards_ok() &&
+    return b.same(pack_for(f, m)) && b.guards_ok() &&
            packmat_check_invariants(b.view(f, m.nrows, m.ncols));
 }
 
@@ -1424,7 +1424,8 @@ void test_scratch_bounds()
                                   { PACKMAT_M64, (1ull << 61) - 1 },
                                   { PACKMAT_M64, ~0ull - 58 },
                                   { PACKMAT_PK, 5 },
-                                  { PACKMAT_PK, 7 } };
+                                  { PACKMAT_PK, 7 },
+                                  { PACKMAT_GF3, 3 } };
     const uint32_t    dims[] = { 0,    1,    2,     8,        9,      12,
                                  16,   17,   20,    32,       33,     40,
                                  64,   100,  128,   200,      509,    1000,
@@ -1796,6 +1797,20 @@ void test_echelon()
                 test_interrupt(F.f, op, 300, true);
         }
         packmat::pk_elim_override[2] = 0;
+    }
+
+    // GF3: rows share units up to 32 columns, units of 64 cells
+    const uint32_t gf3_dims[] = { 0, 1, 2, 3, 8, 9, 31, 32, 33, 64, 65 };
+    {
+        Field F(PACKMAT_GF3, 3, 1);
+        test_shapes(F.f, gf3_dims, 11, gf3_dims, 11);
+        const uint32_t big[] = { 40, 129 };
+        test_shapes(F.f, big, 2, big, 2);
+        for (int op = ECHELON; op <= INVERSE; op++)
+            test_interrupt(F.f, op,
+                           op == RANK || op == DETERMINANT ? 600 : 300, true);
+        test_interrupt(F.f, ECHELON, 600, true, 20);
+        test_poll_counts(F.f, 600, true);
     }
 
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),

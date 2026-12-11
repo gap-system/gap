@@ -116,7 +116,9 @@ static void test_contexts()
 {
     snprintf(where, sizeof(where), "contexts");
     CHECK(packmat_choose_kind(2, 1) == PACKMAT_GF2);
-    CHECK(packmat_choose_kind(3, 1) == PACKMAT_M8);
+    CHECK(packmat_choose_kind(3, 1) == PACKMAT_GF3);
+    CHECK(packmat_choose_kind(3, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(4, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(5, 1) == PACKMAT_PK);
     CHECK(packmat_choose_kind(6, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(7, 1) == PACKMAT_PK);
@@ -188,6 +190,23 @@ static void test_contexts()
     CHECK(packmat_field_init(&pk, PACKMAT_PK, 11, 0) == PACKMAT_INVALID);
     CHECK(packmat_field_init(&pk, PACKMAT_PK, 3, 0) == PACKMAT_INVALID);
 
+    // GF3: p = 3 only, 64 cells in a unit of two words
+    const uint64_t not_gf3[] = { 2, 4, 5, 7, 9, 256 };
+    for (uint64_t n : not_gf3)
+        CHECK(packmat_field_size(PACKMAT_GF3, n, 0) == 0);
+    CHECK(packmat_field_size(PACKMAT_GF3, 3, 0) == sizeof(packmat_field));
+    CHECK(packmat_field_size(PACKMAT_GF3, 3, 1) == sizeof(packmat_field) + 8);
+    {
+        Field F(PACKMAT_GF3, 3, 1);
+        CHECK(F.f->kind == PACKMAT_GF3 && F.f->bits == 2 && F.f->cpw == 64 &&
+              F.f->n == 3 && F.f->prime == 1 && F.f->ranked == 1);
+        CHECK(packmat_field_check(F.f));
+        CHECK(packmat_rows_per_word(F.f, 20) == 3);
+        CHECK(packmat_matrix_words(F.f, 20, 20) == 14);
+        CHECK(packmat_stride(F.f, 65) == 4);
+    }
+    CHECK(packmat_field_init(&pk, PACKMAT_GF3, 5, 0) == PACKMAT_INVALID);
+
     packmat_field g;
     CHECK(packmat_field_init(&g, PACKMAT_GF2, 3, 0) == PACKMAT_INVALID);
     CHECK(packmat_field_init(&g, PACKMAT_GF2, 2, 0) == PACKMAT_OK);
@@ -218,22 +237,24 @@ static void test_contexts()
     CHECK(packmat_field_check(f));
 
     // one corrupt member at a time, in copies of unranked contexts
-    packmat_field m, m8, m32, m4;
+    packmat_field m, m8, m32, m4, m3;
     packmat_field_init(&m, PACKMAT_M64, 70000, 0);
     packmat_field_init(&m8, PACKMAT_M8, 251, 0);
     packmat_field_init(&m32, PACKMAT_M32, 70000, 0);
     packmat_field_init(&m4, PACKMAT_PK, 7, 0);
-    const packmat_field good[5] = { g, m, m8, m32, m4 };
-    for (int t = 0; t < 5; t++) {
+    packmat_field_init(&m3, PACKMAT_GF3, 3, 0);
+    const packmat_field good[6] = { g, m, m8, m32, m4, m3 };
+    for (int t = 0; t < 6; t++) {
         for (int c = 0; c < 11; c++) {
             snprintf(where, sizeof(where), "context %d, corruption %d", t, c);
             packmat_field h = good[t];
             switch (c) {
             case 0: h.kind = PACKMAT_NUM_KINDS; break;
             case 1:
-                h.kind = h.kind == PACKMAT_M8   ? (uint32_t)PACKMAT_M16
-                         : h.kind == PACKMAT_PK ? (uint32_t)PACKMAT_M8
-                                                : 1 - h.kind;
+                h.kind = h.kind == PACKMAT_M8    ? (uint32_t)PACKMAT_M16
+                         : h.kind == PACKMAT_PK  ? (uint32_t)PACKMAT_M8
+                         : h.kind == PACKMAT_GF3 ? (uint32_t)PACKMAT_M8
+                                                 : 1 - h.kind;
                 break;
             case 2: h.degree = 2; break;
             case 3: h.bits += 1; break;
@@ -315,16 +336,17 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
 
     // layout against the packed reference
     const ref::Mat         A = random_mat(n, nrows, ncols);
-    const vector<uint64_t> packed = ref::pack(A, f->bits);
+    const vector<uint64_t> packed = pack_for(f, A);
     const size_t           words = packed.size();
     CHECK(packmat_matrix_words(f, nrows, ncols) == words);
     const uint32_t cpw = f->cpw;
     const uint32_t rpw = packmat_rows_per_word(f, ncols);
     const uint32_t stride = packmat_stride(f, ncols);
+    const uint32_t unit = f->kind == PACKMAT_GF3 ? 2 : 1;    // words
     if (ncols > 0 && 2 * ncols <= cpw)
         CHECK(rpw == cpw / ncols && rpw >= 2 && stride == 0);
     else
-        CHECK(rpw == 1 && stride == (ncols + cpw - 1) / cpw);
+        CHECK(rpw == 1 && stride == unit * ((ncols + cpw - 1) / cpw));
     if (nrows == 1)
         CHECK(packmat_vector_words(f, ncols) == words);
 
@@ -385,7 +407,7 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
     Buf               id(words);
     const packmat_mat vid = id.view(f, nrows, ncols);
     packmat_identity(vid);
-    CHECK(id.same(ref::pack(ref::identity(nrows, ncols), f->bits)));
+    CHECK(id.same(pack_for(f, ref::identity(nrows, ncols))));
     CHECK(id.guards_ok());
     CHECK(packmat_check_invariants(vid));
     CHECK(packmat_is_identity(vid) == (nrows == ncols));
@@ -419,7 +441,7 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
             D.e[k] = rnd_residue(n);
         Buf d(words);
         fill(f, d, D);
-        CHECK(d.same(ref::pack(D, f->bits)));
+        CHECK(d.same(pack_for(f, D)));
         check_compare(f, a, d, A, D);
         CHECK(packmat_hash(va) != packmat_hash(d.view(f, nrows, ncols)));
     }
@@ -428,7 +450,7 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
     ref::Mat full(nrows, ncols);
     for (size_t k = 0; k < full.e.size(); k++)
         full.e[k] = (f->bits == 64) ? ~0ull : (1ull << f->bits) - 1;
-    const vector<uint64_t> used = ref::pack(full, f->bits);
+    const vector<uint64_t> used = pack_for(f, full);
     for (size_t k = 0; k < words; k++) {
         const uint64_t spare = ~used[k];
         if (spare == 0)
@@ -457,7 +479,7 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
         const uint64_t at = rnd() % entries;
         D.e[at] = n + rnd() % (top - n);
         Buf                    e(words);
-        const vector<uint64_t> w = ref::pack(D, f->bits);
+        const vector<uint64_t> w = pack_for(f, D);
         memcpy(e.data(), &w[0], words * sizeof(uint64_t));
         CHECK(!packmat_check_invariants(e.view(f, nrows, ncols)));
     }
@@ -492,6 +514,15 @@ static void test_huge()
             CHECK(packmat_matrix_words(N.f, 0xffffffff, big[k]) ==
                   maxrows * ((len + cpw - 1) / cpw));
         }
+    }
+    {
+        Field          N(PACKMAT_GF3, 3, 0);
+        const uint64_t len = 0xffffffff;
+        CHECK(packmat_stride(N.f, 0xffffffff) == 2 * ((len + 63) / 64));
+        CHECK(packmat_matrix_words(N.f, 0xffffffff, 0xffffffff) ==
+              maxrows * 2 * ((len + 63) / 64));
+        CHECK(packmat_matrix_words(N.f, 0xffffffff, 1) ==
+              2 * ((maxrows + 63) / 64));
     }
     // one row per cell: cpw rows share a word
     for (int kind = PACKMAT_M8; kind <= PACKMAT_M32; kind++) {
@@ -790,6 +821,19 @@ int main()
                 test_shape(F.f, narrow_rows[r], pk_cols[c]);
     }
 
+    // GF3: rows per unit change at ncols 32/33, units at 64/65
+    const uint32_t gf3_rows[] = { 0, 1, 2, 3, 5, 9, 64, 65 };
+    const uint32_t gf3_cols[] = { 0,  1,  2,  3,  5,  8,  9,  21,
+                                  22, 31, 32, 33, 63, 64, 65, 129 };
+    {
+        Field F(PACKMAT_GF3, 3, 0), H(PACKMAT_GF3, 3, 1);
+        for (uint32_t r : gf3_rows)
+            for (uint32_t c : gf3_cols) {
+                test_shape(F.f, r, c);
+                test_shape(H.f, r, c);
+            }
+    }
+
     test_huge();
     test_orders();
     test_hash_values();
@@ -798,6 +842,7 @@ int main()
     test_lanes();
     test_wide();
     test_pk();
+    test_gf3();
 
     printf("packmat: %lu checks, %lu failures\n", checks, failures);
     return failures ? 1 : 0;

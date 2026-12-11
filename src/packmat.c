@@ -861,8 +861,17 @@ static void SetRowFrom(Obj dst,
                 packmat_mat_set(m, i, j, dec->res[bytes[j / e]][j % e]);
             return;
         }
+        uint64_t * w = m.w + (size_t)i * packmat_stride(m.f, nc);
+        if (m.f->kind == PACKMAT_GF3) {
+            // cell j of a unit is bit j of its two plane words
+            for (uint32_t j = 0; j < nc; j++) {
+                const uint8_t x = dec->res[bytes[j / e]][j % e];
+                w[2 * (j / 64)] |= (uint64_t)(x & 1) << (j % 64);
+                w[2 * (j / 64) + 1] |= (uint64_t)(x >> 1) << (j % 64);
+            }
+            return;
+        }
         // the row starts a word; cell j of a word is at bit j * bits
-        uint64_t *     w = m.w + (size_t)i * packmat_stride(m.f, nc);
         const unsigned bits = m.f->bits;
         unsigned       shift = 0;
         for (uint32_t j = 0; j < nc; j += e) {
@@ -1079,13 +1088,14 @@ static Obj FuncPACKMAT_UNPACK(Obj self, Obj obj)
 }
 
 // Residue r of cell j of row i of m, for rows read in order: rows that
-// start a word are read word by word, cell j at bit j * bits
+// start a word are read word by word, cell j at bit j * bits, or for GF3
+// at bit j of its unit's planes
 typedef struct {
     packmat_mat      m;
     uint32_t         i;
     const uint64_t * w;
     unsigned         shift;
-    BOOL             shared;
+    BOOL             shared, planes;
 } RowReader;
 
 static void StartRow(RowReader * rd, packmat_mat m, uint32_t i)
@@ -1093,6 +1103,7 @@ static void StartRow(RowReader * rd, packmat_mat m, uint32_t i)
     rd->m = m;
     rd->i = i;
     rd->shared = packmat_rows_per_word(m.f, m.ncols) > 1;
+    rd->planes = m.f->kind == PACKMAT_GF3;
     rd->w = rd->shared ? 0 : m.w + (size_t)i * packmat_stride(m.f, m.ncols);
     rd->shift = 0;
 }
@@ -1101,6 +1112,15 @@ static uint64_t NextCell(RowReader * rd, uint32_t j)
 {
     if (rd->shared)
         return packmat_mat_get(rd->m, rd->i, j);
+    if (rd->planes) {
+        const unsigned s = rd->shift;
+        const uint64_t x = ((rd->w[0] >> s) & 1) | ((rd->w[1] >> s) & 1) << 1;
+        if (++rd->shift == 64) {
+            rd->shift = 0;
+            rd->w += 2;
+        }
+        return x;
+    }
     const unsigned bits = rd->m.f->bits;
     const uint64_t x =
         bits == 64 ? *rd->w
@@ -1246,14 +1266,15 @@ static int CompareVecs(packmat_mat a, packmat_mat b)
     return la < lb ? -1 : 1;
 }
 
-// Row 0 of m as a vector view; if rows share a word, w receives row 0
-// alone
+// Row 0 of m as a vector view; if rows share a unit, w, room for a unit,
+// receives row 0 alone
 static packmat_mat Row0(packmat_mat m, uint64_t * w)
 {
     if (packmat_rows_per_word(m.f, m.ncols) == 1)
         return packmat_vec_view(m.f, m.w, m.ncols);
-    *w = m.w[0] & (((uint64_t)1 << (m.ncols * m.f->bits)) - 1);
-    return packmat_vec_view(m.f, w, m.ncols);
+    const packmat_mat v = packmat_vec_view(m.f, w, m.ncols);
+    packmat_copy_row_to_vector(v, m, 0);
+    return v;
 }
 
 // Unpack( a ) < Unpack( b ): rows compare as lists, and the matrix with
@@ -1271,8 +1292,8 @@ static Obj FuncPACKMAT_LT_MAT(Obj self, Obj a, Obj b)
     if (ma.nrows == 0 || mb.nrows == 0)
         return ma.nrows < mb.nrows ? True : False;
     if (ma.ncols != mb.ncols) {
-        uint64_t wa, wb;
-        return CompareVecs(Row0(ma, &wa), Row0(mb, &wb)) < 0 ? True : False;
+        uint64_t wa[2], wb[2];
+        return CompareVecs(Row0(ma, wa), Row0(mb, wb)) < 0 ? True : False;
     }
     const uint32_t ra = ma.nrows;
     const uint32_t rb = mb.nrows;

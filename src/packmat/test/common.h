@@ -107,6 +107,14 @@ static const KindModulus NARROW[] = {
 // clang-format on
 static const size_t NUM_NARROW = sizeof(NARROW) / sizeof(NARROW[0]);
 
+// Words of m in the layout of f's kind
+inline std::vector<uint64_t> pack_for(const packmat_field * f,
+                                      const ref::Mat &      m)
+{
+    return f->kind == PACKMAT_GF3 ? ref::pack_planes(m)
+                                  : ref::pack(m, f->bits);
+}
+
 /****************************************************************************
 **
 **  Buffers with guard words on both sides
@@ -274,5 +282,8 @@ void test_wide();
 
 // Defined in test_pk.cc
 void test_pk();
+
+// Defined in test_gf3.cc
+void test_gf3();
 
 #endif    // PACKMAT_TEST_COMMON_H
