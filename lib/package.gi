@@ -286,7 +286,8 @@ end );
 ##  In earlier versions, this function had an argument; now we ignore it.
 ##
 InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
-    local pkgdirs, pkgdir, pkgdirstrs, ignore, name, file, files, record, r;
+    local pkgdirs, pkgdir, pkgdirstrs, ignore, names, name, file, files,
+          record, r;
 
     if IsBound( GAPInfo.PackagesInfoInitialized ) and
        GAPInfo.PackagesInfoInitialized = true then
@@ -360,8 +361,13 @@ InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
       if file <> fail then
         AddPackageInfos( [ [ file, "" ] ], pkgdir, ignore );
       else
+        names:= DirectoryContents( pkgdir );
+        if names = fail then
+          # 'pkgdir' is missing or unreadable
+          continue;
+        fi;
         # Loop over subdirectories of this package directory.
-        for name in Set( DirectoryContents( pkgdir ) ) do
+        for name in Set( names ) do
 
             ## Get all package dirs
             files := FindPackageInfosInSubdirectories( pkgdir, name );

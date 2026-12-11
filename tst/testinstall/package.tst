@@ -1,4 +1,4 @@
-#@local entry,realroot,equ,pair,sml,oldTermEncoding,pkginfo,info,mockpkgpath,old_warning_level,p,n,filename,IsDateFormatValid,loadinfo,eval_loadinfo
+#@local entry,realroot,equ,pair,sml,oldTermEncoding,pkginfo,info,mockpkgpath,old_warning_level,p,n,filename,IsDateFormatValid,loadinfo,eval_loadinfo,pkgdirs,rootpaths,libpkgdirs
 gap> START_TEST("package.tst");
 
 # CompareVersionNumbers( <supplied>, <required>[, \"equal\"] )
@@ -737,6 +737,23 @@ gap> ExtendPackageDirectories( [ mockpkgpath ] );
 gap> Last( GAPInfo.PackagesInfo.mockpkg ).InstallationPath =
 >      GAPInfo.PackagesLoaded.mockpkg[1];
 true
+
+# missing package and root directories are skipped
+gap> pkgdirs:= ShallowCopy( GAPInfo.PackageDirectories );;
+gap> rootpaths:= GAPInfo.RootPaths;;
+gap> libpkgdirs:= DirectoriesLibrary( "pkg" );;
+gap> ExtendPackageDirectories( [ "/nonexistent/pkgdir",
+>        Filename( mockpkgpath, "PackageInfo.g" ) ] );
+gap> ExtendRootDirectories( [ "/nonexistent/rootdir" ] );
+gap> DirectoriesLibrary( "pkg" ) = libpkgdirs;
+true
+gap> TestPackageAvailability( "non-existing-package" );
+fail
+gap> TestPackageAvailability( "mockpkg" );
+true
+gap> GAPInfo.PackageDirectories:= pkgdirs;;
+gap> GAPInfo.RootPaths:= rootpaths;;
+gap> GAPInfo.DirectoriesLibrary:= AtomicRecord( rec() );;
 
 #
 gap> SetPackagePath( "mockpkg", Filename( mockpkgpath, "" ) );
