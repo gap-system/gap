@@ -195,6 +195,9 @@ test_whole(const packmat_field * f, uint32_t nrows, uint32_t ncols)
     packmat_add(vd, vd, vb);
     CHECK(holds(f, d, ref::sum(n, A, B)));
     load(f, d, B);
+    packmat_add(vd, va, vd);
+    CHECK(holds(f, d, ref::sum(n, A, B)));
+    load(f, d, B);
     packmat_sub(vd, va, vd);
     CHECK(holds(f, d, ref::difference(n, A, B)));
     load(f, d, A);

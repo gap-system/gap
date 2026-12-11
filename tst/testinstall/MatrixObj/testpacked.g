@@ -42,6 +42,11 @@ PackedTestDims := function( R )
     # cells of 4 bits: rows share words up to 8 columns
     Append( dims, [ [ 9, 5 ], [ 2, 16 ], [ 2, 32 ], [ 2, 33 ] ] );
   fi;
+  if Size( R ) = 3 then
+    # units of 64 cells: 3 rows a unit up to 21 columns, 2 up to 32
+    Append( dims, [ [ 9, 20 ], [ 7, 21 ], [ 5, 22 ], [ 5, 32 ], [ 3, 33 ],
+                    [ 2, 63 ], [ 2, 64 ], [ 2, 65 ] ] );
+  fi;
   return dims;
 end;
 

@@ -75,10 +75,10 @@ true
 # GF(3) takes two bit planes, 64 entries a unit of two
 # words: 20 x 20 shares units three rows each, 14 words; 33 and 65 columns
 # take one and two units a row
-gap> ForAll( [ GF(3) ], R -> List( [ 20, 33, 65 ], c ->
->      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, R, 20, c ) ) -
->      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, R, 0, 0 ) ) ) =
->      [ 14, 40, 80 ] * 8 );
+gap> List( [ 20, 33, 65 ], c ->
+>      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, GF(3), 20, c ) ) -
+>      MemoryUsage( ZeroMatrix( IsPackedMatrixRep, GF(3), 0, 0 ) ) ) =
+>      [ 14, 40, 80 ] * 8;
 true
 
 # Collections between entry conversions move the bags under construction

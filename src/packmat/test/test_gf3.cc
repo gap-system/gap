@@ -10,8 +10,8 @@
 **  Unit tests of the kind GF3 (gf3.h, gf3.cc) beyond the reference tests
 **  of test_ops.cc and test_echelon.cc: the unit arithmetic on every pair
 **  of cells at every position, operands aliased; every operation of
-**  packmat.h against M8 over GF(3), word for word with the planes of M8's
-**  entries; the hash against its formula.
+**  packmat.h against M8 and M64 over GF(3), word for word with the planes
+**  of M64's entries; the hash against its formula.
 */
 
 #include "common.h"
@@ -100,250 +100,274 @@ void test_unit_arith()
 
 /****************************************************************************
 **
-**  The kind against M8 over GF(3): every operation of packmat.h on both;
-**  the GF3 words must be the planes of M8's entries
+**  The kind against M8 and M64 over GF(3): every operation of packmat.h on
+**  all three; GF3's words must be the planes of M64's entries, and M8's
+**  entries M64's. The checks name the side that differs: the big-endian
+**  emulation runs break M8 and leave M64 correct.
 */
 
-struct Twin {
-    Buf         b3, b8;
-    packmat_mat v3, v8;
+enum { ON_GF3, ON_M8, ON_M64, SIDES };
 
-    Twin(const packmat_field * f3,
-         const packmat_field * f8,
-         const ref::Mat &      m)
-        : b3(packmat_matrix_words(f3, m.nrows, m.ncols)),
-          b8(packmat_matrix_words(f8, m.nrows, m.ncols))
+ref::Mat entries(packmat_mat v)
+{
+    ref::Mat e(v.nrows, v.ncols);
+    for (uint32_t i = 0; i < v.nrows; i++)
+        for (uint32_t j = 0; j < v.ncols; j++)
+            e.at(i, j) = packmat_mat_get(v, i, j);
+    return e;
+}
+
+struct Trio {
+    Buf         b3, b8, b64;
+    packmat_mat v[SIDES];
+
+    Trio(const packmat_field * const * f, const ref::Mat & m)
+        : b3(packmat_matrix_words(f[ON_GF3], m.nrows, m.ncols)),
+          b8(packmat_matrix_words(f[ON_M8], m.nrows, m.ncols)),
+          b64(packmat_matrix_words(f[ON_M64], m.nrows, m.ncols))
     {
-        fill(f3, b3, m);
-        fill(f8, b8, m);
-        v3 = b3.view(f3, m.nrows, m.ncols);
-        v8 = b8.view(f8, m.nrows, m.ncols);
+        for (int k = 0; k < SIDES; k++) {
+            fill(f[k], buf(k), m);
+            v[k] = buf(k).view(f[k], m.nrows, m.ncols);
+        }
     }
 
-    // a garbage-filled pair of the given dimensions
-    Twin(const packmat_field * f3,
-         const packmat_field * f8,
-         uint32_t              nrows,
-         uint32_t              ncols)
-        : b3(packmat_matrix_words(f3, nrows, ncols)),
-          b8(packmat_matrix_words(f8, nrows, ncols))
+    // garbage of the given dimensions
+    Trio(const packmat_field * const * f, uint32_t nrows, uint32_t ncols)
+        : b3(packmat_matrix_words(f[ON_GF3], nrows, ncols)),
+          b8(packmat_matrix_words(f[ON_M8], nrows, ncols)),
+          b64(packmat_matrix_words(f[ON_M64], nrows, ncols))
     {
-        for (size_t k = 0; k < b3.words; k++)
-            b3.data()[k] = rnd();
-        for (size_t k = 0; k < b8.words; k++)
-            b8.data()[k] = rnd();
-        v3 = b3.view(f3, nrows, ncols);
-        v8 = b8.view(f8, nrows, ncols);
+        for (int k = 0; k < SIDES; k++) {
+            Buf & b = buf(k);
+            for (size_t t = 0; t < b.words; t++)
+                b.data()[t] = rnd();
+            v[k] = b.view(f[k], nrows, ncols);
+        }
     }
 
-    bool agree()
+    Buf & buf(int k)
     {
-        ref::Mat e(v8.nrows, v8.ncols);
-        for (uint32_t i = 0; i < v8.nrows; i++)
-            for (uint32_t j = 0; j < v8.ncols; j++)
-                e.at(i, j) = packmat_mat_get(v8, i, j);
-        return b3.same(ref::pack_planes(e)) && b3.guards_ok() &&
-               b8.guards_ok() && packmat_check_invariants(v3);
+        return k == ON_GF3 ? b3 : k == ON_M8 ? b8 : b64;
+    }
+
+    bool gf3_ok()
+    {
+        return b3.same(ref::pack_planes(entries(v[ON_M64]))) &&
+               b3.guards_ok() && b64.guards_ok() &&
+               packmat_check_invariants(v[ON_GF3]);
+    }
+
+    bool m8_ok()
+    {
+        return entries(v[ON_M8]).e == entries(v[ON_M64]).e && b8.guards_ok();
     }
 
   private:
-    Twin(const Twin &);
-    Twin & operator=(const Twin &);
+    Trio(const Trio &);
+    Trio & operator=(const Trio &);
 };
 
-void kind_shape(const packmat_field * f3,
-                const packmat_field * f8,
-                uint32_t              nr,
-                uint32_t              nc)
+// stmt on each side k
+#define EACH(stmt)                                                           \
+    do {                                                                     \
+        for (int k = 0; k < SIDES; k++) {                                    \
+            stmt;                                                            \
+        }                                                                    \
+    } while (0)
+
+#define AGREE(t)                                                             \
+    do {                                                                     \
+        CHECK((t).gf3_ok());                                                 \
+        CHECK((t).m8_ok());                                                  \
+    } while (0)
+
+// The value of e, an expression in the side k, is the same on all sides
+#define SAME(e)                                                              \
+    do {                                                                     \
+        uint64_t x_[SIDES];                                                  \
+        for (int k = 0; k < SIDES; k++)                                      \
+            x_[k] = (uint64_t)(e);                                           \
+        CHECK(x_[ON_GF3] == x_[ON_M64]);                                     \
+        CHECK(x_[ON_M8] == x_[ON_M64]);                                      \
+    } while (0)
+
+void kind_shape(const packmat_field * const * f, uint32_t nr, uint32_t nc)
 {
-    snprintf(where, sizeof(where), "GF3 against M8: %u x %u", nr, nc);
+    snprintf(where, sizeof(where), "GF3 against M8 and M64: %u x %u", nr, nc);
     const uint64_t s = rnd() % 3;
     const ref::Mat A = random_mat(3, nr, nc), B = random_mat(3, nr, nc);
 
     // whole objects
     {
-        Twin a(f3, f8, A), b(f3, f8, B), d(f3, f8, nr, nc);
-        packmat_add(d.v3, a.v3, b.v3);
-        packmat_add(d.v8, a.v8, b.v8);
-        CHECK(d.agree());
-        packmat_sub(d.v3, a.v3, b.v3);
-        packmat_sub(d.v8, a.v8, b.v8);
-        CHECK(d.agree());
-        packmat_neg(d.v3, a.v3);
-        packmat_neg(d.v8, a.v8);
-        CHECK(d.agree());
+        Trio a(f, A), b(f, B), d(f, nr, nc);
+        EACH(packmat_add(d.v[k], a.v[k], b.v[k]));
+        AGREE(d);
+        EACH(packmat_sub(d.v[k], a.v[k], b.v[k]));
+        AGREE(d);
+        EACH(packmat_neg(d.v[k], a.v[k]));
+        AGREE(d);
         for (uint64_t t = 0; t < 3; t++) {
-            packmat_scale(d.v3, a.v3, t);
-            packmat_scale(d.v8, a.v8, t);
-            CHECK(d.agree());
-            packmat_addmul(d.v3, b.v3, t);
-            packmat_addmul(d.v8, b.v8, t);
-            CHECK(d.agree());
+            EACH(packmat_scale(d.v[k], a.v[k], t));
+            AGREE(d);
+            EACH(packmat_addmul(d.v[k], b.v[k], t));
+            AGREE(d);
         }
-        packmat_addmul(a.v3, a.v3, s);
-        packmat_addmul(a.v8, a.v8, s);
-        CHECK(a.agree());
-        packmat_sub(a.v3, a.v3, a.v3);
-        packmat_sub(a.v8, a.v8, a.v8);
-        CHECK(a.agree() && packmat_is_zero(a.v3));
-        CHECK(packmat_weight(b.v3) == packmat_weight(b.v8));
-        CHECK(packmat_distance(d.v3, b.v3) == packmat_distance(d.v8, b.v8));
-        CHECK(packmat_equal(d.v3, b.v3) == packmat_equal(d.v8, b.v8));
-        CHECK(packmat_compare(d.v3, b.v3) == packmat_compare(d.v8, b.v8));
-        CHECK(packmat_is_zero(d.v3) == packmat_is_zero(d.v8));
-        packmat_identity(d.v3);
-        packmat_identity(d.v8);
-        CHECK(d.agree());
-        CHECK(packmat_is_identity(d.v3) == packmat_is_identity(d.v8));
+        EACH(packmat_addmul(a.v[k], a.v[k], s));
+        AGREE(a);
+        EACH(packmat_sub(a.v[k], a.v[k], a.v[k]));
+        AGREE(a);
+        CHECK(packmat_is_zero(a.v[ON_GF3]));
+        SAME(packmat_weight(b.v[k]));
+        SAME(packmat_distance(d.v[k], b.v[k]));
+        SAME(packmat_equal(d.v[k], b.v[k]));
+        SAME(packmat_compare(d.v[k], b.v[k]));
+        SAME(packmat_is_zero(d.v[k]));
+        EACH(packmat_identity(d.v[k]));
+        AGREE(d);
+        SAME(packmat_is_identity(d.v[k]));
     }
 
     // rows, columns, copies
     if (nr > 0 && nc > 0) {
-        Twin           a(f3, f8, A);
+        Trio           a(f, A);
         const uint32_t i = (uint32_t)(rnd() % nr), j = (uint32_t)(rnd() % nr);
         const uint32_t c = (uint32_t)(rnd() % nc), e = (uint32_t)(rnd() % nc);
         for (uint64_t t = 0; t < 3; t++) {
-            packmat_add_rows(a.v3, i, j, t);
-            packmat_add_rows(a.v8, i, j, t);
-            CHECK(a.agree());
-            packmat_add_rows(a.v3, j, j, t);
-            packmat_add_rows(a.v8, j, j, t);
-            CHECK(a.agree());
-            packmat_add_cols(a.v3, c, e, t);
-            packmat_add_cols(a.v8, c, e, t);
-            CHECK(a.agree());
+            EACH(packmat_add_rows(a.v[k], i, j, t));
+            AGREE(a);
+            EACH(packmat_add_rows(a.v[k], j, j, t));
+            AGREE(a);
+            EACH(packmat_add_cols(a.v[k], c, e, t));
+            AGREE(a);
         }
-        packmat_mult_row(a.v3, j, s);
-        packmat_mult_row(a.v8, j, s);
-        CHECK(a.agree());
-        packmat_swap_rows(a.v3, i, j);
-        packmat_swap_rows(a.v8, i, j);
-        CHECK(a.agree());
-        packmat_mult_col(a.v3, e, s);
-        packmat_mult_col(a.v8, e, s);
-        CHECK(a.agree());
-        packmat_swap_cols(a.v3, c, e);
-        packmat_swap_cols(a.v8, c, e);
-        CHECK(a.agree());
-        CHECK(packmat_position_nonzero_in_row(a.v3, i, c) ==
-              packmat_position_nonzero_in_row(a.v8, i, c));
+        EACH(packmat_mult_row(a.v[k], j, s));
+        AGREE(a);
+        EACH(packmat_swap_rows(a.v[k], i, j));
+        AGREE(a);
+        EACH(packmat_mult_col(a.v[k], e, s));
+        AGREE(a);
+        EACH(packmat_swap_cols(a.v[k], c, e));
+        AGREE(a);
+        SAME(packmat_position_nonzero_in_row(a.v[k], i, c));
 
-        Twin t(f3, f8, nc, nr);
-        packmat_transpose(t.v3, a.v3);
-        packmat_transpose(t.v8, a.v8);
-        CHECK(t.agree());
+        Trio t(f, nc, nr);
+        EACH(packmat_transpose(t.v[k], a.v[k]));
+        AGREE(t);
 
         const uint32_t   sr = 1 + (uint32_t)(rnd() % nr);
         const uint32_t   sc = 1 + (uint32_t)(rnd() % nc);
         vector<uint32_t> ri(sr), ci(sc);
-        for (uint32_t k = 0; k < sr; k++)
-            ri[k] = (uint32_t)(rnd() % nr);
-        for (uint32_t k = 0; k < sc; k++)
-            ci[k] = (uint32_t)(rnd() % nc);
-        Twin x(f3, f8, sr, sc);
-        packmat_extract_submatrix(x.v3, a.v3, packmat_indices(&ri[0], sr),
-                                  packmat_indices(&ci[0], sc));
-        packmat_extract_submatrix(x.v8, a.v8, packmat_indices(&ri[0], sr),
-                                  packmat_indices(&ci[0], sc));
-        CHECK(x.agree());
-        Twin           b(f3, f8, B);
+        for (uint32_t q = 0; q < sr; q++)
+            ri[q] = (uint32_t)(rnd() % nr);
+        for (uint32_t q = 0; q < sc; q++)
+            ci[q] = (uint32_t)(rnd() % nc);
+        Trio x(f, sr, sc);
+        EACH(packmat_extract_submatrix(x.v[k], a.v[k],
+                                       packmat_indices(&ri[0], sr),
+                                       packmat_indices(&ci[0], sc)));
+        AGREE(x);
+        Trio           b(f, B);
         const uint32_t off = (uint32_t)(rnd() % (nc - sc + 1));
-        packmat_copy_submatrix(b.v3, x.v3, packmat_range(0, sr),
-                               packmat_range(0, sr), packmat_range(off, sc),
-                               packmat_range(0, sc));
-        packmat_copy_submatrix(b.v8, x.v8, packmat_range(0, sr),
-                               packmat_range(0, sr), packmat_range(off, sc),
-                               packmat_range(0, sc));
-        CHECK(b.agree());
+        EACH(packmat_copy_submatrix(
+            b.v[k], x.v[k], packmat_range(0, sr), packmat_range(0, sr),
+            packmat_range(off, sc), packmat_range(0, sc)));
+        AGREE(b);
 
-        Twin v(f3, f8, 1, nc);
-        packmat_copy_row_to_vector(v.v3, a.v3, i);
-        packmat_copy_row_to_vector(v.v8, a.v8, i);
-        CHECK(v.agree());
-        Twin w(f3, f8, random_mat(3, 1, nc));
-        packmat_vec_addmul(w.v3, v.v3, s, c < e ? c : e, c < e ? e : c);
-        packmat_vec_addmul(w.v8, v.v8, s, c < e ? c : e, c < e ? e : c);
-        CHECK(w.agree());
-        packmat_vec_scale(w.v3, s, c, nc);
-        packmat_vec_scale(w.v8, s, c, nc);
-        CHECK(w.agree());
-        CHECK(packmat_vec_dot(v.v3, w.v3) == packmat_vec_dot(v.v8, w.v8));
-        CHECK(packmat_vec_position_nonzero(w.v3, c) ==
-              packmat_vec_position_nonzero(w.v8, c));
-        CHECK(packmat_vec_position_last_nonzero(w.v3) ==
-              packmat_vec_position_last_nonzero(w.v8));
-        CHECK(packmat_vec_normalize(w.v3) == packmat_vec_normalize(w.v8));
-        CHECK(w.agree());
-        packmat_copy_vector_to_row(a.v3, j, w.v3);
-        packmat_copy_vector_to_row(a.v8, j, w.v8);
-        CHECK(a.agree());
+        Trio v(f, 1, nc);
+        EACH(packmat_copy_row_to_vector(v.v[k], a.v[k], i));
+        AGREE(v);
+        Trio           w(f, random_mat(3, 1, nc));
+        const uint32_t lo = c < e ? c : e, hi = c < e ? e : c;
+        EACH(packmat_vec_addmul(w.v[k], v.v[k], s, lo, hi));
+        AGREE(w);
+        EACH(packmat_vec_scale(w.v[k], s, c, nc));
+        AGREE(w);
+        SAME(packmat_vec_dot(v.v[k], w.v[k]));
+        SAME(packmat_vec_position_nonzero(w.v[k], c));
+        SAME(packmat_vec_position_last_nonzero(w.v[k]));
+        SAME(packmat_vec_normalize(w.v[k]));
+        AGREE(w);
+        EACH(packmat_copy_vector_to_row(a.v[k], j, w.v[k]));
+        AGREE(a);
     }
 
     // products: A B^T, v A, A v; Kronecker of small ones
     {
-        Twin a(f3, f8, A), b(f3, f8, B), bt(f3, f8, nc, nr);
-        packmat_transpose(bt.v3, b.v3);
-        packmat_transpose(bt.v8, b.v8);
-        Twin d(f3, f8, nr, nr);
-        CHECK(mul_checked(d.v3, a.v3, bt.v3, 0, 0) == PACKMAT_OK);
-        CHECK(mul_checked(d.v8, a.v8, bt.v8, 0, 0) == PACKMAT_OK);
-        CHECK(d.agree());
-        Twin v(f3, f8, random_mat(3, 1, nr)), x(f3, f8, 1, nc);
-        CHECK(vec_mul_mat_checked(x.v3, v.v3, a.v3, 0, 0) == PACKMAT_OK);
-        CHECK(vec_mul_mat_checked(x.v8, v.v8, a.v8, 0, 0) == PACKMAT_OK);
-        CHECK(x.agree());
-        Twin w(f3, f8, random_mat(3, 1, nc)), y(f3, f8, 1, nr);
-        CHECK(packmat_mat_mul_vec(y.v3, a.v3, w.v3, 0, 0) == PACKMAT_OK);
-        CHECK(packmat_mat_mul_vec(y.v8, a.v8, w.v8, 0, 0) == PACKMAT_OK);
-        CHECK(y.agree());
+        Trio a(f, A), b(f, B), bt(f, nc, nr);
+        EACH(packmat_transpose(bt.v[k], b.v[k]));
+        Trio d(f, nr, nr);
+        EACH(CHECK(mul_checked(d.v[k], a.v[k], bt.v[k], 0, 0) == PACKMAT_OK));
+        AGREE(d);
+        Trio v(f, random_mat(3, 1, nr)), x(f, 1, nc);
+        EACH(CHECK(vec_mul_mat_checked(x.v[k], v.v[k], a.v[k], 0, 0) ==
+                   PACKMAT_OK));
+        AGREE(x);
+        Trio w(f, random_mat(3, 1, nc)), y(f, 1, nr);
+        EACH(CHECK(packmat_mat_mul_vec(y.v[k], a.v[k], w.v[k], 0, 0) ==
+                   PACKMAT_OK));
+        AGREE(y);
         if (nr <= 5 && nc <= 9) {
-            Twin k(f3, f8, nr * nr, nc * nc);
-            CHECK(packmat_kronecker(k.v3, a.v3, b.v3, 0, 0) == PACKMAT_OK);
-            CHECK(packmat_kronecker(k.v8, a.v8, b.v8, 0, 0) == PACKMAT_OK);
-            CHECK(k.agree());
+            Trio t(f, nr * nr, nc * nc);
+            EACH(CHECK(packmat_kronecker(t.v[k], a.v[k], b.v[k], 0, 0) ==
+                       PACKMAT_OK));
+            AGREE(t);
         }
     }
 
     // elimination, with exact scratch
     {
         const uint32_t   dmin = nr < nc ? nr : nc;
-        Twin             a(f3, f8, A), t(f3, f8, ref::identity(nr, nr));
-        Scratch          s3(packmat_echelon_scratch(f3, nr, nc));
-        Scratch          s8(packmat_echelon_scratch(f8, nr, nc));
-        vector<uint32_t> p3(dmin + 1), p8(dmin + 1);
-        uint32_t         r3 = 0, r8 = 1;
+        Trio             a(f, A), t(f, ref::identity(nr, nr));
         const unsigned   fl = rnd() % 2 ? PACKMAT_ECHELON_REDUCED : 0;
-        CHECK(packmat_echelon(a.v3, &t.v3, fl, &p3[0], &r3, 0, s3.data(), 0,
-                              0) == PACKMAT_OK);
-        CHECK(packmat_echelon(a.v8, &t.v8, fl, &p8[0], &r8, 0, s8.data(), 0,
-                              0) == PACKMAT_OK);
-        CHECK(a.agree() && t.agree() && r3 == r8 && s3.ok() && s8.ok());
-        CHECK(memcmp(&p3[0], &p8[0], r3 * sizeof(uint32_t)) == 0);
-        Twin     c(f3, f8, A);
-        Scratch  k3(packmat_rank_scratch(f3, nr, nc));
-        Scratch  k8(packmat_rank_scratch(f8, nr, nc));
-        uint32_t q3 = 0, q8 = 1;
-        CHECK(packmat_rank(c.v3, &q3, k3.data(), 0, 0) == PACKMAT_OK);
-        CHECK(packmat_rank(c.v8, &q8, k8.data(), 0, 0) == PACKMAT_OK);
-        CHECK(q3 == q8 && q3 == r3 && k3.ok() && k8.ok() && c.agree());
+        vector<uint32_t> piv[SIDES];
+        uint32_t         rank[SIDES];
+        for (int k = 0; k < SIDES; k++) {
+            Scratch sc(packmat_echelon_scratch(f[k], nr, nc));
+            piv[k].assign(dmin + 1, 0);
+            rank[k] = ~0u;
+            CHECK(packmat_echelon(a.v[k], &t.v[k], fl, &piv[k][0], &rank[k],
+                                  0, sc.data(), 0, 0) == PACKMAT_OK &&
+                  sc.ok());
+            piv[k].resize(rank[k] <= dmin ? rank[k] : 0);
+        }
+        AGREE(a);
+        AGREE(t);
+        SAME(rank[k]);
+        CHECK(piv[ON_GF3] == piv[ON_M64]);
+        CHECK(piv[ON_M8] == piv[ON_M64]);
+
+        Trio c(f, A);
+        for (int k = 0; k < SIDES; k++) {
+            Scratch  sc(packmat_rank_scratch(f[k], nr, nc));
+            uint32_t q = ~0u;
+            CHECK(packmat_rank(c.v[k], &q, sc.data(), 0, 0) == PACKMAT_OK &&
+                  q == rank[k] && sc.ok());
+        }
+        AGREE(c);
         if (nr != nc)
             return;
-        Scratch  d3(packmat_determinant_scratch(f3, nr));
-        Scratch  d8(packmat_determinant_scratch(f8, nr));
-        uint64_t det3 = ~0ull, det8 = 0;
-        CHECK(packmat_determinant(c.v3, &det3, d3.data(), 0, 0) ==
-              PACKMAT_OK);
-        CHECK(packmat_determinant(c.v8, &det8, d8.data(), 0, 0) ==
-              PACKMAT_OK);
-        CHECK(det3 == det8 && d3.ok() && d8.ok() && c.agree());
-        Scratch   i3(packmat_inverse_scratch(f3, nr));
-        Scratch   i8(packmat_inverse_scratch(f8, nr));
-        Twin      d(f3, f8, nr, nr);
-        const int st3 = packmat_inverse(d.v3, c.v3, i3.data(), 0, 0);
-        const int st8 = packmat_inverse(d.v8, c.v8, i8.data(), 0, 0);
-        CHECK(st3 == st8 && i3.ok() && i8.ok());
-        CHECK(st3 != PACKMAT_OK || d.agree());
-        CHECK(packmat_check_invariants(d.v3));
+        uint64_t det[SIDES];
+        for (int k = 0; k < SIDES; k++) {
+            Scratch sc(packmat_determinant_scratch(f[k], nr));
+            det[k] = ~0ull;
+            CHECK(packmat_determinant(c.v[k], &det[k], sc.data(), 0, 0) ==
+                      PACKMAT_OK &&
+                  sc.ok());
+        }
+        SAME(det[k]);
+        AGREE(c);
+        Trio d(f, nr, nr);
+        int  st[SIDES];
+        for (int k = 0; k < SIDES; k++) {
+            Scratch sc(packmat_inverse_scratch(f[k], nr));
+            st[k] = packmat_inverse(d.v[k], c.v[k], sc.data(), 0, 0);
+            CHECK(sc.ok());
+        }
+        SAME(st[k]);
+        if (st[ON_M64] == PACKMAT_OK)
+            AGREE(d);
+        CHECK(packmat_check_invariants(d.v[ON_GF3]));
     }
 }
 
@@ -354,14 +378,15 @@ void test_kind()
     const uint32_t rows[] = { 0, 1, 2, 3, 5, 8, 9, 31, 32, 33, 64, 65 };
     const uint32_t cols[] = { 0,  1,  2,  3,  4,  5,  6,  7,  8,   9,
                               21, 22, 31, 32, 33, 63, 64, 65, 127, 129 };
-    Field          F3(PACKMAT_GF3, 3, 1), F8(PACKMAT_M8, 3, 1);
+    Field F3(PACKMAT_GF3, 3, 1), F8(PACKMAT_M8, 3, 1), F64(PACKMAT_M64, 3, 1);
+    const packmat_field * f[SIDES] = { F3.f, F8.f, F64.f };
     for (uint32_t r : rows)
         for (uint32_t c : cols)
-            kind_shape(F3.f, F8.f, r, c);
-    kind_shape(F3.f, F8.f, 100, 300);
-    kind_shape(F3.f, F8.f, 200, 200);
-    kind_shape(F3.f, F8.f, 2, 4500);
-    kind_shape(F3.f, F8.f, 3, 8193);
+            kind_shape(f, r, c);
+    kind_shape(f, 100, 300);
+    kind_shape(f, 200, 200);
+    kind_shape(f, 2, 4500);
+    kind_shape(f, 3, 8193);
 }
 
 /****************************************************************************

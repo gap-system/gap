@@ -413,13 +413,19 @@ static void test_shape(packmat_field * f, uint32_t nrows, uint32_t ncols)
     CHECK(packmat_is_identity(vid) == (nrows == ncols));
     CHECK(packmat_is_zero(vid) == (nrows == 0 || ncols == 0));
 
-    // identity with one entry changed
+    // identity with one entry changed, and with n - 1 at the end of row 0
+    // (GF3's 2 lies in plane 1 only)
     if (nrows == ncols && nrows > 0) {
         const uint32_t i = (uint32_t)(rnd() % nrows);
         const uint32_t j = (uint32_t)(rnd() % ncols);
         const uint64_t x = packmat_mat_get(vid, i, j);
         packmat_mat_set(vid, i, j, x == 0 ? 1 : 0);
         CHECK(!packmat_is_identity(vid));
+        packmat_mat_set(vid, i, j, x);
+        if (ncols > 1) {
+            packmat_mat_set(vid, 0, ncols - 1, n - 1);
+            CHECK(!packmat_is_identity(vid));
+        }
     }
 
     // copy, equal, hash
