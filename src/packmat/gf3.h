@@ -113,6 +113,12 @@ inline uint32_t gf3_digits(const uint64_t * row, uint32_t c, unsigned len)
     return TERNARY[x0 & m] + 2 * (uint32_t)TERNARY[x1 & m];
 }
 
+// gf3.cc: product routes for tests and tuning, if nonzero (not
+// thread-safe): 1 rows, 2 tiny, 3 grease, where the shape allows it; and
+// the greasing plan's rows per table, tables per pass and slice units
+extern uint32_t gf3_mul_route_override;
+extern uint32_t gf3_grease_override[3];
+
 // pkelim.cc: elimination on planes, as pk.h's for PK
 EchelonScratch         gf3_echelon_scratch;
 Echelon                gf3_echelon;

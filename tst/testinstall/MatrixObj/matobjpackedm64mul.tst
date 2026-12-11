@@ -155,6 +155,19 @@ gap> ForAll( [ GF(5), GF(7), GF(251), GF(4093), GF(65521), GF(NextPrimeInt(2^31)
 >             [ [ [ true, 1, true ], 3 ] ];
 >    end );
 true
+
+# GF(3) greases products of rows of more than 32 columns from 24 rows of a
+# on, with tables of at most 256 KiB; smaller ones take none
+gap> P := RandomMatrix( IsPackedMatrixRep, GF(3), 20, 20 );;
+gap> MulAlloc( P, P );
+0
+gap> P := RandomMatrix( IsPackedMatrixRep, GF(3), 3000, 40 );;
+gap> Q := RandomMatrix( IsPackedMatrixRep, GF(3), 40, 124 );;
+gap> want := P * Q;; s := MulAlloc( P, Q );;
+gap> s = 2 * 4 * 81 * 2 * 8 + 8 and Collected( List( [ 1 .. 3 ], i ->
+>      GcInside( QuoInt( s + SIZE_OBJ( want ), 2 ), s, want ) ) ) =
+>    [ [ [ true, 1, true ], 3 ] ];
+true
 #@fi
 
 #

@@ -11,7 +11,8 @@
 **  of test_ops.cc and test_echelon.cc: the unit arithmetic on every pair
 **  of cells at every position, operands aliased; every operation of
 **  packmat.h against M8 and M64 over GF(3), word for word with the planes
-**  of M64's entries; the hash against its formula.
+**  of M64's entries; the hash against its formula; products by every route
+**  and greasing plan; the scratch and routes of elimination and products.
 */
 
 #include "common.h"
@@ -443,6 +444,93 @@ void test_hash()
     }
 }
 
+/****************************************************************************
+**
+**  Products against the cell reference, not M8: every route and greasing
+**  plan, with d garbage, exact scratch and guards; entries all 2 in a third
+**  of the cases, the most cells that add
+*/
+
+bool same_cells(const packmat_field * f, Buf & b, const ref::Mat & m)
+{
+    return b.same(ref::pack_planes(m)) && b.guards_ok() &&
+           packmat_check_invariants(b.view(f, m.nrows, m.ncols));
+}
+
+ref::Mat twos_or_random(uint32_t m, uint32_t n)
+{
+    ref::Mat A = random_mat(3, m, n);
+    if (rnd() % 3 == 0)
+        for (uint64_t & x : A.e)
+            x = 2;
+    return A;
+}
+
+void product_case(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+{
+    snprintf(where, sizeof(where),
+             "GF3 product: %u x %u x %u, route %u, plan %u %u %u", m, k, n,
+             gf3_mul_route_override, gf3_grease_override[0],
+             gf3_grease_override[1], gf3_grease_override[2]);
+    const ref::Mat A = twos_or_random(m, k), B = twos_or_random(k, n);
+    Buf a(packmat_matrix_words(f, m, k)), b(packmat_matrix_words(f, k, n)),
+        d(packmat_matrix_words(f, m, n));
+    fill(f, a, A);
+    fill(f, b, B);
+    for (size_t q = 0; q < d.words; q++)
+        d.data()[q] = rnd();
+    CHECK(mul_checked(d.view(f, m, n), a.view(f, m, k), b.view(f, k, n), 0,
+                      0) == PACKMAT_OK);
+    CHECK(same_cells(f, d, ref::product(3, A, B)));
+    CHECK(same_cells(f, a, A) && same_cells(f, b, B));
+}
+
+void test_products()
+{
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    // the rule's routes: tiny at most 32 columns, greasing from GREASE_MIN
+    // rows of a, rows otherwise
+    const uint32_t dims[] = {
+        1, 2, 3, 5, 15, 16, 17, 31, 32, 33, 64, 65, 100
+    };
+    for (uint32_t m : dims)
+        for (uint32_t k : dims)
+            for (uint32_t n : dims)
+                product_case(f, m, k, n);
+    product_case(f, 300, 301, 302);
+    product_case(f, 7, 9000, 70);
+    product_case(f, 2000, 40, 700);
+    // each route where it takes the shape
+    const uint32_t rdims[] = { 2, 9, 32, 33, 65, 130 };
+    for (unsigned route = 1; route <= 3; route++) {
+        gf3_mul_route_override = route;
+        for (uint32_t m : rdims)
+            for (uint32_t k : rdims)
+                for (uint32_t n : rdims)
+                    product_case(f, m, k, n);
+    }
+    // greasing plans: rows per table, tables per pass, slices of units,
+    // also slices that leave a short last one and tables of one row
+    gf3_mul_route_override = 3;
+    const unsigned plans[][3] = { { 1, 1, 0 }, { 1, 4, 1 }, { 2, 3, 2 },
+                                  { 3, 2, 0 }, { 4, 1, 3 }, { 5, 2, 0 },
+                                  { 6, 1, 1 }, { 6, 4, 0 }, { 5, 3, 5 } };
+    const uint32_t gdims[][3] = { { 40, 33, 33 },   { 100, 100, 100 },
+                                  { 7, 129, 450 },  { 200, 61, 400 },
+                                  { 64, 640, 129 }, { 33, 1000, 65 } };
+    for (const unsigned * q : plans)
+        for (const uint32_t * x : gdims) {
+            gf3_grease_override[0] = q[0];
+            gf3_grease_override[1] = q[1];
+            gf3_grease_override[2] = q[2];
+            product_case(f, x[0], x[1], x[2]);
+        }
+    gf3_grease_override[0] = gf3_grease_override[1] = 0;
+    gf3_grease_override[2] = 0;
+    gf3_mul_route_override = 0;
+}
+
 // Random, but unit lower triangular in the leading min(m, n) square, so
 // that the pivots are the first columns
 ref::Mat leading(uint32_t m, uint32_t n)
@@ -457,22 +545,27 @@ ref::Mat leading(uint32_t m, uint32_t n)
 // The queries ask for no more than inputs whose pivots are the first
 // columns use: such a call writes the last word of its scratch, for rank and
 // determinant (a copy, then tables), the inverse (indices, a copy for rows
-// that share units, then tables) and packmat_echelon
+// that share units, then tables), packmat_echelon and greasing products
 void test_scratch_used()
 {
-    enum { RANK, DET, INV, ECH };
+    enum { RANK, DET, INV, ECH, MUL };
     struct Case {
         int      op;
         uint32_t m, k, n;
     };
     const Case cases[] = {
-        { RANK, 1, 129, 0 },    { RANK, 2, 129, 0 },    { RANK, 10, 300, 0 },
-        { RANK, 1, 100000, 0 }, { RANK, 30000, 20, 0 }, { RANK, 300, 300, 0 },
-        { RANK, 500, 3000, 0 }, { DET, 1, 0, 0 },       { DET, 20, 0, 0 },
-        { DET, 129, 0, 0 },     { DET, 300, 0, 0 },     { INV, 1, 0, 0 },
-        { INV, 20, 0, 0 },      { INV, 32, 0, 0 },      { INV, 33, 0, 0 },
-        { INV, 129, 0, 0 },     { INV, 300, 0, 0 },     { ECH, 1, 129, 0 },
-        { ECH, 300, 129, 0 },   { ECH, 200, 3000, 0 },
+        { RANK, 1, 129, 0 },     { RANK, 2, 129, 0 },
+        { RANK, 10, 300, 0 },    { RANK, 1, 100000, 0 },
+        { RANK, 30000, 20, 0 },  { RANK, 300, 300, 0 },
+        { RANK, 500, 3000, 0 },  { DET, 1, 0, 0 },
+        { DET, 20, 0, 0 },       { DET, 129, 0, 0 },
+        { DET, 300, 0, 0 },      { INV, 1, 0, 0 },
+        { INV, 20, 0, 0 },       { INV, 32, 0, 0 },
+        { INV, 33, 0, 0 },       { INV, 129, 0, 0 },
+        { INV, 300, 0, 0 },      { ECH, 1, 129, 0 },
+        { ECH, 300, 129, 0 },    { ECH, 200, 3000, 0 },
+        { MUL, 24, 33, 33 },     { MUL, 200, 200, 200 },
+        { MUL, 1000, 33, 1100 }, { MUL, 100, 301, 2200 },
     };
     Field                 F(PACKMAT_GF3, 3, 0);
     const packmat_field * f = F.f;
@@ -481,16 +574,21 @@ void test_scratch_used()
                  c.op, c.m, c.k, c.n);
         const bool     square = c.op == DET || c.op == INV;
         const uint32_t ac = square ? c.m : c.k;
-        const ref::Mat A = leading(c.m, ac);
+        const ref::Mat A =
+            c.op == MUL ? random_mat(3, c.m, ac) : leading(c.m, ac);
+        const ref::Mat B = random_mat(3, c.k, c.n);
         Buf            a(packmat_matrix_words(f, c.m, ac)),
-            d(packmat_matrix_words(f, c.m, ac));
+            b(packmat_matrix_words(f, c.k, c.n)),
+            d(packmat_matrix_words(f, c.m, c.op == MUL ? c.n : ac));
         fill(f, a, A);
+        fill(f, b, B);
         const packmat_mat va = a.view(f, c.m, ac);
         const size_t      bytes =
             c.op == RANK  ? packmat_rank_scratch(f, c.m, ac)
                  : c.op == DET ? packmat_determinant_scratch(f, c.m)
                  : c.op == INV ? packmat_inverse_scratch(f, c.m)
-                               : packmat_echelon_scratch(f, c.m, ac);
+                 : c.op == ECH ? packmat_echelon_scratch(f, c.m, ac)
+                               : packmat_mul_scratch(f, c.m, c.k, c.n);
         CHECK(bytes >= 8);
         if (bytes < 8)
             continue;
@@ -506,11 +604,15 @@ void test_scratch_used()
             st = packmat_determinant(va, &det, s.data(), 0, 0);
         else if (c.op == INV)
             st = packmat_inverse(d.view(f, c.m, c.m), va, s.data(), 0, 0);
-        else
+        else if (c.op == ECH)
             st = packmat_echelon(va, 0, 0, 0, &rank, 0, s.data(), 0, 0);
+        else
+            st = packmat_mul(d.view(f, c.m, c.n), va, b.view(f, c.k, c.n),
+                             s.data(), 0, 0);
         memcpy(after, (char *)s.data() + bytes - 8, 8);
         CHECK(st == PACKMAT_OK && s.ok());
-        CHECK(c.op == DET || c.op == INV || rank == (c.m < ac ? c.m : ac));
+        CHECK(c.op == DET || c.op == INV || c.op == MUL ||
+              rank == (c.m < ac ? c.m : ac));
         CHECK(memcmp(before, after, 8) != 0);
     }
 }
@@ -551,6 +653,24 @@ void test_routes()
     CHECK(packmat_inverse_scratch(f, 300) == perm300 + 3 * 27 * 10 * 8);
 }
 
+// Products: greasing from 24 rows of a on, with tables of 3 rows of b
+// below 128 rows and of 4 from there on, 4 tables a pass; tiny and rows
+// take none
+void test_product_routes()
+{
+    snprintf(where, sizeof(where), "GF3 product routes");
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    CHECK(packmat_mul_scratch(f, 1000, 32, 32) == 0);
+    CHECK(packmat_mul_scratch(f, 23, 1000, 1000) == 0);
+    CHECK(packmat_mul_scratch(f, 1000, 1000, 1) == 0);
+    // 16 units a row of b; slices of 32768 / (2 * 4 * e) units
+    CHECK(packmat_mul_scratch(f, 24, 1000, 1000) == 2 * 4 * 27 * 16 * 8);
+    CHECK(packmat_mul_scratch(f, 127, 1000, 1000) == 2 * 4 * 27 * 16 * 8);
+    CHECK(packmat_mul_scratch(f, 128, 1000, 1000) == 2 * 4 * 81 * 16 * 8);
+    CHECK(packmat_mul_scratch(f, 128, 1000, 5000) == 2 * 4 * 81 * 50 * 8);
+}
+
 }    // namespace
 
 void test_gf3()
@@ -558,6 +678,8 @@ void test_gf3()
     test_unit_arith();
     test_kind();
     test_hash();
+    test_products();
     test_scratch_used();
     test_routes();
+    test_product_routes();
 }

@@ -97,6 +97,32 @@ typedef Cells<1> U;    // positions in the unit space: U::row_bit
 
 const uint32_t CPW = Gf3::CPW;
 
+// For rows that share units, ncols <= 32: r = 64 / ncols rows a unit, and
+// ceil(2^64 / r), so that i / r = mulhi(i, that) for i < 2^32
+struct Shares {
+    uint32_t r;
+    uint64_t inv;
+};
+
+const Shares SHARES[33] = {
+#define S(r) { r, ~(uint64_t)0 / r + 1 }
+    { 0, 0 }, S(64), S(32), S(21), S(16), S(12), S(10), S(9), S(8),
+    S(7),     S(6),  S(5),  S(5),  S(4),  S(4),  S(4),  S(4), S(3),
+    S(3),     S(3),  S(3),  S(3),  S(2),  S(2),  S(2),  S(2), S(2),
+    S(2),     S(2),  S(2),  S(2),  S(2),  S(2)
+#undef S
+};
+
+// U::row_bit, without its divisions
+inline uint64_t row_bit(uint32_t ncols, uint32_t i)
+{
+    if (ncols > CPW / 2 || ncols == 0)
+        return (uint64_t)i * layout_stride(CPW, ncols) * 64;
+    const Shares & sh = SHARES[ncols];
+    const uint64_t q = mulhi(i, sh.inv);
+    return q * 64 + (i - q * sh.r) * ncols;
+}
+
 inline size_t units_of(packmat_mat m)
 {
     return (size_t)layout_units(CPW, m.nrows, m.ncols);
@@ -254,7 +280,7 @@ uint64_t gf3_mat_get(const packmat_field *,
                      uint32_t         j)
 {
     PACKMAT_ASSERT(j < ncols);
-    return gf3_get(m, U::row_bit(ncols, i) + j);
+    return gf3_get(m, row_bit(ncols, i) + j);
 }
 
 void gf3_mat_set(const packmat_field * f,
@@ -266,7 +292,7 @@ void gf3_mat_set(const packmat_field * f,
 {
     PACKMAT_ASSERT(j < ncols && x < f->n);
     (void)f;
-    gf3_put(m, U::row_bit(ncols, i) + j, x);
+    gf3_put(m, row_bit(ncols, i) + j, x);
 }
 
 uint64_t gf3_vec_get(const packmat_field *, const uint64_t * v, uint32_t i)
@@ -294,7 +320,7 @@ void gf3_identity(const packmat_field *,
         memset(m, 0, words * sizeof(uint64_t));
     const uint32_t d = nrows < ncols ? nrows : ncols;
     for (uint32_t i = 0; i < d; i++) {
-        const uint64_t ub = U::row_bit(ncols, i) + i;
+        const uint64_t ub = row_bit(ncols, i) + i;
         m[2 * (ub / 64)] |= (uint64_t)1 << (ub % 64);
     }
 }
@@ -445,33 +471,25 @@ uint64_t distance(packmat_mat a, packmat_mat b)
     return n;
 }
 
-// Units [0, units) of a times those of b: the cells with product 1 and 2
-// summed cell by cell into (z0, z1)
-inline void dot_units(uint64_t &       z0,
-                      uint64_t &       z1,
-                      const uint64_t * a,
-                      const uint64_t * b,
-                      size_t           units)
+// The sum of the products of the cells of `units` units of a and b. Where
+// both cells are nonzero, the product is 1 + [the cells differ], and the
+// cells differ iff their planes 0 do.
+inline uint64_t
+dot_units(const uint64_t * a, const uint64_t * b, size_t units)
 {
+    uint64_t c = 0;
     for (size_t k = 0; k < units; k++) {
         const uint64_t a0 = a[2 * k], a1 = a[2 * k + 1];
         const uint64_t b0 = b[2 * k], b1 = b[2 * k + 1];
-        Gf3::add(z0, z1, z0, z1, (a0 & b0) | (a1 & b1),
-                 (a0 & b1) | (a1 & b0));
+        const uint64_t nz = (a0 | a1) & (b0 | b1);
+        c += popcount64(nz) + popcount64(nz & (a0 ^ b0));
     }
-}
-
-// The sum of the cells of (z0, z1)
-inline uint64_t cell_sum(uint64_t z0, uint64_t z1)
-{
-    return (popcount64(z0) + 2 * popcount64(z1)) % 3;
+    return c % 3;
 }
 
 uint64_t dot(packmat_mat a, packmat_mat b)
 {
-    uint64_t z0 = 0, z1 = 0;
-    dot_units(z0, z1, a.w, b.w, units_of(a));
-    return cell_sum(z0, z1);
+    return dot_units(a.w, b.w, units_of(a));
 }
 
 // The first nonzero entry is 1 or 2, its own inverse
@@ -496,7 +514,7 @@ void scale_row(
 {
     if (from >= to || s == 1)
         return;
-    const uint64_t base = U::row_bit(m.ncols, i);
+    const uint64_t base = row_bit(m.ncols, i);
     if (s == 0)
         zero_cells(m.w, base + from, base + to);
     else
@@ -528,7 +546,7 @@ void addmul_row(packmat_mat d,
         return;
     const uint32_t ncols = d.ncols;
     if (layout_rpw(CPW, ncols) > 1) {
-        const uint64_t   db = U::row_bit(ncols, i), ab = U::row_bit(ncols, j);
+        const uint64_t   db = row_bit(ncols, i), ab = row_bit(ncols, j);
         const unsigned   as = (unsigned)(ab % 64), ds = (unsigned)(db % 64);
         const uint64_t   m = bit_range(from, to);
         const uint64_t * au = a.w + 2 * (ab / 64);
@@ -556,13 +574,13 @@ uint32_t position_nonzero_in_row(packmat_mat m, uint32_t i, uint32_t from)
 {
     if (from >= m.ncols)
         return m.ncols;
-    const uint64_t base = U::row_bit(m.ncols, i);
+    const uint64_t base = row_bit(m.ncols, i);
     return (uint32_t)(first_cell(m.w, base + from, base + m.ncols) - base);
 }
 
 uint32_t position_last_nonzero_in_row(packmat_mat m, uint32_t i)
 {
-    const uint64_t base = U::row_bit(m.ncols, i);
+    const uint64_t base = row_bit(m.ncols, i);
     return (uint32_t)(last_cell_end(m.w, base, base + m.ncols) - base);
 }
 
@@ -571,8 +589,8 @@ void swap_rows(packmat_mat m, uint32_t i, uint32_t j)
     if (i == j || m.ncols == 0)
         return;
     if (layout_rpw(CPW, m.ncols) > 1) {
-        const uint64_t bi = U::row_bit(m.ncols, i);
-        const uint64_t bj = U::row_bit(m.ncols, j);
+        const uint64_t bi = row_bit(m.ncols, i);
+        const uint64_t bj = row_bit(m.ncols, j);
         const unsigned si = (unsigned)(bi % 64), sj = (unsigned)(bj % 64);
         const uint64_t mask = bit_range(0, m.ncols);
         for (unsigned q = 0; q < 2; q++) {
@@ -642,8 +660,7 @@ void add_cols(packmat_mat m, uint32_t i, uint32_t j, uint64_t s)
 
 void copy_row(packmat_mat d, uint32_t i, packmat_mat a, uint32_t j)
 {
-    copy_cells(d.w, U::row_bit(d.ncols, i), a.w, U::row_bit(a.ncols, j),
-               a.ncols);
+    copy_cells(d.w, row_bit(d.ncols, i), a.w, row_bit(a.ncols, j), a.ncols);
 }
 
 // A range, or an index list of consecutive values; len > 0
@@ -671,8 +688,8 @@ void copy_submatrix(packmat_mat   d,
     const bool     run = is_run(dcols) && is_run(scols);
     const uint64_t dc = index_at(dcols, 0), sc = index_at(scols, 0);
     for (uint32_t k = 0; k < drows.len; k++) {
-        const uint64_t db = U::row_bit(d.ncols, index_at(drows, k));
-        const uint64_t sb = U::row_bit(a.ncols, index_at(srows, k));
+        const uint64_t db = row_bit(d.ncols, index_at(drows, k));
+        const uint64_t sb = row_bit(a.ncols, index_at(srows, k));
         if (run) {
             copy_cells(d.w, db + dc, a.w, sb + sc, ncols);
             continue;
@@ -822,20 +839,64 @@ void transpose(packmat_mat d, packmat_mat a)
 // stop.
 const size_t CHUNK = 64;
 
+// vec_mul for rows of W units, the sums in registers: each nonzero entry
+// adds its row of b, for entry 2 with the planes swapped under a mask
+template <unsigned W>
+bool vec_mul_units(
+    uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
+{
+    uint64_t     z[2 * W] = {};
+    const size_t vu = gf3_units(k);
+    for (size_t u = 0; u < vu; u++) {
+        const uint64_t v0 = v[2 * u], v1 = v[2 * u + 1];
+        for (uint64_t x = v0 | v1; x; x &= x - 1) {
+            const unsigned   c = ctz64(x);
+            const uint64_t   sgn = 0 - ((v1 >> c) & 1);
+            const uint64_t * row = b.w + 2 * W * (64 * u + c);
+            for (unsigned q = 0; q < W; q++) {
+                uint64_t y0 = row[2 * q], y1 = row[2 * q + 1];
+                negate_where(y0, y1, sgn);
+                Gf3::add(z[2 * q], z[2 * q + 1], z[2 * q], z[2 * q + 1], y0,
+                         y1);
+            }
+            if (p.tick(2 * W))
+                return true;
+        }
+    }
+    for (unsigned q = 0; q < W; q++)
+        Gf3::add(d[2 * q], d[2 * q + 1], d[2 * q], d[2 * q + 1], z[2 * q],
+                 z[2 * q + 1]);
+    return p.tick(2 * (W + vu));
+}
+
 bool vec_mul(
     uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
 {
     const uint32_t n = b.ncols;
     const size_t   vu = gf3_units(k);
-    if (layout_rpw(CPW, n) > 1) {
-        uint64_t z0 = 0, z1 = 0;
-        for (size_t u = 0; u < vu; u++) {
-            const uint64_t v0 = v[2 * u], v1 = v[2 * u + 1];
-            for (uint64_t x = v0 | v1; x; x &= x - 1) {
-                const unsigned c = ctz64(x);
-                uint64_t       y0, y1;
-                shared_row(b, (uint32_t)(64 * u + c), y0, y1);
-                negate_where(y0, y1, 0 - ((v1 >> c) & 1));
+    const uint32_t r = layout_rpw(CPW, n);
+    if (r > 1) {
+        // unit u of b holds rows t0 = u r, ..., t0 + r - 1, whose entries
+        // in v are the bits [t0, t0 + r) of its planes
+        const uint64_t mask = bit_range(0, n);
+        uint64_t       z0 = 0, z1 = 0;
+        for (uint32_t t0 = 0, u = 0; t0 < k; t0 += r, u++) {
+            const uint64_t * vu0 = v + 2 * (t0 / 64);
+            const unsigned   sh = t0 % 64;
+            uint64_t         e0 = vu0[0] >> sh, e1 = vu0[1] >> sh;
+            if (sh + r > 64 && t0 + (64 - sh) < k) {
+                e0 |= vu0[2] << (64 - sh);
+                e1 |= vu0[3] << (64 - sh);
+            }
+            const uint64_t rows = bit_range(0, r);
+            e0 &= rows;
+            e1 &= rows;
+            const uint64_t b0 = b.w[2 * u], b1 = b.w[2 * u + 1];
+            for (uint64_t x = e0 | e1; x; x &= x - 1) {
+                const unsigned l = ctz64(x);
+                uint64_t       y0 = (b0 >> (l * n)) & mask;
+                uint64_t       y1 = (b1 >> (l * n)) & mask;
+                negate_where(y0, y1, 0 - ((e1 >> l) & 1));
                 Gf3::add(z0, z1, z0, z1, y0, y1);
                 if (p.tick(2))
                     return true;
@@ -845,6 +906,18 @@ bool vec_mul(
         return p.tick(2 + 2 * vu);
     }
     const size_t s = layout_stride(CPW, n);
+    switch (s) {
+    case 1:
+        return vec_mul_units<1>(d, v, k, b, p);
+    case 2:
+        return vec_mul_units<2>(d, v, k, b, p);
+    case 3:
+        return vec_mul_units<3>(d, v, k, b, p);
+    case 4:
+        return vec_mul_units<4>(d, v, k, b, p);
+    default:
+        break;
+    }
     for (size_t w0 = 0; w0 < s; w0 += CHUNK) {
         const size_t cw = s - w0 < CHUNK ? s - w0 : CHUNK;
         uint64_t     acc[2][2 * CHUNK];
@@ -868,30 +941,307 @@ bool vec_mul(
     return false;
 }
 
-size_t mul_scratch(const packmat_field *, uint32_t, uint32_t, uint32_t)
+/****************************************************************************
+**
+**  Products whose factors both have at most 32 columns: their rows share
+**  units. A group of g rows of a or d is a unit of g lanes of w =
+**  max(a.ncols, b.ncols) bits, row l in lane l: the storage units of a
+**  factor with w columns, else repacked. Bit t of each lane of a's planes,
+**  spread over the low b.ncols bits of its lane, selects row t of b, copied
+**  into every lane, or its negative, so a unit of d takes a.ncols steps
+**  without branches (GF2's tiny_product on two planes).
+*/
+
+int tiny_product(packmat_mat d, packmat_mat a, packmat_mat b, Poll & p)
 {
-    return 0;
+    const uint32_t k = a.ncols, n = b.ncols;
+    const uint32_t w = k > n ? k : n;
+    const uint32_t g = 64 / w;
+    const uint64_t bmask = bit_range(0, n);
+    // bit 0 of every lane
+    const uint64_t lanes = bit_range(0, g * w) / bit_range(0, w);
+
+    uint64_t    b0[32], b1[32];
+    PlaneReader rb0(b, 0, 0), rb1(b, 1, 0);
+    for (uint32_t t = 0; t < k; t++) {
+        b0[t] = rb0.next() * lanes;
+        b1[t] = rb1.next() * lanes;
+    }
+
+    PlaneReader ra0(a, 0, 0), ra1(a, 1, 0);
+    PlaneWriter wd0(d, 0), wd1(d, 1);
+    size_t      unit = 0;
+    for (uint64_t i0 = 0; i0 < a.nrows; i0 += g, unit++) {
+        const uint64_t left = a.nrows - i0;
+        const uint32_t rows = left < g ? (uint32_t)left : g;
+        uint64_t       x0 = 0, x1 = 0;
+        if (k == w) {
+            x0 = a.w[2 * unit];
+            x1 = a.w[2 * unit + 1];
+        }
+        else
+            for (uint32_t l = 0; l < rows; l++) {
+                x0 |= ra0.next() << (l * w);
+                x1 |= ra1.next() << (l * w);
+            }
+
+        uint64_t z0 = 0, z1 = 0;
+        for (uint32_t t = 0; t < k; t++) {
+            const uint64_t m1 = ((x0 >> t) & lanes) * bmask;
+            const uint64_t m2 = ((x1 >> t) & lanes) * bmask;
+            Gf3::add(z0, z1, z0, z1, (m1 & b0[t]) | (m2 & b1[t]),
+                     (m1 & b1[t]) | (m2 & b0[t]));
+        }
+
+        if (n == w) {
+            d.w[2 * unit] = z0;
+            d.w[2 * unit + 1] = z1;
+        }
+        else
+            for (uint32_t l = 0; l < rows; l++) {
+                wd0.put((z0 >> (l * w)) & bmask);
+                wd1.put((z1 >> (l * w)) & bmask);
+            }
+        // a unit a step, and repacked rows
+        if (p.tick(2 * (1 + k + (k == n ? 0 : rows)))) {
+            zero(d);
+            return PACKMAT_INTERRUPTED;
+        }
+    }
+    wd0.flush();
+    wd1.flush();
+    return PACKMAT_OK;
+}
+
+/****************************************************************************
+**
+**  Products by greasing: rows of a and b at units. For each group of l
+**  rows of b, a table of their 3^l combinations, each entry one addition
+**  from an earlier one; each row of d adds the entries that its cells of a
+**  select, g tables per pass over the rows of d. Columns go by slices of
+**  units, so that the tables fit in GREASE_WORDS of scratch. Ticks: the
+**  words of the tables built, then per row of a its words added, or 1.
+*/
+
+}    // namespace
+
+uint32_t gf3_mul_route_override = 0;
+uint32_t gf3_grease_override[3] = { 0, 0, 0 };
+
+namespace {
+
+const size_t   GREASE_WORDS = ((size_t)256 << 10) / sizeof(uint64_t);
+const unsigned GREASE_L_MAX = 6;
+const unsigned GREASE_G_MAX = 4;
+
+struct GreasePlan {
+    unsigned l, g;     // rows of b per table, tables per pass
+    uint32_t e;        // 3^l
+    size_t   slice;    // units of a table entry
+};
+
+// Measured on munk (WP19): tables of 3 rows of b, 4 from 128 rows of a on;
+// 4 tables a pass
+GreasePlan grease_plan(uint32_t m, uint32_t k, uint32_t n)
+{
+    GreasePlan g;
+    g.l = m >= 128 ? 4 : 3;
+    if (g.l > k)
+        g.l = k;
+    if (gf3_grease_override[0])
+        g.l = gf3_grease_override[0] < GREASE_L_MAX ? gf3_grease_override[0]
+                                                    : GREASE_L_MAX;
+    g.e = 1;
+    for (unsigned t = 0; t < g.l; t++)
+        g.e *= 3;
+    const uint32_t groups = (k + g.l - 1) / g.l;
+    const uint32_t o = gf3_grease_override[1];
+    g.g = o ? (o < GREASE_G_MAX ? o : GREASE_G_MAX) : 4;
+    // tables of entries of a unit at least
+    while (g.g > 1 && (g.g > groups || 2 * (size_t)g.g * g.e > GREASE_WORDS))
+        g.g--;
+    const size_t width = layout_stride(CPW, n);
+    g.slice = GREASE_WORDS / (2 * (size_t)g.g * g.e);
+    if (gf3_grease_override[2] && gf3_grease_override[2] < g.slice)
+        g.slice = gf3_grease_override[2];
+    if (g.slice > width)
+        g.slice = width;
+    return g;
+}
+
+size_t grease_scratch(uint32_t m, uint32_t k, uint32_t n)
+{
+    const GreasePlan g = grease_plan(m, k, n);
+    return 2 * (size_t)g.g * g.e * g.slice * sizeof(uint64_t);
+}
+
+// Table T of the combinations of the `len` rows of b from row r on, units
+// [o, o + w)
+inline void grease_table(uint64_t *  T,
+                         packmat_mat b,
+                         size_t      sb,
+                         uint32_t    r,
+                         unsigned    len,
+                         size_t      o,
+                         size_t      w)
+{
+    memset(T, 0, 2 * w * sizeof(uint64_t));
+    for (uint32_t y = 0, base = 1; y < len; y++, base *= 3) {
+        const uint64_t * row = b.w + (size_t)(r + y) * sb + 2 * o;
+        for (uint32_t x = base; x < 3 * base; x++)
+            Gf3::add_units(T + (size_t)x * 2 * w,
+                           T + (size_t)(x - base) * 2 * w, row, w);
+    }
+}
+
+// Rows of d, units [o, o + w), += the entries of G tables at T[t] that the
+// cells [c[t], c[t] + len[t]) of each row of a select
+template <unsigned G>
+bool grease_rows(packmat_mat        d,
+                 packmat_mat        a,
+                 size_t             sd,
+                 size_t             sa,
+                 uint64_t * const * T,
+                 const uint32_t *   c,
+                 const unsigned *   len,
+                 size_t             o,
+                 size_t             w,
+                 Poll &             pp)
+{
+    Poll p = pp;
+    for (uint32_t i = 0; i < a.nrows; i++) {
+        const uint64_t * ai = a.w + (size_t)i * sa;
+        const uint64_t * s[G];
+        bool             any = false;
+        for (unsigned t = 0; t < G; t++) {
+            const uint32_t x = gf3_digits(ai, c[t], len[t]);
+            any = any || x != 0;
+            s[t] = T[t] + (size_t)x * 2 * w;
+        }
+        if (!any) {
+            if (p.tick(1)) {
+                pp = p;
+                return true;
+            }
+            continue;
+        }
+        uint64_t * di = d.w + (size_t)i * sd + 2 * o;
+        for (size_t q = 0; q < 2 * w; q += 2) {
+            uint64_t y0 = di[q], y1 = di[q + 1];
+            for (unsigned t = 0; t < G; t++)
+                Gf3::add(y0, y1, y0, y1, s[t][q], s[t][q + 1]);
+            di[q] = y0;
+            di[q + 1] = y1;
+        }
+        if (p.tick(2 * (uint64_t)G * w)) {
+            pp = p;
+            return true;
+        }
+    }
+    pp = p;
+    return false;
+}
+
+bool grease_pass(unsigned           cnt,
+                 packmat_mat        d,
+                 packmat_mat        a,
+                 size_t             sd,
+                 size_t             sa,
+                 uint64_t * const * T,
+                 const uint32_t *   c,
+                 const unsigned *   len,
+                 size_t             o,
+                 size_t             w,
+                 Poll &             p)
+{
+    switch (cnt) {
+    case 1:
+        return grease_rows<1>(d, a, sd, sa, T, c, len, o, w, p);
+    case 2:
+        return grease_rows<2>(d, a, sd, sa, T, c, len, o, w, p);
+    case 3:
+        return grease_rows<3>(d, a, sd, sa, T, c, len, o, w, p);
+    default:
+        return grease_rows<4>(d, a, sd, sa, T, c, len, o, w, p);
+    }
+}
+
+int grease_product(
+    packmat_mat d, packmat_mat a, packmat_mat b, void * scratch, Poll & p)
+{
+    const uint32_t   m = a.nrows, k = a.ncols, n = b.ncols;
+    const GreasePlan g = grease_plan(m, k, n);
+    const size_t     sa = 2 * layout_stride(CPW, k);
+    const size_t     sb = 2 * layout_stride(CPW, n), sd = sb;
+    const size_t     width = sb / 2;
+    const uint32_t   groups = (k + g.l - 1) / g.l;
+    uint64_t * const tab = static_cast<uint64_t *>(scratch);
+    for (size_t o = 0; o < width; o += g.slice) {
+        const size_t w = width - o < g.slice ? width - o : g.slice;
+        for (uint32_t g0 = 0; g0 < groups; g0 += g.g) {
+            const unsigned cnt = groups - g0 < g.g ? groups - g0 : g.g;
+            uint64_t *     T[GREASE_G_MAX];
+            uint32_t       c[GREASE_G_MAX];
+            unsigned       len[GREASE_G_MAX];
+            uint64_t       built = 0;
+            for (unsigned t = 0; t < cnt; t++) {
+                c[t] = (g0 + t) * g.l;
+                len[t] = k - c[t] < g.l ? k - c[t] : g.l;
+                T[t] = tab + (size_t)t * g.e * 2 * w;
+                grease_table(T[t], b, sb, c[t], len[t], o, w);
+                built += (uint64_t)g.e * 2 * w;
+            }
+            if (p.tick(built))
+                return PACKMAT_INTERRUPTED;
+            if (grease_pass(cnt, d, a, sd, sa, T, c, len, o, w, p))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+    return PACKMAT_OK;
+}
+
+/****************************************************************************
+**
+**  Routes by shape (gf3_mul_route): tiny for factors of at most 32
+**  columns and more than one row of a; greasing for rows of a and b at
+**  units from GREASE_MIN rows of a on (munk, WP19); else row by row as v *
+**  b.
+*/
+
+enum Route { ROUTE_RULE, ROUTE_ROWS, ROUTE_TINY, ROUTE_GREASE };
+
+const uint32_t GREASE_MIN = 24;
+
+Route gf3_mul_route(uint32_t m, uint32_t k, uint32_t n)
+{
+    const bool  tiny = m > 1 && k <= CPW / 2 && n <= CPW / 2;
+    const bool  grease = k > CPW / 2 && n > CPW / 2;
+    const Route o = (Route)gf3_mul_route_override;
+    if ((o == ROUTE_TINY && tiny) || (o == ROUTE_GREASE && grease) ||
+        o == ROUTE_ROWS)
+        return o;
+    if (tiny)
+        return ROUTE_TINY;
+    if (grease && m >= GREASE_MIN)
+        return ROUTE_GREASE;
+    return ROUTE_ROWS;
+}
+
+size_t mul_scratch(const packmat_field *, uint32_t m, uint32_t k, uint32_t n)
+{
+    if (m == 0 || k == 0 || n == 0 || gf3_mul_route(m, k, n) != ROUTE_GREASE)
+        return 0;
+    return grease_scratch(m, k, n);
 }
 
 // Row by row as v * b; a row of a or d that shares a unit is a unit of its
 // own here
-int product(packmat_mat d,
-            packmat_mat a,
-            packmat_mat b,
-            void *,
-            packmat_poll poll,
-            void *       data)
+int rows_product(packmat_mat d, packmat_mat a, packmat_mat b, Poll & p)
 {
-    zero(d);
-    Poll p(poll, data);
-    if (p.tick(num_words(d)))
-        return PACKMAT_INTERRUPTED;
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
-    if (m == 0 || k == 0 || n == 0)
-        return PACKMAT_OK;
-    const bool   ashared = layout_rpw(CPW, k) > 1;
-    const bool   dshared = layout_rpw(CPW, n) > 1;
-    const size_t sa = 2 * layout_stride(CPW, k),
+    const bool     ashared = layout_rpw(CPW, k) > 1;
+    const bool     dshared = layout_rpw(CPW, n) > 1;
+    const size_t   sa = 2 * layout_stride(CPW, k),
                  sd = 2 * layout_stride(CPW, n);
     for (uint32_t i = 0; i < m; i++) {
         uint64_t         ai[2], di[2] = { 0, 0 };
@@ -913,6 +1263,30 @@ int product(packmat_mat d,
     return PACKMAT_OK;
 }
 
+int product(packmat_mat  d,
+            packmat_mat  a,
+            packmat_mat  b,
+            void *       scratch,
+            packmat_poll poll,
+            void *       data)
+{
+    zero(d);
+    Poll p(poll, data);
+    if (p.tick(num_words(d)))
+        return PACKMAT_INTERRUPTED;
+    const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
+    if (m == 0 || k == 0 || n == 0)
+        return PACKMAT_OK;
+    switch (gf3_mul_route(m, k, n)) {
+    case ROUTE_TINY:
+        return tiny_product(d, a, b, p);
+    case ROUTE_GREASE:
+        return grease_product(d, a, b, scratch, p);
+    default:
+        return rows_product(d, a, b, p);
+    }
+}
+
 // d[i] = row i of m times v; the 64 entries of a unit of d are stored at
 // once. Ticks 1 + the words of each row.
 int mat_mul_vec(packmat_mat  d,
@@ -928,21 +1302,45 @@ int mat_mul_vec(packmat_mat  d,
     const uint32_t nc = m.ncols, nr = m.nrows;
     if (nc == 0)
         return PACKMAT_OK;
-    const bool   shared = layout_rpw(CPW, nc) > 1;
-    const size_t s = shared ? 1 : layout_stride(CPW, nc);
+    const uint32_t r = layout_rpw(CPW, nc);
+    if (r > 1) {
+        // row l of unit u of m, i = u r + l, against v's only unit
+        const uint64_t mask = bit_range(0, nc);
+        const uint64_t v0 = v.w[0], vn = v.w[0] | v.w[1];
+        uint64_t       w0 = 0, w1 = 0;
+        for (uint32_t i0 = 0, u = 0; i0 < nr; i0 += r, u++) {
+            const uint64_t a0 = m.w[2 * u], a1 = m.w[2 * u + 1];
+            for (uint32_t l = 0; l < r && i0 + l < nr; l++) {
+                const uint32_t i = i0 + l;
+                const uint64_t r0 = (a0 >> (l * nc)) & mask;
+                const uint64_t r1 = (a1 >> (l * nc)) & mask;
+                const uint64_t nz = (r0 | r1) & vn;
+                const uint64_t x =
+                    (popcount64(nz) + popcount64(nz & (r0 ^ v0))) % 3;
+                w0 |= (x & 1) << (i % 64);
+                w1 |= (x >> 1) << (i % 64);
+                if (i % 64 == 63) {
+                    d.w[2 * (i / 64)] = w0;
+                    d.w[2 * (i / 64) + 1] = w1;
+                    w0 = w1 = 0;
+                }
+                // a stop leaves d's unit as it was, also a valid object
+                if (p.tick(3))
+                    return PACKMAT_INTERRUPTED;
+            }
+        }
+        if (nr % 64) {
+            d.w[2 * (nr / 64)] = w0;
+            d.w[2 * (nr / 64) + 1] = w1;
+        }
+        return PACKMAT_OK;
+    }
+    const size_t s = layout_stride(CPW, nc);
     for (uint32_t i0 = 0; i0 < nr; i0 += 64) {
         const uint32_t i1 = nr - i0 < 64 ? nr : i0 + 64;
         uint64_t       w0 = 0, w1 = 0;
         for (uint32_t i = i0; i < i1; i++) {
-            uint64_t z0 = 0, z1 = 0;
-            if (shared) {
-                uint64_t r[2];
-                shared_row(m, i, r[0], r[1]);
-                dot_units(z0, z1, r, v.w, 1);
-            }
-            else
-                dot_units(z0, z1, m.w + 2 * (size_t)i * s, v.w, s);
-            const uint64_t x = cell_sum(z0, z1);
+            const uint64_t x = dot_units(m.w + 2 * (size_t)i * s, v.w, s);
             w0 |= (x & 1) << (i - i0);
             w1 |= (x >> 1) << (i - i0);
             // a stop leaves d's unit as it was, also a valid object
