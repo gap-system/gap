@@ -3056,8 +3056,8 @@ Char * SyAbsolutePath(const Char * path, Char * buf)
     // a leading ~ stands for a home directory
     BOOL isAbsolute = path[0] == '/' || path[0] == '~';
 #ifdef SYS_IS_WINDOWS
-    // drive letter, as in C:/
-    isAbsolute = isAbsolute || (path[0] && path[1] == ':');
+    // drive letter, as in C:/, or a backslash, as in \\server\share
+    isAbsolute = isAbsolute || path[0] == '\\' || (path[0] && path[1] == ':');
 #endif
     if (isAbsolute) {
         if (gap_strlcpy(buf, path, GAP_PATH_MAX) >= GAP_PATH_MAX) {
@@ -3069,10 +3069,8 @@ Char * SyAbsolutePath(const Char * path, Char * buf)
 
     if (!getcwd(buf, GAP_PATH_MAX))
         return NULL;
-#ifdef SYS_IS_WINDOWS
-    for (char * p = buf; *p; p++)
-        if (*p == '\\')
-            *p = '/';
+#ifdef SYS_IS_MINGW
+    SyWinConvertBackslashes(buf);
 #endif
     if (buf[strlen(buf) - 1] != '/')
         gap_strlcat(buf, "/", GAP_PATH_MAX);

@@ -311,6 +311,14 @@ gap> GAP_abspath("./a/b") = Concatenation(cwd, "a/b");
 true
 gap> GAP_abspath("") = cwd;
 true
+#@if ARCH_IS_WINDOWS()
+gap> GAP_abspath("C:/a");
+"C:/a"
+gap> GAP_abspath("\\\\server\\share");
+"\\\\server\\share"
+gap> GAP_abspath("\\a");
+"\\a"
+#@fi
 
 #
 # READ_EVAL_COMMANDS
