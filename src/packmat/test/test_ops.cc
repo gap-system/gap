@@ -750,7 +750,7 @@ nonzero_mat(uint64_t n, uint32_t nrows, uint32_t ncols, bool odd_zero = false)
 }
 
 // With `nonzero`, the factors have no zero entry; with `odd_zero` also, but
-// the odd rows of the first are zero
+// the odd rows of the first are zero; with `zero_a` the first is zero
 static void test_interrupt(const packmat_field * f,
                            int                   op,
                            uint32_t              ar,
@@ -759,14 +759,16 @@ static void test_interrupt(const packmat_field * f,
                            uint32_t              bc,
                            unsigned              want_polls = 0,
                            bool                  nonzero = false,
-                           bool                  odd_zero = false)
+                           bool                  odd_zero = false,
+                           bool                  zero_a = false)
 {
     snprintf(where, sizeof(where),
              "interrupt: kind %u, n = %llu, op %d, %u x %u, %u x %u", f->kind,
              (unsigned long long)f->n, op, ar, ac, br, bc);
     const uint64_t n = f->n;
-    const ref::Mat A = nonzero ? nonzero_mat(n, ar, ac, odd_zero)
-                               : random_mat(n, ar, ac),
+    const ref::Mat A = zero_a    ? ref::Mat(ar, ac)
+                       : nonzero ? nonzero_mat(n, ar, ac, odd_zero)
+                                 : random_mat(n, ar, ac),
                    B = nonzero ? nonzero_mat(n, br, bc)
                                : random_mat(n, br, bc);
     Buf               a(words(f, ar, ac)), b(words(f, br, bc));
@@ -1059,6 +1061,129 @@ static void test_pk_polls()
     }
 }
 
+static uint64_t gf3_cell_units(uint32_t cells)
+{
+    return cells / 64 + (cells % 64 != 0);
+}
+
+// The words of an m x n GF3 matrix
+static uint64_t gf3_mat_words(uint32_t m, uint32_t n)
+{
+    return n > 0 && n <= 32 ? 2 * (((uint64_t)m + 64 / n - 1) / (64 / n))
+                            : 2 * (uint64_t)m * gf3_cell_units(n);
+}
+
+// v * M by vec_mul, v of k entries, or zero, M of n columns, into q
+static void
+gf3_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, bool zero)
+{
+    const uint32_t entries = zero ? 0 : k;
+    const uint64_t scan = 2 * gf3_cell_units(k);
+    if (n <= 32) {
+        for (uint32_t t = 0; t < entries; t++)
+            q.tick(2);
+        q.tick(2 + scan);
+        return;
+    }
+    const uint64_t s = gf3_cell_units(n);
+    for (uint64_t w0 = 0; w0 < s; w0 += 64) {
+        const uint64_t cw = s - w0 < 64 ? s - w0 : 64;
+        for (uint32_t t = 0; t < entries; t++)
+            q.tick(2 * cw);
+        q.tick(2 * cw + scan);
+    }
+}
+
+// m x k times k x n, row by row; `zero_a` as for test_interrupt
+static unsigned gf3_mul_polls(uint32_t m,
+                              uint32_t k,
+                              uint32_t n,
+                              bool     odd_zero = false,
+                              bool     zero_a = false)
+{
+    PollModel q = { 0, 0 };
+    q.tick(gf3_mat_words(m, n));
+    if (m == 0 || k == 0 || n == 0)
+        return q.polls;
+    for (uint32_t i = 0; i < m; i++)
+        gf3_vec_mul_ticks(q, k, n, zero_a || (odd_zero && i % 2));
+    return q.polls;
+}
+
+// M * v, M m x k
+static unsigned gf3_mat_mul_vec_polls(uint32_t m, uint32_t k)
+{
+    PollModel q = { 0, 0 };
+    q.tick(gf3_mat_words(1, m));
+    if (k == 0)
+        return q.polls;
+    for (uint32_t i = 0; i < m; i++)
+        q.tick(1 + 2 * (k <= 32 ? 1 : gf3_cell_units(k)));
+    return q.polls;
+}
+
+// The Kronecker product of a, ma x na, by b, mb x nb
+static unsigned gf3_kron_polls(
+    uint32_t ma, uint32_t na, uint32_t mb, uint32_t nb, bool odd_zero = false)
+{
+    PollModel q = { 0, 0 };
+    q.tick(gf3_mat_words(ma * mb, na * nb));
+    for (uint32_t i = 0; i < ma; i++) {
+        if (!(odd_zero && i % 2))
+            for (uint64_t t = 0; t < (uint64_t)na * mb; t++)
+                q.tick(2 * (1 + nb / 64));
+        q.tick(2 * (1 + na / 64));
+    }
+    return q.polls;
+}
+
+// The polls of GF3 products, against the models above, with a stop at
+// every poll
+static void test_gf3_polls()
+{
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    // v * M on rows that share units, of one unit and more, over chunks
+    const uint32_t vm[][2] = { { 200000, 5 },
+                               { 200000, 32 },
+                               { 100000, 33 },
+                               { 20000, 256 },
+                               { 3000, 5000 } };
+    for (const uint32_t * x : vm)
+        test_interrupt(f, VEC_MUL_MAT, 1, x[0], x[0], x[1],
+                       gf3_mul_polls(1, x[0], x[1]), true);
+    test_interrupt(f, MUL, 2, 30000, 30000, 200, gf3_mul_polls(2, 30000, 200),
+                   true);
+    test_interrupt(f, MUL, 4, 2000, 2000, 2000, gf3_mul_polls(4, 2000, 2000),
+                   true);
+    // zero rows of a: the scan of v, all of the work if a is zero
+    test_interrupt(f, MUL, 23, 3000, 3000, 200,
+                   gf3_mul_polls(23, 3000, 200, true), true, true);
+    test_interrupt(f, MUL, 3000, 20000, 20000, 1,
+                   gf3_mul_polls(3000, 20000, 1, false, true), true, false,
+                   true);
+    // d's unit in v * M on rows that share units, a third of the work at k
+    // = 1, and zeroing d, all of it at k = 0 (one tick, one poll)
+    test_interrupt(f, MUL, 100000, 1, 1, 3, gf3_mul_polls(100000, 1, 3),
+                   true);
+    test_interrupt(f, MUL, 2000, 0, 0, 2000, gf3_mul_polls(2000, 0, 2000),
+                   true);
+    // M * v, rows that share units and not
+    test_interrupt(f, MAT_MUL_VEC, 100000, 20, 1, 20,
+                   gf3_mat_mul_vec_polls(100000, 20), true);
+    test_interrupt(f, MAT_MUL_VEC, 30000, 200, 1, 200,
+                   gf3_mat_mul_vec_polls(30000, 200), true);
+    test_interrupt(f, MAT_MUL_VEC, 4, 1 << 20, 1, 1 << 20,
+                   gf3_mat_mul_vec_polls(4, 1 << 20), true);
+    // Kronecker: block rows of one unit and more, zero rows of a
+    test_interrupt(f, KRONECKER, 200, 100, 3, 200,
+                   gf3_kron_polls(200, 100, 3, 200), true);
+    test_interrupt(f, KRONECKER, 64, 64, 64, 3, gf3_kron_polls(64, 64, 64, 3),
+                   true);
+    test_interrupt(f, KRONECKER, 300, 300, 2, 70,
+                   gf3_kron_polls(300, 300, 2, 70, true), true, true);
+}
+
 // The polls of blocked M8 and M16 products at this build's panel and tile
 // edges, against lane_mul_polls
 static void test_lane_polls()
@@ -1195,7 +1320,8 @@ static void test_interrupts()
     }
     test_pk_polls();
 
-    // GF3: products by rows on planes, v * M by sums in chunks of 64 units
+    // GF3: products by rows on planes, v * M by sums in chunks of 64 units;
+    // their poll counts are pinned by test_gf3_polls
     {
         Field F(PACKMAT_GF3, 3, 0);
         test_interrupt(F.f, MUL, 200, 200, 200, 200);
@@ -1205,6 +1331,7 @@ static void test_interrupts()
         test_interrupt(F.f, MAT_MUL_VEC, 100000, 20, 1, 20);
         test_interrupt(F.f, KRONECKER, 64, 64, 64, 3);
     }
+    test_gf3_polls();
 
     // ticks that the shapes above do not show: the pair sums of row blocks
     // (9 polls without them), and zeroing d (2 without it)

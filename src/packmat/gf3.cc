@@ -815,8 +815,9 @@ void transpose(packmat_mat d, packmat_mat a)
 // The rows of d += v * b, d the units of a row of b, or of one unit if
 // b's rows share units; v of k cells. Sums the rows with entry 1 and those
 // with entry 2 apart, by chunks of CHUNK units, so that the sign needs no
-// branch. Ticks the words of each row added, and those of d. True if the
-// caller must stop.
+// branch. Ticks words: those of each row added, and per chunk those of d
+// and of v, whose scan is the work of a zero v. True if the caller must
+// stop.
 const size_t CHUNK = 64;
 
 bool vec_mul(
@@ -834,12 +835,12 @@ bool vec_mul(
                 shared_row(b, (uint32_t)(64 * u + c), y0, y1);
                 negate_where(y0, y1, 0 - ((v1 >> c) & 1));
                 Gf3::add(z0, z1, z0, z1, y0, y1);
-                if (p.tick(1))
+                if (p.tick(2))
                     return true;
             }
         }
         Gf3::add(d[0], d[1], d[0], d[1], z0, z1);
-        return p.tick(2);
+        return p.tick(2 + 2 * vu);
     }
     const size_t s = layout_stride(CPW, n);
     for (size_t w0 = 0; w0 < s; w0 += CHUNK) {
@@ -859,7 +860,7 @@ bool vec_mul(
         }
         Gf3::sub_units(acc[0], acc[0], acc[1], cw);
         Gf3::add_units(d + 2 * w0, d + 2 * w0, acc[0], cw);
-        if (p.tick(2 * cw))
+        if (p.tick(2 * (cw + vu)))
             return true;
     }
     return false;
@@ -953,8 +954,8 @@ int mat_mul_vec(packmat_mat  d,
 }
 
 // Each nonzero a[i,j] gives a block of b.nrows times b.ncols cells: copies
-// of the rows of b, negated for a[i,j] = 2. Polls count the zeroing of d,
-// the scan of each row of a and every row of a block.
+// of the rows of b, negated for a[i,j] = 2. Ticks the words of d, of the
+// scan of each row of a and of every row of a block.
 int kronecker(packmat_mat  d,
               packmat_mat  a,
               packmat_mat  b,
@@ -966,7 +967,7 @@ int kronecker(packmat_mat  d,
     if (p.tick(num_words(d)))
         return PACKMAT_INTERRUPTED;
     const uint64_t len = b.ncols;
-    const uint64_t scan = 1 + (uint64_t)a.ncols / 64;
+    const uint64_t scan = 2 * (1 + (uint64_t)a.ncols / 64);
     bool           stop = false;
     RowWalk<1>     ra(a.ncols, 0);
     for (uint32_t i = 0; i < a.nrows && !stop; i++, ra.next()) {
@@ -980,7 +981,7 @@ int kronecker(packmat_mat  d,
                 copy_cells(d.w, db, b.w, rb.bit, len);
                 if (x == 2)
                     neg_cells(d.w, db, db + len);
-                if (p.tick(1 + len / 64)) {
+                if (p.tick(2 * (1 + len / 64))) {
                     stop = true;
                     return;
                 }
