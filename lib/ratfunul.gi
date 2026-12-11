@@ -1310,21 +1310,8 @@ end);
 
 #############################################################################
 ##
-#M  PrintObj( <uni-laurent> )
+#M  String( <uni-laurent> )
 ##
-##  This method is installed for all  rational functions because it  does not
-##  matter if one is  in a 'RationalFunctionsFamily',  a 'LaurentPolynomials-
-##  Family', or a 'UnivariatePolynomialsFamily'.
-##
-InstallMethod( PrintObj,"laurent polynomial",true,[IsLaurentPolynomial],0,
-function( f )
-local c;
-  c:=CoefficientsOfLaurentPolynomial(f);
-  Print(StringUnivariateLaurent(FamilyObj(f),
-    c[1],c[2],
-    IndeterminateNumberOfLaurentPolynomial(f)));
-end);
-
 InstallMethod( String,"laurent polynomial",true,[IsLaurentPolynomial],0,
 function( f )
 local c;
@@ -1371,22 +1358,6 @@ InstallOtherMethod( UnivariateRationalFunctionByCoefficients,
 function( fam, nc,dc, val )
     return UnivariateRationalFunctionByCoefficients( fam, nc,dc, val, 1 );
 end );
-
-InstallMethod( PrintObj,"univar",true,[IsUnivariateRationalFunction],0,
-function( f )
-local fam,ind,nv,dv;
-  fam := FamilyObj(f);
-  ind := IndeterminateNumberOfLaurentPolynomial(f);
-  f   := CoefficientsOfUnivariateRationalFunction(f);
-  if f[3]>=0 then
-    nv:=f[3];
-    dv:=0;
-  else
-    nv:=0;
-    dv:=-f[3];
-  fi;
-  Print("(",StringUnivariateLaurent(fam,f[1],nv,ind),")/(",StringUnivariateLaurent(fam,f[2],dv,ind),")");
-end);
 
 InstallMethod( String,"univar",true,[IsUnivariateRationalFunction],0,
 function( f )
