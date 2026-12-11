@@ -1610,6 +1610,8 @@ void test_pk_poll_literals()
                 Buf         l(words(f, c.nr, c.nr)), u(words(f, c.nr, c.nr));
                 packmat_mat vl = l.view(f, c.nr, c.nr),
                             vu = u.view(f, c.nr, c.nr);
+                packmat_zero(vl);
+                packmat_zero(vu);
                 for (uint32_t i = 0; i < c.nr; i++)
                     for (uint32_t j = 0; j < c.nr; j++) {
                         const uint64_t x = packmat_mat_get(va, i, j);
