@@ -7,17 +7,19 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Elimination of the kind PK on its words, with Four Russians tables:
-**  packmat_echelon for rows that start at units, and rank, determinant and
-**  inverse, which copy rows that share units (at most 8 columns) into rows
-**  of a unit each. packmat_echelon on shared rows takes echelon.cc's code;
-**  rank, determinant and inverse of rows of at most 4 words go row by row
-**  (Narrow), the inverse of 65 to 175 rows through M8 cells.
+**  Elimination of the kinds PK and GF3 on their words, with Four Russians
+**  tables: packmat_echelon for rows that start at units, and rank,
+**  determinant and inverse, which copy rows that share units (PK: at most 8
+**  columns, GF3: 32) into rows of a unit each. packmat_echelon on shared
+**  rows takes echelon.cc's code; rank, determinant and inverse of narrow
+**  rows go row by row (Narrow), PK's inverse of 65 to 175 rows through M8
+**  cells.
 **
-**  The algorithm is written over the seams of a kind (PkSeams): the cells
-**  of a row, the word arithmetic of rows and table entries, and the layout
-**  of rows and copies. A unit is PK's word; ranges of words in a row start
-**  and end at units.
+**  The algorithm is written once, over the seams of a kind (PkSeams,
+**  Gf3Seams): the cells of a row, the word arithmetic of rows and table
+**  entries, and the layout of rows and copies. A unit is a word for PK and
+**  a pair of plane words for GF3; ranges of words in a row start and end
+**  at units.
 **
 **  A block holds the pivots of up to g l consecutive columns c0, c0 + 1, ....
 **  The block's pivot rows so far are reduced among themselves: 1 at their own
@@ -53,6 +55,7 @@
 **  the inverse, at once.
 */
 
+#include "gf3.h"
 #include "pk.h"
 
 namespace packmat {
@@ -303,6 +306,207 @@ struct PkSeams {
                        unsigned              k)
     {
         d[k] = Pk::add(g, d[k], a[k]);
+    }
+};
+
+/****************************************************************************
+**
+**  The seams of GF3: units of 64 cells on two plane words
+*/
+
+struct Gf3Seams {
+    typedef uint64_t Scalar;    // 1 or 2
+
+    static const uint32_t CPW = Gf3::CPW;
+    static const unsigned UNIT = 2;
+    static const unsigned MULTIPLES = 3;
+
+    // Measured on munk (WP19): more pivot rows per table and more tables
+    // per block than PK, as planes add cheaply; the inverse, whose blocks
+    // update all rows, takes one table a block below 300 rows
+    static unsigned table_bits(uint64_t, uint64_t rows)
+    {
+        return rows < 20 ? 1 : rows < 100 ? 2 : rows < 450 ? 3 : 4;
+    }
+
+    static unsigned tables(uint64_t rows, bool inverse)
+    {
+        return inverse && rows < 300 ? 1 : 3;
+    }
+
+    // Rows of one unit take the narrow code below 56 rows, the inverse
+    // below 48
+    static bool narrow(size_t s, uint64_t rows, bool inverse)
+    {
+        return s <= 2 && rows < (inverse ? 48u : 56u);
+    }
+
+    static uint64_t cell(const uint64_t * row, uint32_t j)
+    {
+        return gf3_get(row, j);
+    }
+
+    static void set_cell(uint64_t * row, uint32_t j, uint64_t x)
+    {
+        gf3_put(row, j, x);
+    }
+
+    static uint32_t
+    digits(uint64_t, const uint64_t * row, uint32_t c, unsigned len)
+    {
+        return gf3_digits(row, c, len);
+    }
+
+    static size_t row_words(uint32_t ncols)
+    {
+        return 2 * gf3_units(ncols);
+    }
+
+    static size_t word_of(uint32_t c)
+    {
+        return 2 * (size_t)(c / CPW);
+    }
+
+    static size_t span_words(uint64_t cols)
+    {
+        return 2 * (size_t)((cols + 62) / CPW + 1);
+    }
+
+    static size_t whole(size_t n)
+    {
+        return n & ~(size_t)1;
+    }
+
+    static bool copy_rows(Rows d, packmat_mat a, Poll & p)
+    {
+        const uint32_t nc = a.ncols, r = layout_rpw(CPW, nc);
+        if (r > 1) {
+            const uint64_t mask = bit_range(0, nc);
+            for (uint32_t i = 0; i < a.nrows; i++) {
+                const uint64_t * u = a.w + 2 * (size_t)(i / r);
+                const unsigned   sh = i % r * nc;
+                d.w[2 * (size_t)i] = (u[0] >> sh) & mask;
+                d.w[2 * (size_t)i + 1] = (u[1] >> sh) & mask;
+            }
+        }
+        else if (a.nrows > 0 && d.s > 0) {
+            memcpy(d.w, a.w, (size_t)a.nrows * d.s * sizeof(uint64_t));
+        }
+        return p.tick((uint64_t)a.nrows * d.s);
+    }
+
+    static void store_rows(packmat_mat dst, Rows s)
+    {
+        const uint32_t nc = dst.ncols, r = layout_rpw(CPW, nc);
+        if (r == 1) {
+            if (dst.nrows > 0 && s.s > 0)
+                memcpy(dst.w, s.w,
+                       (size_t)dst.nrows * s.s * sizeof(uint64_t));
+            return;
+        }
+        const size_t units = (size_t)layout_units(CPW, dst.nrows, nc);
+        memset(dst.w, 0, 2 * units * sizeof(uint64_t));
+        for (uint32_t i = 0; i < dst.nrows; i++) {
+            uint64_t *     u = dst.w + 2 * (size_t)(i / r);
+            const unsigned sh = i % r * nc;
+            u[0] |= s.w[2 * (size_t)i] << sh;
+            u[1] |= s.w[2 * (size_t)i + 1] << sh;
+        }
+    }
+
+    static Scalar scalar(const packmat_field &, uint64_t s)
+    {
+        return s;
+    }
+
+    // d += c a, or d = c d, on n words; short rows inline
+    static void addmul_words(const packmat_field &,
+                             uint64_t *       d,
+                             const uint64_t * a,
+                             size_t           n,
+                             Scalar           c)
+    {
+        if (n > 8) {
+            Gf3::addmul_units(d, a, n / 2, c);
+            return;
+        }
+        const unsigned q = c == 2;    // -a: a's planes swapped
+        for (size_t k = 0; k < n; k += 2)
+            Gf3::add(d[k], d[k + 1], d[k], d[k + 1], a[k + q], a[k + 1 - q]);
+    }
+
+    static void
+    mul_words(const packmat_field &, uint64_t * d, size_t n, Scalar c)
+    {
+        if (c != 2)
+            return;
+        for (size_t k = 0; k < n; k += 2) {
+            const uint64_t x = d[k];
+            d[k] = d[k + 1];
+            d[k + 1] = x;
+        }
+    }
+
+    static bool excess(uint64_t)
+    {
+        return false;
+    }
+
+    static void table_zero(uint64_t * T, size_t n, bool)
+    {
+        memset(T, 0, n * sizeof(uint64_t));
+    }
+
+    static void table_entry(const packmat_field &,
+                            uint64_t *       d,
+                            const uint64_t * s,
+                            const uint64_t * row,
+                            size_t           n,
+                            bool)
+    {
+        Gf3::sub_units(d, s, row, n / 2);
+    }
+
+    template <unsigned G, bool>
+    static void add_entries(const packmat_field &,
+                            uint64_t *               d,
+                            const uint64_t * const * s,
+                            size_t                   n)
+    {
+        for (size_t k = 0; k < n; k += 2) {
+            uint64_t w0 = d[k], w1 = d[k + 1];
+            for (unsigned y = 0; y < G; y++)
+                Gf3::add(w0, w1, w0, w1, s[y][k], s[y][k + 1]);
+            d[k] = w0;
+            d[k + 1] = w1;
+        }
+    }
+
+    static void
+    mul_at(const packmat_field &, uint64_t * d, unsigned k, Scalar s)
+    {
+        if (s != 2)
+            return;
+        const uint64_t x = d[k];
+        d[k] = d[k + 1];
+        d[k + 1] = x;
+    }
+
+    static void sub_at(const packmat_field &,
+                       uint64_t *       d,
+                       const uint64_t * a,
+                       const uint64_t * b,
+                       unsigned         k)
+    {
+        Gf3::add(d[k], d[k + 1], a[k], a[k + 1], b[k + 1], b[k]);
+    }
+
+    static void add_at(const packmat_field &,
+                       uint64_t *       d,
+                       const uint64_t * a,
+                       unsigned         k)
+    {
+        Gf3::add(d[k], d[k + 1], d[k], d[k + 1], a[k], a[k + 1]);
     }
 };
 
@@ -1209,6 +1413,26 @@ int pk_echelon(packmat_mat   m,
                             data);
 }
 
+size_t
+gf3_echelon_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    return echelon_scratch<Gf3Seams>(f, nrows, ncols);
+}
+
+int gf3_echelon(packmat_mat   m,
+                packmat_mat * t,
+                unsigned      flags,
+                uint32_t *    pivots,
+                uint32_t *    rank,
+                uint64_t *    det,
+                void *        scratch,
+                packmat_poll  poll,
+                void *        data)
+{
+    return echelon<Gf3Seams>(m, t, flags, pivots, rank, det, scratch, poll,
+                             data);
+}
+
 namespace {
 
 /****************************************************************************
@@ -1309,6 +1533,12 @@ int pk_inverse(packmat_mat  dst,
 const WholeElim pk_whole_elim = {
     rank_scratch<PkSeams>, rank<PkSeams>,      determinant_scratch<PkSeams>,
     determinant<PkSeams>,  pk_inverse_scratch, pk_inverse
+};
+
+const WholeElim gf3_whole_elim = {
+    rank_scratch<Gf3Seams>,        rank<Gf3Seams>,
+    determinant_scratch<Gf3Seams>, determinant<Gf3Seams>,
+    inverse_scratch<Gf3Seams>,     inverse<Gf3Seams>
 };
 
 }    // namespace packmat

@@ -17,6 +17,8 @@
 
 #include "common.h"
 
+#include <stdlib.h>
+
 #include "../ops.h"
 #include "../pk.h"
 
@@ -1440,6 +1442,8 @@ void test_scratch_bounds()
                 size_t copy = packmat_matrix_words(F.f, r, c) * 8;
                 if (q.kind == PACKMAT_PK)
                     copy = (size_t)r * ((c + 15) / 16) * 8;
+                if (q.kind == PACKMAT_GF3)
+                    copy = (size_t)r * 2 * ((c + 63) / 64) * 8;
                 CHECK(packmat_echelon_scratch(F.f, r, c) <= most);
                 CHECK(packmat_rank_scratch(F.f, r, c) <= copy + most);
                 CHECK(packmat_rank_scratch(F.f, r, c) >= copy);
@@ -1448,7 +1452,9 @@ void test_scratch_bounds()
                 CHECK(packmat_determinant_scratch(F.f, r) <= copy + most);
                 const size_t perm = ((size_t)r * 4 + 7) / 8 * 8;
                 const size_t ic =
-                    q.kind == PACKMAT_PK && r <= 8 ? (size_t)r * 8 : 0;
+                    q.kind == PACKMAT_PK && r <= 8     ? (size_t)r * 8
+                    : q.kind == PACKMAT_GF3 && r <= 32 ? (size_t)r * 16
+                                                       : 0;
                 CHECK(packmat_inverse_scratch(F.f, r) <= perm + ic + most);
             }
     }
@@ -1507,19 +1513,43 @@ unsigned pk_table_bits(uint64_t p, uint64_t rows)
     return rows < 40 ? 1 : rows < 2000 ? 2 : 3;
 }
 
-// Polls of packmat_rank over PK on [D; 0], D = diag(1 + c mod (p - 1)) of
-// nc columns, nr >= nc rows, from the ticks of pkelim.cc: the copy; per
-// pivot its search (1 row), its scaling unless d = 1, and in the narrow
-// code its table and 1 for each row below; per block of the tables code
-// its tables and 1 for each row below in each slice, the window's last
-unsigned pk_diag_rank_polls(uint64_t p, uint32_t nr, uint32_t nc)
+// Pivot rows per table of the GF3 elimination, by the rows to update
+unsigned gf3_table_bits(uint64_t, uint64_t rows)
 {
-    const uint64_t s = (nc + 15) / 16;
+    return rows < 20 ? 1 : rows < 100 ? 2 : rows < 450 ? 3 : 4;
+}
+
+// The kind's parameters of pkelim.cc for rank: cells per unit, words per
+// unit, tables per block, the most words and rows the narrow code takes,
+// pivot rows per table
+struct ElimKind {
+    uint64_t p;
+    uint32_t cpw, unit, tables;
+    uint64_t narrow_words, narrow_rows;
+    unsigned (*bits)(uint64_t p, uint64_t rows);
+};
+
+ElimKind pk_kind(uint64_t p)
+{
+    return ElimKind{ p, 16, 1, 2, 4, ~0ull, pk_table_bits };
+}
+
+const ElimKind GF3_KIND = { 3, 64, 2, 3, 2, 56, gf3_table_bits };
+
+// Polls of packmat_rank over PK or GF3 on [D; 0], D = diag(1 + c mod (p -
+// 1)) of nc columns, nr >= nc rows, from the ticks of pkelim.cc: the copy;
+// per pivot its search (1 row), its scaling unless d = 1, and in the
+// narrow code its table and 1 for each row below; per block of the tables
+// code its tables and 1 for each row below in each slice, the window's last
+unsigned diag_rank_polls(const ElimKind & K, uint32_t nr, uint32_t nc)
+{
+    const uint64_t p = K.p;
+    const uint64_t s = K.unit * ((nc + K.cpw - 1) / K.cpw);
     PollCount      q = { 0, 0 };
     q.tick(nr * s);
-    if (s <= 4) {
+    if (s <= K.narrow_words && nr < K.narrow_rows) {
         for (uint32_t c = 0; c < nc; c++) {
-            const uint64_t lo = c / 16;
+            const uint64_t lo = K.unit * (c / K.cpw);
             q.tick(1);
             if (c % (p - 1) != 0)
                 q.tick(s - lo);
@@ -1528,17 +1558,18 @@ unsigned pk_diag_rank_polls(uint64_t p, uint32_t nr, uint32_t nc)
         }
         return q.polls;
     }
-    const unsigned L = pk_table_bits(p, nr), g = 2;
+    const unsigned L = K.bits(p, nr), g = K.tables;
     uint64_t       pL = 1;
     for (unsigned t = 0; t < L; t++)
         pL *= p;
     const uint64_t most = (256 << 10) / 8, e = g * pL;
-    const uint64_t tab = e * s <= most ? e * s : most / e * e;
+    const uint64_t tab =
+        e * s <= most ? e * s : most / e / K.unit * K.unit * e;
     for (uint32_t c0 = 0; c0 < nc;) {
-        unsigned l = pk_table_bits(p, nr - c0);
+        unsigned l = K.bits(p, nr - c0);
         l = l < L ? l : L;
         const uint32_t b = nc - c0 < g * l ? nc - c0 : g * l;
-        const uint64_t lo = c0 / 16;
+        const uint64_t lo = K.unit * (c0 / K.cpw);
         for (uint32_t x = 0; x < b; x++) {
             q.tick(1);
             if ((c0 + x) % (p - 1) != 0)
@@ -1547,7 +1578,8 @@ unsigned pk_diag_rank_polls(uint64_t p, uint32_t nr, uint32_t nc)
         uint64_t pl = 1;
         for (unsigned t = 0; t < l; t++)
             pl *= p;
-        const uint64_t cnt = (b + l - 1) / l, sl = tab / (cnt * pl);
+        const uint64_t cnt = (b + l - 1) / l;
+        const uint64_t sl = tab / (cnt * pl) / K.unit * K.unit;
         const uint64_t ww = s - lo < sl ? s - lo : sl;
         // the slices after the window, then the window
         for (uint64_t o = lo + ww; o < s; o += sl) {
@@ -1686,8 +1718,127 @@ void test_pk_sparse_polls()
             CHECK(packmat_rank(va, &rank, s.data(), count_poll, &pl) ==
                   PACKMAT_OK);
             CHECK(rank == nc && s.ok());
-            CHECK(pl.calls == pk_diag_rank_polls(p, nr, nc));
+            CHECK(pl.calls == diag_rank_polls(pk_kind(p), nr, nc));
         }
+    }
+}
+
+// Poll counts of the GF3 elimination on fixed inputs: the tables on rows
+// that share units, of one unit and of more, the narrow code on many rows
+// of one unit (by pk_elim_override), the inverse, packmat_echelon with a
+// transformation; then a stop at the first poll, which for copies of 2^16
+// words or more is the copy's
+void test_gf3_poll_literals()
+{
+    struct Case {
+        int      op;
+        uint32_t nr, nc, rank;
+        unsigned polls;
+        bool     narrow;
+    };
+    const Case cases[] = {
+        { RANK, 40000, 20, 0, 7, false },
+        { RANK, 40000, 64, 0, 66, true },
+        { RANK, 300, 300, 200, 1, false },
+        { DETERMINANT, 600, 600, 0, 13, false },
+        { INVERSE, 299, 299, 0, 4, false },
+        { INVERSE, 1500, 1500, 0, 438, false },
+        { ECHELON, 200, 300, 0, 3, false },
+        { ECHELON, 300, 200, 150, 3, false },
+        { RANK, 70000, 20, 0, 11, false },
+        { RANK, 33000, 65, 0, 35, false },
+        { DETERMINANT, 1500, 1500, 0, 159, false },
+    };
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    for (const Case & c : cases) {
+        snprintf(where, sizeof(where),
+                 "GF3 poll literals: op %d, %u x %u, rank %u, narrow %d",
+                 c.op, c.nr, c.nc, c.rank, c.narrow);
+        packmat::pk_elim_override[2] = c.narrow ? 3 : 0;
+        Buf a(words(f, c.nr, c.nc)),
+            m(c.op == ECHELON ? words(f, c.nr, c.nc) : 0),
+            t(c.op == ECHELON || c.op == INVERSE ? words(f, c.nr, c.nr) : 0);
+        const packmat_mat va = a.view(f, c.nr, c.nc);
+        pk_fixed(va, 19 + c.nr + c.nc, c.rank);
+        if (c.op == INVERSE) {
+            Buf         l(words(f, c.nr, c.nr)), u(words(f, c.nr, c.nr));
+            packmat_mat vl = l.view(f, c.nr, c.nr),
+                        vu = u.view(f, c.nr, c.nr);
+            packmat_zero(vl);
+            packmat_zero(vu);
+            for (uint32_t i = 0; i < c.nr; i++)
+                for (uint32_t j = 0; j < c.nr; j++) {
+                    const uint64_t x = packmat_mat_get(va, i, j);
+                    packmat_mat_set(vl, i, j, i == j ? 1 : i > j ? x : 0);
+                    packmat_mat_set(vu, i, j, i == j ? 1 : i < j ? x : 0);
+                }
+            CHECK(mul_checked(va, vl, vu, 0, 0) == PACKMAT_OK);
+        }
+        size_t bytes =
+            c.op == RANK          ? packmat_rank_scratch(f, c.nr, c.nc)
+            : c.op == DETERMINANT ? packmat_determinant_scratch(f, c.nr)
+            : c.op == INVERSE     ? packmat_inverse_scratch(f, c.nr)
+                                  : packmat_echelon_scratch(f, c.nr, c.nc);
+        for (unsigned stop = 0; stop < 2; stop++) {
+            Scratch  s(bytes);
+            Poller   pl = { 0, stop };
+            uint32_t rank = 0;
+            uint64_t det = 0;
+            int      st;
+            if (c.op == RANK)
+                st = packmat_rank(va, &rank, s.data(), count_poll, &pl);
+            else if (c.op == DETERMINANT)
+                st = packmat_determinant(va, &det, s.data(), count_poll, &pl);
+            else if (c.op == INVERSE)
+                st = packmat_inverse(t.view(f, c.nr, c.nr), va, s.data(),
+                                     count_poll, &pl);
+            else {
+                packmat_mat vm = m.view(f, c.nr, c.nc),
+                            vt = t.view(f, c.nr, c.nr);
+                packmat_copy(vm, va);
+                packmat_identity(vt);
+                st = packmat_echelon(vm, &vt, PACKMAT_ECHELON_REDUCED, 0,
+                                     &rank, 0, s.data(), count_poll, &pl);
+            }
+            CHECK(s.ok());
+            if (stop == 0) {
+                CHECK(st == PACKMAT_OK);
+                if (getenv("GF3_POLLS"))
+                    fprintf(stderr, "%s: %u polls\n", where, pl.calls);
+                CHECK(pl.calls == c.polls);
+            }
+            else
+                CHECK(st == PACKMAT_INTERRUPTED && pl.calls == 1);
+        }
+    }
+    packmat::pk_elim_override[2] = 0;
+}
+
+// The same for GF3: the narrow code on 55 rows of one unit, the tables on
+// 56; then one slice and several
+void test_gf3_sparse_polls()
+{
+    const uint32_t        shapes[][2] = { { 55, 50 },    { 56, 50 },
+                                          { 20000, 64 }, { 20000, 129 },
+                                          { 4000, 600 }, { 2500, 2200 } };
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    for (const uint32_t * x : shapes) {
+        const uint32_t nr = x[0], nc = x[1];
+        snprintf(where, sizeof(where), "GF3 sparse polls: %u x %u", nr, nc);
+        Buf               a(words(f, nr, nc));
+        const packmat_mat va = a.view(f, nr, nc);
+        packmat_zero(va);
+        for (uint32_t c = 0; c < nc; c++)
+            packmat_mat_set(va, c, c, 1 + c % 2);
+        Scratch  s(packmat_rank_scratch(f, nr, nc));
+        Poller   pl = { 0, 0 };
+        uint32_t rank = 0;
+        CHECK(packmat_rank(va, &rank, s.data(), count_poll, &pl) ==
+              PACKMAT_OK);
+        CHECK(rank == nc && s.ok());
+        CHECK(pl.calls == diag_rank_polls(GF3_KIND, nr, nc));
     }
 }
 
@@ -1696,6 +1847,8 @@ void test_echelon()
     test_prime_flag();
     test_pk_poll_literals();
     test_pk_sparse_polls();
+    test_gf3_sparse_polls();
+    test_gf3_poll_literals();
     test_scratch_bounds();
 
     // GF2: rows per word change at ncols 21/22 and 32/33
@@ -1812,7 +1965,29 @@ void test_echelon()
             test_interrupt(F.f, op,
                            op == RANK || op == DETERMINANT ? 600 : 300, true);
         test_interrupt(F.f, ECHELON, 600, true, 20);
+        test_interrupt(F.f, RANK, 600, true, 20);
         test_poll_counts(F.f, 600, true);
+        // tables of 1 to 6 pivot rows, 1 to 4 a block
+        const unsigned plans[][2] = { { 1, 1 }, { 1, 4 }, { 2, 3 },
+                                      { 3, 2 }, { 4, 1 }, { 6, 4 } };
+        const uint32_t dims[] = { 1, 8, 33, 65, 129, 140 };
+        for (const unsigned * q : plans) {
+            packmat::pk_elim_override[0] = q[0];
+            packmat::pk_elim_override[1] = q[1];
+            test_shapes(F.f, dims, 6, dims, 6);
+            test_interrupt(F.f, ECHELON, 300, true);
+            test_interrupt(F.f, INVERSE, 300, true);
+        }
+        packmat::pk_elim_override[0] = packmat::pk_elim_override[1] = 0;
+        // rows of up to 8 words by the narrow code, and none
+        const uint32_t wide[] = { 33, 64, 65, 129, 200, 256 };
+        for (uint32_t o : { 9u, 1u }) {
+            packmat::pk_elim_override[2] = o;
+            test_shapes(F.f, wide, 6, wide, 6);
+            for (int op = RANK; op <= INVERSE; op++)
+                test_interrupt(F.f, op, 600, true);
+        }
+        packmat::pk_elim_override[2] = 0;
     }
 
     Field G(PACKMAT_GF2, 2, 0), M(PACKMAT_M64, (1ull << 61) - 1, 0),

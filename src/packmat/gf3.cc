@@ -1024,10 +1024,10 @@ const Ops gf3_ops = { add,
                       product,
                       mat_mul_vec,
                       kronecker,
-                      generic_echelon_scratch,
-                      generic_echelon,
+                      gf3_echelon_scratch,
+                      gf3_echelon,
                       generic_invert_scratch,
                       generic_invert,
-                      0 };
+                      &gf3_whole_elim };
 
 }    // namespace packmat

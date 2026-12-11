@@ -452,9 +452,10 @@ int packmat_kronecker(packmat_mat  dst,
 **  builds assert it. The routines poll as the products do and return
 **  PACKMAT_INTERRUPTED if asked to stop. Scratch, of the size the queries
 **  give: for packmat_echelon at most 256 KiB; for packmat_rank and
-**  packmat_determinant a copy of the matrix plus at most 256 KiB (PK copies
-**  rows that share words into a word each); for packmat_inverse room for n
-**  indices plus at most 256 KiB (PK adds a copy of n words if n <= 8).
+**  packmat_determinant a copy of the matrix plus at most 256 KiB (PK and
+**  GF3 copy rows that share units into a unit each); for packmat_inverse
+**  room for n indices plus at most 256 KiB (PK adds a copy of n words if
+**  n <= 8, GF3 one of n units if n <= 32).
 */
 
 // Flags of packmat_echelon

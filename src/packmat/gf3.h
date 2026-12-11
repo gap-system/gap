@@ -87,6 +87,37 @@ inline size_t gf3_units(uint32_t cells)
     return cells / 64 + (cells % 64 != 0);
 }
 
+// TERNARY[x] for x < 64: the bits of x as digits in base 3, so that cells
+// whose planes hold bits x0 and x1 are the digits of TERNARY[x0] + 2
+// TERNARY[x1]
+const uint16_t TERNARY[64] = {
+    0,   1,   3,   4,   9,   10,  12,  13,  27,  28,  30,  31,  36,
+    37,  39,  40,  81,  82,  84,  85,  90,  91,  93,  94,  108, 109,
+    111, 112, 117, 118, 120, 121, 243, 244, 246, 247, 252, 253, 255,
+    256, 270, 271, 273, 274, 279, 280, 282, 283, 324, 325, 327, 328,
+    333, 334, 336, 337, 351, 352, 354, 355, 360, 361, 363, 364
+};
+
+// The cells [c, c + len) of a row that starts a unit, len <= 6, as digits of
+// a number in base 3, cell c the lowest
+inline uint32_t gf3_digits(const uint64_t * row, uint32_t c, unsigned len)
+{
+    const uint64_t * u = row + 2 * (size_t)(c / 64);
+    const unsigned   sh = c % 64;
+    uint64_t         x0 = u[0] >> sh, x1 = u[1] >> sh;
+    if (sh + len > 64) {
+        x0 |= u[2] << (64 - sh);
+        x1 |= u[3] << (64 - sh);
+    }
+    const uint64_t m = ((uint64_t)1 << len) - 1;
+    return TERNARY[x0 & m] + 2 * (uint32_t)TERNARY[x1 & m];
+}
+
+// pkelim.cc: elimination on planes, as pk.h's for PK
+EchelonScratch         gf3_echelon_scratch;
+Echelon                gf3_echelon;
+extern const WholeElim gf3_whole_elim;
+
 }    // namespace packmat
 
 #endif    // PACKMAT_GF3_H

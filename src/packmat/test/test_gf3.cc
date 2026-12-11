@@ -443,6 +443,114 @@ void test_hash()
     }
 }
 
+// Random, but unit lower triangular in the leading min(m, n) square, so
+// that the pivots are the first columns
+ref::Mat leading(uint32_t m, uint32_t n)
+{
+    ref::Mat A = random_mat(3, m, n);
+    for (uint32_t i = 0; i < m && i < n; i++)
+        for (uint32_t j = i; j < m && j < n; j++)
+            A.at(i, j) = i == j;
+    return A;
+}
+
+// The queries ask for no more than inputs whose pivots are the first
+// columns use: such a call writes the last word of its scratch, for rank and
+// determinant (a copy, then tables), the inverse (indices, a copy for rows
+// that share units, then tables) and packmat_echelon
+void test_scratch_used()
+{
+    enum { RANK, DET, INV, ECH };
+    struct Case {
+        int      op;
+        uint32_t m, k, n;
+    };
+    const Case cases[] = {
+        { RANK, 1, 129, 0 },    { RANK, 2, 129, 0 },    { RANK, 10, 300, 0 },
+        { RANK, 1, 100000, 0 }, { RANK, 30000, 20, 0 }, { RANK, 300, 300, 0 },
+        { RANK, 500, 3000, 0 }, { DET, 1, 0, 0 },       { DET, 20, 0, 0 },
+        { DET, 129, 0, 0 },     { DET, 300, 0, 0 },     { INV, 1, 0, 0 },
+        { INV, 20, 0, 0 },      { INV, 32, 0, 0 },      { INV, 33, 0, 0 },
+        { INV, 129, 0, 0 },     { INV, 300, 0, 0 },     { ECH, 1, 129, 0 },
+        { ECH, 300, 129, 0 },   { ECH, 200, 3000, 0 },
+    };
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    for (const Case & c : cases) {
+        snprintf(where, sizeof(where), "GF3 scratch used: op %d, %u %u %u",
+                 c.op, c.m, c.k, c.n);
+        const bool     square = c.op == DET || c.op == INV;
+        const uint32_t ac = square ? c.m : c.k;
+        const ref::Mat A = leading(c.m, ac);
+        Buf            a(packmat_matrix_words(f, c.m, ac)),
+            d(packmat_matrix_words(f, c.m, ac));
+        fill(f, a, A);
+        const packmat_mat va = a.view(f, c.m, ac);
+        const size_t      bytes =
+            c.op == RANK  ? packmat_rank_scratch(f, c.m, ac)
+                 : c.op == DET ? packmat_determinant_scratch(f, c.m)
+                 : c.op == INV ? packmat_inverse_scratch(f, c.m)
+                               : packmat_echelon_scratch(f, c.m, ac);
+        CHECK(bytes >= 8);
+        if (bytes < 8)
+            continue;
+        Scratch       s(bytes);
+        unsigned char before[8], after[8];
+        memcpy(before, (char *)s.data() + bytes - 8, 8);
+        uint32_t rank = 0;
+        uint64_t det = 0;
+        int      st;
+        if (c.op == RANK)
+            st = packmat_rank(va, &rank, s.data(), 0, 0);
+        else if (c.op == DET)
+            st = packmat_determinant(va, &det, s.data(), 0, 0);
+        else if (c.op == INV)
+            st = packmat_inverse(d.view(f, c.m, c.m), va, s.data(), 0, 0);
+        else
+            st = packmat_echelon(va, 0, 0, 0, &rank, 0, s.data(), 0, 0);
+        memcpy(after, (char *)s.data() + bytes - 8, 8);
+        CHECK(st == PACKMAT_OK && s.ok());
+        CHECK(c.op == DET || c.op == INV || rank == (c.m < ac ? c.m : ac));
+        CHECK(memcmp(before, after, 8) != 0);
+    }
+}
+
+// The routes by the scratch they take: the narrow code (a copy, no tables)
+// for rows of one unit below 56 rows, the inverse below 48; tables of 1, 2,
+// 3 and 4 pivot rows from 0, 20, 100 and 450 rows, 3 a block, for the
+// inverse 1 a block below 300 rows; at most 256 KiB
+void test_routes()
+{
+    snprintf(where, sizeof(where), "GF3 routes");
+    Field                 F(PACKMAT_GF3, 3, 0);
+    const packmat_field * f = F.f;
+    const uint64_t        most = 32768;
+    // the narrow code: the copy of a unit a row, or the inverse's indices;
+    // tables beside them
+    CHECK(packmat_rank_scratch(f, 55, 64) == 55 * 2 * 8);
+    CHECK(packmat_rank_scratch(f, 56, 64) > 56 * 2 * 8);
+    CHECK(packmat_rank_scratch(f, 10, 65) > 10 * 4 * 8);
+    CHECK(packmat_inverse_scratch(f, 47) == 24 * 8);    // the indices
+    CHECK(packmat_inverse_scratch(f, 48) > 24 * 8);
+    // tables of l pivot rows, g a block, on rows of 1000 columns (32
+    // words), by the rows to update
+    const uint32_t edge[] = { 20, 100, 450 };
+    for (uint32_t x : edge)
+        for (uint32_t r : { x - 1, x }) {
+            const unsigned l = r < 20 ? 1 : r < 100 ? 2 : r < 450 ? 3 : 4;
+            uint64_t       e = 3;
+            for (unsigned t = 1; t < l; t++)
+                e *= 3;
+            e *= 3;    // tables a block
+            const uint64_t w = e * 32 <= most ? e * 32 : most / e / 2 * 2 * e;
+            CHECK(packmat_echelon_scratch(f, r, 1000) == w * 8);
+        }
+    // the inverse: one table a block below 300 rows, 3 from there on
+    const size_t perm299 = (299 * 4 + 7) / 8 * 8, perm300 = 300 * 4;
+    CHECK(packmat_inverse_scratch(f, 299) == perm299 + 27 * 10 * 8);
+    CHECK(packmat_inverse_scratch(f, 300) == perm300 + 3 * 27 * 10 * 8);
+}
+
 }    // namespace
 
 void test_gf3()
@@ -450,4 +558,6 @@ void test_gf3()
     test_unit_arith();
     test_kind();
     test_hash();
+    test_scratch_used();
+    test_routes();
 }
