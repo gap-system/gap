@@ -3049,20 +3049,6 @@ Int SyIsExistingFile ( const Char * name )
 
 /****************************************************************************
 **
-*F  SyRealpath( <path>, <buf> ) . . . . . . . . . absolute canonical path
-*/
-Char * SyRealpath(const Char * path, Char * buf)
-{
-#ifdef SYS_IS_MINGW
-    return _fullpath(buf, path, GAP_PATH_MAX);
-#else
-    return realpath(path, buf);
-#endif
-}
-
-
-/****************************************************************************
-**
 *F  SyAbsolutePath( <path>, <buf> ) . . . . . . . . . . . . . absolute path
 */
 Char * SyAbsolutePath(const Char * path, Char * buf)
