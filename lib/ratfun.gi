@@ -610,8 +610,9 @@ function( obj )
   return ExtRepOfPolynomial_String(FamilyObj(obj),ExtRepPolynomialRatFun(obj));
 end );
 
-# the print methods don't use `String' because we don't want to collect
-# `String' attributes in memory.
+# do not store `String': naming an indeterminate later would make it stale
+InstallMethod( SetString, "rational function",
+    [ IsRationalFunction, IsString ], ReturnNothing );
 
 InstallMethod( PrintObj,"rational function", [ IsRationalFunction ],
 function( obj ) local   fam;
