@@ -535,7 +535,7 @@ before feeding them in the machinery of the Dixon-algorithm.
 <P/>
 <Example><![CDATA[
 gap> l.irreducibles[1];;
-gap> IsCharacter(l);
+gap> IsCharacter(l.irreducibles[1]);
 true
 gap> l:=List(l.irreducibles,ValuesOfClassFunction);;
 gap> DxIncludeIrreducibles( d, l );
