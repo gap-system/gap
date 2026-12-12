@@ -1292,10 +1292,10 @@ size_t rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
         ncols = t;
     }
     const size_t s = K::row_words(ncols);
-    return ((size_t)nrows * s + (narrow<K>(s, nrows, false)
-                                     ? 0
-                                     : echelon_tables<K>(f, nrows, ncols))) *
-           sizeof(uint64_t);
+    return words_bytes((uint64_t)nrows * s +
+                       (narrow<K>(s, nrows, false)
+                            ? 0
+                            : echelon_tables<K>(f, nrows, ncols)));
 }
 
 template <class K>
@@ -1360,9 +1360,9 @@ int determinant(packmat_mat  a,
 
 // The inverse: n indices, rows of a unit in a copy if a's share units, then
 // the tables
-inline size_t perm_words(uint32_t n)
+inline uint64_t perm_words(uint32_t n)
 {
-    return ((size_t)n * sizeof(uint32_t) + 7) / 8;
+    return ((uint64_t)n * sizeof(uint32_t) + 7) / 8;
 }
 
 template <class K>
@@ -1371,7 +1371,7 @@ size_t inverse_scratch(const packmat_field * f, uint32_t n)
     const size_t copy = layout_rpw(K::CPW, n) > 1 ? K::row_words(n) * n : 0;
     const size_t tables =
         narrow<K>(K::row_words(n), n, true) ? 0 : invert_tables<K>(f, n);
-    return (perm_words(n) + copy + tables) * sizeof(uint64_t);
+    return words_bytes(perm_words(n) + copy + tables);
 }
 
 template <class K>

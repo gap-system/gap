@@ -456,7 +456,8 @@ int packmat_kronecker(packmat_mat  dst,
 **  GF3 copy rows that share units into a unit each; their rank copies the
 **  transpose if its rows do not share units); for packmat_inverse room
 **  for n indices plus at most 256 KiB (PK adds a copy of n words if n <=
-**  8, GF3 one of n units if n <= 32).
+**  8, GF3 one of n units if n <= 32). A query beyond size_t gives
+**  SIZE_MAX.
 */
 
 // Flags of packmat_echelon

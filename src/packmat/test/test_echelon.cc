@@ -1433,6 +1433,30 @@ rank_copy(int kind, const packmat_field * f, uint32_t r, uint32_t c)
     return (uint64_t)r * ((c + (uint64_t)cpw - 1) / cpw) * unit;
 }
 
+// Queries where 32-bit size_t wraps: the copy in 64 bits, or SIZE_MAX
+static void test_scratch_wrap()
+{
+    const KindModulus kinds[] = { { PACKMAT_PK, 5 }, { PACKMAT_GF3, 3 } };
+    const uint32_t    rows[] = { 1u << 28, 1u << 29, 0xffffffffu };
+    const uint32_t    cols[] = { 1, 8, 20, 32, 33, 1000 };
+    const uint64_t    most = (uint64_t)256 << 10;
+    for (const KindModulus & q : kinds) {
+        Field F(q.kind, q.n, 0);
+        snprintf(where, sizeof(where), "scratch wrap: kind %d", q.kind);
+        for (uint32_t r : rows)
+            for (uint32_t c : cols) {
+                const uint64_t copy = rank_copy(q.kind, F.f, r, c);
+                const uint64_t got = packmat_rank_scratch(F.f, r, c);
+                CHECK(copy > SIZE_MAX ? got == SIZE_MAX
+                                      : got >= copy && got <= copy + most);
+            }
+        // 2^32 - 1 indices of 4 bytes, rounded to words
+        const uint64_t perm = 0x400000000ull;
+        CHECK(packmat_inverse_scratch(F.f, 0xffffffffu) >=
+              (perm > SIZE_MAX ? SIZE_MAX : perm));
+    }
+}
+
 void test_scratch_bounds()
 {
     const KindModulus kinds[] = { { PACKMAT_GF2, 2 },
@@ -1456,7 +1480,10 @@ void test_scratch_bounds()
                  q.kind, (unsigned long long)q.n);
         for (uint32_t r : dims)
             for (uint32_t c : dims) {
-                const size_t copy = rank_copy(q.kind, F.f, r, c);
+                // beyond size_t on 32-bit builds: test_scratch_wrap
+                const uint64_t copy = rank_copy(q.kind, F.f, r, c);
+                if (copy + most > SIZE_MAX)
+                    continue;
                 CHECK(packmat_echelon_scratch(F.f, r, c) <= most);
                 CHECK(packmat_rank_scratch(F.f, r, c) <= copy + most);
                 CHECK(packmat_rank_scratch(F.f, r, c) >= copy);
@@ -1865,6 +1892,7 @@ void test_echelon()
     test_gf3_sparse_polls();
     test_gf3_poll_literals();
     test_scratch_bounds();
+    test_scratch_wrap();
 
     // GF2: rows per word change at ncols 21/22 and 32/33
     const uint32_t gf2_rows[] = { 0, 1, 2, 3, 4, 22, 33, 64, 65, 129 };

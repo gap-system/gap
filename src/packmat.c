@@ -2209,9 +2209,13 @@ static size_t ScratchBytes(int op, Obj M)
     }
 }
 
+// Queries saturate at SIZE_MAX, beyond any bag
 static Obj NewScratch(int op, Obj M)
 {
-    return NewKernelBuffer(SCRATCH_OFFSET + ScratchBytes(op, M));
+    const size_t bytes = ScratchBytes(op, M);
+    if (bytes > MAX_BAG_SIZE - SCRATCH_OFFSET)
+        ErrorMayQuit("packed matrix too large for its scratch", 0, 0);
+    return NewKernelBuffer(SCRATCH_OFFSET + bytes);
 }
 
 static BOOL OverField(Obj M)

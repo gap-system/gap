@@ -263,6 +263,15 @@ inline size_t num_words(packmat_mat m)
     return (size_t)field_words(m.f, m.nrows, m.ncols);
 }
 
+// The bytes of `words` words, or SIZE_MAX if they exceed size_t (32-bit
+// builds): a scratch query that cannot be allocated
+inline size_t words_bytes(uint64_t words)
+{
+    return words > SIZE_MAX / sizeof(uint64_t)
+               ? SIZE_MAX
+               : (size_t)words * sizeof(uint64_t);
+}
+
 // num_words for the kinds whose units are words, all but GF3, without its
 // test of the kind
 inline size_t plain_words(packmat_mat m)
