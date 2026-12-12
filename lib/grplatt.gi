@@ -3007,6 +3007,7 @@ local recog,m,p,inf,a,i;
         else
           Info(InfoLattice,1,"Maxes of ",recog.tomName," by ATLAS group");
           a:=CallFuncList(ValueGlobal("AtlasGroup"),[inf.name]);
+	  if a=fail then return fail; fi;
           recog:=IsomorphismGroups(a,G);
           m:=List([1..inf.nrMaxes],x->CallFuncList(
             ValueGlobal("AtlasSubgroup"),[inf.name,x]));
