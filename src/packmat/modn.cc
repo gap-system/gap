@@ -2101,6 +2101,40 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         return lane_mul_scratch<T>(*f, m, k, n);
     }
 
+    // v * M for at most SPARSE nonzero entries x of v, at j: d += x row j
+    // of b per entry, d zero; the lanes would cost more to set up and
+    // reduce. Ticks the words of v, then of each row; 0 if v has more.
+    static const unsigned SPARSE = 4;
+
+    static int
+    sparse_vec_mul(packmat_mat d, packmat_mat v, packmat_mat b, Poll & p)
+    {
+        const uint32_t k = v.ncols;
+        const size_t   vw = k / CPW + (k % CPW != 0);
+        // a dense v stops the count early
+        unsigned cnt = 0;
+        for (size_t w = 0; w < vw && cnt <= SPARSE; w++)
+            cnt += popcount64(C::nonzero_marks(v.w[w]));
+        if (cnt > SPARSE)
+            return -1;
+        if (p.tick(vw))
+            return PACKMAT_INTERRUPTED;
+        const uint32_t n = b.ncols;
+        const uint64_t rw =
+            layout_rpw(CPW, n) > 1 ? 1 : layout_stride(CPW, n);
+        for (size_t w = 0; w < vw; w++) {
+            const uint64_t x = v.w[w];
+            for (uint64_t g = C::nonzero_marks(x); g; g &= g - 1) {
+                const unsigned c = ctz64(g) / B;
+                Generic<Narrow>::addmul_row(d, 0, b, (uint32_t)(w * CPW + c),
+                                            (x >> (c * B)) & C::MASK, 0, n);
+                if (p.tick(rw))
+                    return PACKMAT_INTERRUPTED;
+            }
+        }
+        return PACKMAT_OK;
+    }
+
     static int product(packmat_mat  d,
                        packmat_mat  a,
                        packmat_mat  b,
@@ -2112,6 +2146,11 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         Poll p(poll, data);
         if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
+        if (a.nrows == 1 && a.ncols > 0 && b.ncols > 0) {
+            const int st = sparse_vec_mul(d, a, b, p);
+            if (st >= 0)
+                return st;
+        }
         const packmat_field f = *d.f;
         if (B < 32 && lane_takes(CPW, a.nrows, a.ncols, b.ncols))
             return lane_product<T>(f, d, a, b, scratch, p);

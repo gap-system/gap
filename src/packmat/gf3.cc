@@ -135,6 +135,15 @@ inline void zero(packmat_mat m)
         memset(m.w, 0, words * sizeof(uint64_t));
 }
 
+// 2 units_of(m), without divisions for a single row
+inline size_t words_of(packmat_mat m)
+{
+    if (m.nrows != 1)
+        return 2 * units_of(m);
+    return m.ncols <= CPW / 2 ? (m.ncols > 0 ? 2 : 0)
+                              : 2 * gf3_units(m.ncols);
+}
+
 // Row i of m, whose rows share units, in the low bits of x0 and x1
 inline void
 shared_row(packmat_mat m, uint32_t i, uint64_t & x0, uint64_t & x1)
@@ -877,8 +886,113 @@ void transpose(packmat_mat d, packmat_mat a)
 // with entry 2 apart, by chunks of CHUNK units, so that the sign needs no
 // branch. Ticks words: those of each row added, and per chunk those of d
 // and of v, whose scan is the work of a zero v. True if the caller must
-// stop.
+// stop. Each route counts on a copy of the poll, which stays in a
+// register: through the reference, each tick was a load and a store
+// (munk: v * M at 20, 20 entries, ... ns).
 const size_t CHUNK = 64;
+
+// Out of line: the short rows and the wide ones would cost the inlined
+// rows of 1 to 4 units registers
+#if defined(__GNUC__)
+#define GF3_NOINLINE __attribute__((noinline))
+#else
+#define GF3_NOINLINE
+#endif
+
+// vec_mul for rows of b that share units, r to a unit. Walks the nonzero
+// entries of v, so that a zero v costs its scan: with 64 u = h r + o,
+// entry c of unit u of v is row (o + c) % r of unit h + (o + c) / r of b,
+// and x / r = (x rinv) >> 16 for x < 128, rinv = ceil(2^16 / r). Two sums
+// for alternate entries halve the chain of additions.
+struct SharedRows {
+    const uint64_t * w;
+    uint64_t         mask;
+    uint32_t         n, r, rinv;
+
+    // row e < 128 of b from unit h on, negated where sgn is all ones
+    void row(const uint64_t * bh,
+             uint32_t         e,
+             uint64_t         sgn,
+             uint64_t &       y0,
+             uint64_t &       y1) const
+    {
+        const uint32_t eh = (e * rinv) >> 16;
+        const unsigned sh = (e - eh * r) * n;
+        y0 = (bh[2 * eh] >> sh) & mask;
+        y1 = (bh[2 * eh + 1] >> sh) & mask;
+        negate_where(y0, y1, sgn);
+    }
+};
+
+// r = 64 / n and rinv for n <= 32, without divisions
+const uint8_t  SHARED_R[33] = { 0, 64, 32, 21, 16, 12, 10, 9, 8, 7, 6,
+                                5, 5,  4,  4,  4,  4,  3,  3, 3, 3, 3,
+                                2, 2,  2,  2,  2,  2,  2,  2, 2, 2, 2 };
+const uint16_t SHARED_RINV[33] = { 0,     1024,  2048,  3121,  4096,  5462,
+                                   6554,  7282,  8192,  9363,  10923, 13108,
+                                   13108, 16384, 16384, 16384, 16384, 21846,
+                                   21846, 21846, 21846, 21846, 32768, 32768,
+                                   32768, 32768, 32768, 32768, 32768, 32768,
+                                   32768, 32768, 32768 };
+
+inline bool shared_vec_mul(
+    uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
+{
+    SharedRows br;
+    br.w = b.w;
+    br.n = b.ncols;
+    br.mask = bit_range(0, br.n);
+    br.r = SHARED_R[br.n];
+    br.rinv = SHARED_RINV[br.n];
+    PACKMAT_ASSERT(br.n >= 1 && br.n <= CPW / 2 &&
+                   br.r == layout_rpw(CPW, br.n) &&
+                   br.rinv == (65535 + br.r) / br.r);
+    const size_t vu = gf3_units(k);
+    Poll         q = p;
+    uint64_t     z0 = 0, z1 = 0, w0 = 0, w1 = 0;
+    for (size_t u = 0; u < vu; u++) {
+        const uint64_t v0 = v[2 * u], v1 = v[2 * u + 1];
+        uint64_t       x = v0 | v1;
+        if (x == 0)
+            continue;
+        const uint64_t   h = u == 0 ? 0 : 64 * (uint64_t)u / br.r;
+        const uint32_t   o = (uint32_t)(64 * (uint64_t)u - h * br.r);
+        const uint64_t * bh = b.w + 2 * h;
+        uint64_t         entries = 0;
+        while (x) {
+            uint64_t       y0, y1;
+            const unsigned c = ctz64(x);
+            x &= x - 1;
+            br.row(bh, o + c, 0 - ((v1 >> c) & 1), y0, y1);
+            Gf3::add(z0, z1, z0, z1, y0, y1);
+            entries++;
+            if (x == 0)
+                break;
+            const unsigned c2 = ctz64(x);
+            x &= x - 1;
+            br.row(bh, o + c2, 0 - ((v1 >> c2) & 1), y0, y1);
+            Gf3::add(w0, w1, w0, w1, y0, y1);
+            entries++;
+        }
+        // a tick per unit of v keeps the poll's call out of the loop
+        if (q.tick(2 * entries)) {
+            p = q;
+            return true;
+        }
+    }
+    Gf3::add(z0, z1, z0, z1, w0, w1);
+    Gf3::add(d[0], d[1], d[0], d[1], z0, z1);
+    const bool stop = q.tick(2 + 2 * vu);
+    p = q;
+    return stop;
+}
+
+// shared_vec_mul for vec_mul; product calls it inline for v * M
+GF3_NOINLINE bool vec_mul_shared(
+    uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
+{
+    return shared_vec_mul(d, v, k, b, p);
+}
 
 // vec_mul for rows of W units, the sums in registers: each nonzero entry
 // adds its row of b, for entry 2 with the planes swapped under a mask
@@ -910,44 +1024,55 @@ bool vec_mul_units(
     return p.tick(2 * (W + vu));
 }
 
+// vec_mul for rows of more than 4 units, by chunks; a zero v costs its
+// scan
+GF3_NOINLINE bool vec_mul_wide(
+    uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
+{
+    const size_t s = layout_stride(CPW, b.ncols);
+    const size_t vu = gf3_units(k);
+    uint64_t     any = 0;
+    for (size_t u = 0; u < 2 * vu; u++)
+        any |= v[u];
+    if (any == 0)
+        return p.tick(2 * vu);
+    Poll q = p;
+    for (size_t w0 = 0; w0 < s; w0 += CHUNK) {
+        const size_t cw = s - w0 < CHUNK ? s - w0 : CHUNK;
+        uint64_t     acc[2][2 * CHUNK];
+        memset(acc[0], 0, 2 * cw * sizeof(uint64_t));
+        memset(acc[1], 0, 2 * cw * sizeof(uint64_t));
+        for (size_t u = 0; u < vu; u++) {
+            const uint64_t v0 = v[2 * u], v1 = v[2 * u + 1];
+            for (uint64_t x = v0 | v1; x; x &= x - 1) {
+                const unsigned   c = ctz64(x);
+                const uint64_t * row = b.w + 2 * ((64 * u + c) * s + w0);
+                uint64_t *       a = acc[(v1 >> c) & 1];
+                Gf3::add_units(a, a, row, cw);
+                if (q.tick(2 * cw)) {
+                    p = q;
+                    return true;
+                }
+            }
+        }
+        Gf3::sub_units(acc[0], acc[0], acc[1], cw);
+        Gf3::add_units(d + 2 * w0, d + 2 * w0, acc[0], cw);
+        if (q.tick(2 * (cw + vu))) {
+            p = q;
+            return true;
+        }
+    }
+    p = q;
+    return false;
+}
+
 bool vec_mul(
     uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
 {
     const uint32_t n = b.ncols;
-    const size_t   vu = gf3_units(k);
-    const uint32_t r = layout_rpw(CPW, n);
-    if (r > 1) {
-        // unit u of b holds rows t0 = u r, ..., t0 + r - 1, whose entries
-        // in v are the bits [t0, t0 + r) of its planes
-        const uint64_t mask = bit_range(0, n);
-        uint64_t       z0 = 0, z1 = 0;
-        for (uint64_t t0 = 0, u = 0; t0 < k; t0 += r, u++) {
-            const uint64_t * vu0 = v + 2 * (t0 / 64);
-            const unsigned   sh = t0 % 64;
-            uint64_t         e0 = vu0[0] >> sh, e1 = vu0[1] >> sh;
-            if (sh + r > 64 && t0 + (64 - sh) < k) {
-                e0 |= vu0[2] << (64 - sh);
-                e1 |= vu0[3] << (64 - sh);
-            }
-            const uint64_t rows = bit_range(0, r);
-            e0 &= rows;
-            e1 &= rows;
-            const uint64_t b0 = b.w[2 * u], b1 = b.w[2 * u + 1];
-            for (uint64_t x = e0 | e1; x; x &= x - 1) {
-                const unsigned l = ctz64(x);
-                uint64_t       y0 = (b0 >> (l * n)) & mask;
-                uint64_t       y1 = (b1 >> (l * n)) & mask;
-                negate_where(y0, y1, 0 - ((e1 >> l) & 1));
-                Gf3::add(z0, z1, z0, z1, y0, y1);
-                if (p.tick(2))
-                    return true;
-            }
-        }
-        Gf3::add(d[0], d[1], d[0], d[1], z0, z1);
-        return p.tick(2 + 2 * vu);
-    }
-    const size_t s = layout_stride(CPW, n);
-    switch (s) {
+    if (n <= CPW / 2)
+        return vec_mul_shared(d, v, k, b, p);
+    switch (layout_stride(CPW, n)) {
     case 1:
         return vec_mul_units<1>(d, v, k, b, p);
     case 2:
@@ -957,29 +1082,8 @@ bool vec_mul(
     case 4:
         return vec_mul_units<4>(d, v, k, b, p);
     default:
-        break;
+        return vec_mul_wide(d, v, k, b, p);
     }
-    for (size_t w0 = 0; w0 < s; w0 += CHUNK) {
-        const size_t cw = s - w0 < CHUNK ? s - w0 : CHUNK;
-        uint64_t     acc[2][2 * CHUNK];
-        memset(acc, 0, sizeof acc);
-        for (size_t u = 0; u < vu; u++) {
-            const uint64_t v0 = v[2 * u], v1 = v[2 * u + 1];
-            for (uint64_t x = v0 | v1; x; x &= x - 1) {
-                const unsigned   c = ctz64(x);
-                const uint64_t * row = b.w + 2 * ((64 * u + c) * s + w0);
-                uint64_t *       a = acc[(v1 >> c) & 1];
-                Gf3::add_units(a, a, row, cw);
-                if (p.tick(2 * cw))
-                    return true;
-            }
-        }
-        Gf3::sub_units(acc[0], acc[0], acc[1], cw);
-        Gf3::add_units(d + 2 * w0, d + 2 * w0, acc[0], cw);
-        if (p.tick(2 * (cw + vu)))
-            return true;
-    }
-    return false;
 }
 
 /****************************************************************************
@@ -1289,8 +1393,10 @@ size_t mul_scratch(const packmat_field *, uint32_t m, uint32_t k, uint32_t n)
 int rows_product(packmat_mat d, packmat_mat a, packmat_mat b, Poll & p)
 {
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
-    const bool     ashared = layout_rpw(CPW, k) > 1;
-    const bool     dshared = layout_rpw(CPW, n) > 1;
+    // a single row starts at the first unit, as if it shared none; so v *
+    // M takes no division here, and vec_mul one call, which is inlined
+    const bool     ashared = m > 1 && layout_rpw(CPW, k) > 1;
+    const bool     dshared = m > 1 && layout_rpw(CPW, n) > 1;
     const size_t   sa = 2 * layout_stride(CPW, k),
                  sd = 2 * layout_stride(CPW, n);
     for (uint32_t i = 0; i < m; i++) {
@@ -1320,11 +1426,25 @@ int product(packmat_mat  d,
             packmat_poll poll,
             void *       data)
 {
-    zero(d);
-    Poll p(poll, data);
-    if (p.tick(num_words(d)))
-        return PACKMAT_INTERRUPTED;
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
+    // v * M on rows that share units, which gf3_mul_route sends to the rows
+    // route: without its divisions and calls
+    if (m == 1 && n >= 1 && n <= CPW / 2) {
+        d.w[0] = d.w[1] = 0;
+        Poll p(poll, data);
+        if (p.tick(2))
+            return PACKMAT_INTERRUPTED;
+        if (k == 0)
+            return PACKMAT_OK;
+        return shared_vec_mul(d.w, a.w, k, b, p) ? PACKMAT_INTERRUPTED
+                                                 : PACKMAT_OK;
+    }
+    const size_t dw = words_of(d);
+    if (dw)
+        memset(d.w, 0, dw * sizeof(uint64_t));
+    Poll p(poll, data);
+    if (p.tick(dw))
+        return PACKMAT_INTERRUPTED;
     if (m == 0 || k == 0 || n == 0)
         return PACKMAT_OK;
     switch (gf3_mul_route(m, k, n)) {

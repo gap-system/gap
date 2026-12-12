@@ -208,12 +208,18 @@ packmat_field m8_field(const packmat_field & f)
 
 const size_t CHUNK = 128;
 
+// Words of a vector of len cells, without the divisions of plain_words
+inline size_t pk_vec_words(uint32_t len)
+{
+    return len / Pk::CPW + (len % Pk::CPW != 0);
+}
+
 // Calls fn(j, x) for each nonzero cell x of the vector v, at index j, until
 // fn returns true; then returns true
 template <class Fn>
 inline bool for_nonzero_entries(packmat_mat v, Fn fn)
 {
-    const size_t words = plain_words(v);
+    const size_t words = pk_vec_words(v.ncols);
     for (size_t k = 0; k < words; k++) {
         const uint64_t w = v.w[k];
         for (uint64_t g = Pk::nonzero_guards(w); g; g &= g - 1) {
@@ -333,10 +339,44 @@ int vec_mul_lanes(const packmat_field & f,
     return PACKMAT_OK;
 }
 
+// v * M for at most SPARSE nonzero entries x of v, at j: d += x row j of
+// m; sums per entry value would cost more to set up and combine. Ticks
+// the words of each row.
+const unsigned SPARSE = 4;
+
+bool sparse_vec_mul(const packmat_field & f,
+                    packmat_mat           d,
+                    packmat_mat           v,
+                    packmat_mat           m,
+                    Poll &                p)
+{
+    const uint32_t n = m.ncols;
+    const size_t   rw = n <= Pk::CPW / 2 ? 1 : layout_stride(Pk::CPW, n);
+    return for_nonzero_entries(v, [&](uint32_t j, uint64_t x) {
+        const Pk::Scalar c = Pk::scalar(f, x);
+        if (n <= Pk::CPW / 2)
+            d.w[0] = Pk::addmul(f, d.w[0], Pk::shared_row(m, j), c);
+        else
+            Pk::addmul_words(f, d.w, m.w + j * rw, rw, c);
+        return p.tick(rw);
+    });
+}
+
+// d zero; first the scan of v, ticked, which is all the work of a zero v
 int vec_mul(packmat_mat d, packmat_mat v, packmat_mat m, Poll & p)
 {
     const packmat_field f = *d.f;
     const uint32_t      n = m.ncols;
+
+    const size_t vw = pk_vec_words(v.ncols);
+    unsigned     cnt = 0;
+    for (size_t w = 0; w < vw && cnt <= SPARSE; w++)
+        cnt += popcount64(Pk::nonzero_guards(v.w[w]));
+    if (p.tick(vw))
+        return PACKMAT_INTERRUPTED;
+    if (cnt <= SPARSE)
+        return sparse_vec_mul(f, d, v, m, p) ? PACKMAT_INTERRUPTED
+                                             : PACKMAT_OK;
 
     // rows that share words: one word each
     if (n <= Pk::CPW / 2) {
@@ -888,11 +928,14 @@ int Pk::product(packmat_mat  d,
                 packmat_poll poll,
                 void *       data)
 {
-    Generic<Pk>::zero(d);
-    Poll p(poll, data);
-    if (p.tick(plain_words(d)))
-        return PACKMAT_INTERRUPTED;
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
+    // v * M without the divisions of the layout of shared rows
+    const size_t dwords = m == 1 ? pk_vec_words(n) : plain_words(d);
+    if (dwords)
+        memset(d.w, 0, dwords * sizeof(uint64_t));
+    Poll p(poll, data);
+    if (p.tick(dwords))
+        return PACKMAT_INTERRUPTED;
     if (m == 0 || k == 0 || n == 0)
         return PACKMAT_OK;
     switch (pk_mul_route(d.f->n, m, k, n)) {
@@ -904,9 +947,10 @@ int Pk::product(packmat_mat  d,
         break;
     }
 
-    // a row of a or d that shares a word is a word of its own here
-    const bool   ashared = layout_rpw(CPW, k) > 1;
-    const bool   dshared = layout_rpw(CPW, n) > 1;
+    // a row of a or d that shares a word is a word of its own here; a
+    // single row starts at the first word, as if it shared none
+    const bool   ashared = m > 1 && layout_rpw(CPW, k) > 1;
+    const bool   dshared = m > 1 && layout_rpw(CPW, n) > 1;
     const size_t sa = layout_stride(CPW, k), sd = layout_stride(CPW, n);
     for (uint32_t i = 0; i < m; i++) {
         uint64_t   ai = 0, di = 0;

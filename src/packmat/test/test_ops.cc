@@ -14,6 +14,7 @@
 
 #include "common.h"
 
+#include "../gf3.h"
 #include "../lanes.h"
 
 #include <new>
@@ -899,12 +900,18 @@ static uint64_t pk_mat_words(uint32_t m, uint32_t n)
                            : (uint64_t)m * pk_cells_words(n);
 }
 
-// v * M by vec_mul, v of k entries, or zero, M of n columns, into q; the
-// lanes tick every row of M
+// v * M by vec_mul, v of k entries whose first `entries` are nonzero, M
+// of n columns, into q: the scan of v, then a row for each of at most 4
+// entries, else the sums; the lanes tick every row of M
 static void
-pk_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, bool zero = false)
+pk_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, uint32_t entries)
 {
-    const uint32_t entries = zero ? 0 : k;
+    q.tick(pk_cells_words(k));
+    if (entries <= 4) {
+        for (uint32_t t = 0; t < entries; t++)
+            q.tick(n <= 8 ? 1 : pk_cells_words(n));
+        return;
+    }
     if (n <= 8) {
         for (uint32_t t = 0; t < entries; t++)
             q.tick(1);
@@ -957,7 +964,7 @@ static unsigned pk_mul_polls(const packmat_field * f,
     const uint64_t p = f->n, mkn = (uint64_t)m * k * n;
     if (m < 4 || n < 4) {
         for (uint32_t i = 0; i < m; i++)
-            pk_vec_mul_ticks(q, k, n, odd_zero && i % 2);
+            pk_vec_mul_ticks(q, k, n, odd_zero && i % 2 ? 0 : k);
         return q.polls;
     }
     if (k > 8 && n > 8 && mkn >= (p == 5 ? 64000000ull : 27000000ull)) {
@@ -1076,15 +1083,16 @@ static uint64_t gf3_mat_words(uint32_t m, uint32_t n)
                             : 2 * (uint64_t)m * gf3_cell_units(n);
 }
 
-// v * M by vec_mul, v of k entries, or zero, M of n columns, into q
+// v * M by vec_mul, v of k entries whose first `entries` are nonzero, M of
+// n columns, into q; rows that share units tick each unit of v, a zero v
+// on wide rows its scan
 static void
-gf3_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, bool zero)
+gf3_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, uint32_t entries)
 {
-    const uint32_t entries = zero ? 0 : k;
     const uint64_t scan = 2 * gf3_cell_units(k);
     if (n <= 32) {
-        for (uint32_t t = 0; t < entries; t++)
-            q.tick(2);
+        for (uint32_t t0 = 0; t0 < entries; t0 += 64)
+            q.tick(2 * (entries - t0 < 64 ? entries - t0 : 64));
         q.tick(2 + scan);
         return;
     }
@@ -1093,6 +1101,10 @@ gf3_vec_mul_ticks(PollModel & q, uint32_t k, uint32_t n, bool zero)
         for (uint32_t t = 0; t < entries; t++)
             q.tick(2 * s);
         q.tick(2 * s + scan);
+        return;
+    }
+    if (entries == 0) {
+        q.tick(scan);
         return;
     }
     for (uint64_t w0 = 0; w0 < s; w0 += 64) {
@@ -1147,7 +1159,7 @@ static unsigned gf3_mul_polls(uint32_t m,
         return q.polls;
     }
     for (uint32_t i = 0; i < m; i++)
-        gf3_vec_mul_ticks(q, k, n, zero_a || (odd_zero && i % 2));
+        gf3_vec_mul_ticks(q, k, n, zero_a || (odd_zero && i % 2) ? 0 : k);
     return q.polls;
 }
 
@@ -1214,9 +1226,21 @@ static void test_gf3_polls()
     test_interrupt(f, MUL, 30000, 20, 20, 200,
                    gf3_mul_polls(30000, 20, 200, false, true), true, false,
                    true);
-    test_interrupt(f, MUL, 30000, 20, 20, 300,
-                   gf3_mul_polls(30000, 20, 300, false, true), true, false,
+    test_interrupt(f, MUL, 30000, 200, 200, 300,
+                   gf3_mul_polls(30000, 200, 300, false, true), true, false,
                    true);
+    // zero rows of a on rows of b of more than 4 units, by the rows route:
+    // the scan of each row
+    packmat::gf3_mul_route_override = 1;    // rows
+    {
+        PollModel q = { 0, 0 };
+        q.tick(gf3_mat_words(10000, 300));
+        for (uint32_t i = 0; i < 10000; i++)
+            gf3_vec_mul_ticks(q, 300, 300, 0);
+        test_interrupt(f, MUL, 10000, 300, 300, 300, q.polls, true, false,
+                       true);
+    }
+    packmat::gf3_mul_route_override = 0;
     // zeroing d, all of the work at k = 0 (one tick, one poll)
     test_interrupt(f, MUL, 2000, 0, 0, 2000, gf3_mul_polls(2000, 0, 2000),
                    true);
@@ -2341,6 +2365,232 @@ static void test_narrow_products()
 **  Driver
 */
 
+/****************************************************************************
+**
+**  v * M on sparse v: every kind against the cell reference, for v of
+**  weight 0 to 5, a single entry at each edge of a word or unit, and dense
+**  v, at the thresholds of the routes; the polls of zero and sparse v; M8's
+**  multiples by a fixed scalar
+*/
+
+static void
+vec_mul_check(const packmat_field * f, const ref::Mat & V, const ref::Mat & M)
+{
+    Buf v(words(f, 1, V.ncols)), m(words(f, M.nrows, M.ncols)),
+        d(words(f, 1, M.ncols));
+    const packmat_mat vv = load(f, v, V), vm = load(f, m, M);
+    scramble(d);
+    CHECK(vec_mul_mat_checked(d.view(f, 1, M.ncols), vv, vm, 0, 0) ==
+          PACKMAT_OK);
+    CHECK(holds(f, d, ref::product(f->n, V, M)));
+}
+
+static void
+test_sparse_vec_mul(const packmat_field * f, uint32_t k, uint32_t n)
+{
+    snprintf(where, sizeof(where), "sparse v * M: kind %u, n = %llu, %u x %u",
+             f->kind, (unsigned long long)f->n, k, n);
+    const uint64_t p = f->n;
+    const ref::Mat M = random_mat(p, k, n);
+    // weights 0 to 5 at random positions
+    for (uint32_t w = 0; w <= 5 && w <= k; w++) {
+        ref::Mat V(1, k);
+        for (uint32_t t = 0; t < w;) {
+            const uint32_t j = (uint32_t)(rnd() % k);
+            if (V.at(0, j))
+                continue;
+            V.at(0, j) = 1 + rnd() % (p - 1);
+            t++;
+        }
+        vec_mul_check(f, V, M);
+    }
+    // a single entry at the edges of the words or units of v
+    const uint32_t u = f->kind == PACKMAT_GF3 ? 64 : f->cpw;
+    const uint32_t pos[] = { 0, u - 1, u, 2 * u - 1, 2 * u, k - 1 };
+    for (uint32_t j : pos) {
+        if (j >= k)
+            continue;
+        ref::Mat V(1, k);
+        V.at(0, j) = 1 + rnd() % (p - 1);
+        vec_mul_check(f, V, M);
+    }
+    // dense: every entry p - 1, and random
+    ref::Mat V(1, k);
+    for (uint32_t j = 0; j < k; j++)
+        V.at(0, j) = p - 1;
+    vec_mul_check(f, V, M);
+    vec_mul_check(f, random_mat(p, 1, k), M);
+}
+
+static void test_sparse_vec_muls()
+{
+    struct Dims {
+        int                   kind;
+        uint64_t              n;
+        std::vector<uint32_t> ks, ns;
+    };
+    // GF3: rows of b share units up to 32 columns, rows of 1 to 4 units in
+    // registers up to 256, chunks beyond; PK: shared rows up to 8 columns,
+    // 1 word, lanes for 2 and 3, 4 words, chunks beyond; the narrow kinds:
+    // rows that share words up to cpw / 2 columns, M8's lanes from k n >=
+    // 256 on (8 x 32), direct products below
+    const Dims dims[] = {
+        { PACKMAT_GF2, 2, { 1, 5, 63, 64, 65, 129 }, { 1, 20, 64, 65, 200 } },
+        { PACKMAT_GF3,
+          3,
+          { 1, 5, 63, 64, 65, 129 },
+          { 1, 8, 20, 32, 33, 64, 200, 256, 257 } },
+        { PACKMAT_PK,
+          5,
+          { 1, 4, 5, 15, 16, 17, 33 },
+          { 1, 8, 9, 16, 17, 20, 48, 49, 64, 65, 200 } },
+        { PACKMAT_PK,
+          7,
+          { 1, 4, 5, 15, 16, 17, 33 },
+          { 1, 8, 9, 16, 17, 20, 48, 49, 64, 65, 200 } },
+        { PACKMAT_M8,
+          11,
+          { 1, 4, 5, 7, 8, 9, 31, 32, 33 },
+          { 1, 4, 5, 8, 20, 32, 33, 200 } },
+        { PACKMAT_M8,
+          128,
+          { 1, 4, 5, 7, 8, 9, 31, 32, 33 },
+          { 1, 4, 5, 8, 20, 32, 33 } },
+        { PACKMAT_M8,
+          251,
+          { 1, 4, 5, 7, 8, 9, 31, 32, 33 },
+          { 1, 4, 5, 8, 20, 32, 33, 200 } },
+        { PACKMAT_M16, 65521, { 1, 4, 5, 9, 20 }, { 1, 2, 3, 5, 20 } },
+        { PACKMAT_M32, 5, { 1, 2, 3, 5, 20 }, { 1, 2, 3, 5, 20 } },
+        { PACKMAT_M64, (1ull << 61) - 1, { 1, 5, 20 }, { 1, 5, 20 } },
+    };
+    for (const Dims & x : dims) {
+        Field F(x.kind, x.n, 0);
+        for (uint32_t k : x.ks)
+            for (uint32_t n : x.ns)
+                test_sparse_vec_mul(F.f, k, n);
+        test_sparse_vec_mul(F.f, 200, x.kind == PACKMAT_M64 ? 20 : 200);
+    }
+}
+
+// v = 1 in its first w entries times a k x n M without zero entries: the
+// polls against want, with a stop at every poll
+static void test_sparse_vec_polls(const packmat_field * f,
+                                  uint32_t              k,
+                                  uint32_t              n,
+                                  uint32_t              w,
+                                  unsigned              want)
+{
+    snprintf(where, sizeof(where),
+             "sparse v * M polls: kind %u, n = %llu, %u x %u, weight %u",
+             f->kind, (unsigned long long)f->n, k, n, w);
+    ref::Mat V(1, k);
+    for (uint32_t j = 0; j < w; j++)
+        V.at(0, j) = 1;
+    const ref::Mat    M = nonzero_mat(f->n, k, n);
+    Buf               v(words(f, 1, k)), m(words(f, k, n));
+    const packmat_mat vv = load(f, v, V), vm = load(f, m, M);
+    unsigned          polls = 0;
+    for (unsigned stop = 0; stop == 0 || stop <= polls; stop++) {
+        Buf               d(words(f, 1, n));
+        const packmat_mat vd = d.view(f, 1, n);
+        Poller            p = { 0, stop };
+        const int st = vec_mul_mat_checked(vd, vv, vm, count_poll, &p);
+        if (stop == 0) {
+            polls = p.calls;
+            CHECK(st == PACKMAT_OK && polls == want && polls >= 1);
+            CHECK(holds(f, d, ref::product(f->n, V, M)));
+        }
+        else {
+            CHECK(st == PACKMAT_INTERRUPTED && p.calls == stop);
+            CHECK(packmat_check_invariants(vd) && d.guards_ok());
+        }
+    }
+}
+
+// Polls of v * M for v = 1 in its first w entries, by kind: GF3 and PK as
+// their models; the narrow kinds, at most 4 entries: d, the scan of v,
+// then a row for each entry
+static unsigned
+sparse_vec_polls(const packmat_field * f, uint32_t k, uint32_t n, uint32_t w)
+{
+    PollModel q = { 0, 0 };
+    if (f->kind == PACKMAT_GF3) {
+        q.tick(gf3_mat_words(1, n));
+        gf3_vec_mul_ticks(q, k, n, w);
+    }
+    else if (f->kind == PACKMAT_PK) {
+        q.tick(pk_mat_words(1, n));
+        pk_vec_mul_ticks(q, k, n, w);
+    }
+    else {
+        const uint32_t cpw = f->cpw;
+        q.tick(packmat_matrix_words(f, 1, n));
+        q.tick(k / cpw + (k % cpw != 0));
+        for (uint32_t j = 0; j < w; j++)
+            q.tick(n <= cpw / 2 ? 1 : n / cpw + (n % cpw != 0));
+    }
+    return q.polls;
+}
+
+static void test_sparse_polls()
+{
+    const KindModulus kinds[] = {
+        { PACKMAT_GF3, 3 }, { PACKMAT_PK, 5 },   { PACKMAT_PK, 7 },
+        { PACKMAT_M8, 11 }, { PACKMAT_M8, 251 }, { PACKMAT_M16, 65521 }
+    };
+    for (const KindModulus & x : kinds) {
+        Field F(x.kind, x.n, 0);
+        // a zero v: its scan, of rows that share words and not
+        for (uint32_t n : { 1u, 40u })
+            test_sparse_vec_polls(F.f, 1u << 21, n, 0,
+                                  sparse_vec_polls(F.f, 1u << 21, n, 0));
+        // at most 4 entries on long rows: d, then each entry polls
+        for (uint32_t w = 1; w <= 4; w++)
+            test_sparse_vec_polls(F.f, 4, 1u << 20, w,
+                                  sparse_vec_polls(F.f, 4, 1u << 20, w));
+        // short rows, sparse v over many
+        test_sparse_vec_polls(F.f, 1u << 21, 3, 3,
+                              sparse_vec_polls(F.f, 1u << 21, 3, 3));
+    }
+}
+
+// The count of the nonzero entries of v, which picks the route, reads all
+// of v: 5 entries in the last word of v poll as often as in the first, on
+// rows long enough that the routes' polls differ. M is random, filled
+// cell by cell, without a reference.
+static void test_sparse_route_polls()
+{
+    const KindModulus kinds[] = { { PACKMAT_PK, 5 }, { PACKMAT_M8, 11 } };
+    for (const KindModulus & x : kinds) {
+        Field                 F(x.kind, x.n, 0);
+        const packmat_field * f = F.f;
+        const uint32_t        k = 2 * f->cpw, n = 1u << 20;
+        snprintf(where, sizeof(where),
+                 "sparse v * M route polls: kind %u, n = %llu", f->kind,
+                 (unsigned long long)f->n);
+        Buf               m(words(f, k, n));
+        const packmat_mat vm = m.view(f, k, n);
+        packmat_zero(vm);
+        for (uint32_t i = 0; i < k; i++)
+            for (uint32_t j = 0; j < n; j++)
+                packmat_mat_set(vm, i, j, rnd() % f->n);
+        unsigned polls[2];
+        for (int last = 0; last < 2; last++) {
+            Buf               v(words(f, 1, k)), d(words(f, 1, n));
+            const packmat_mat vv = v.view(f, 1, k);
+            packmat_zero(vv);
+            for (uint32_t j = 0; j < 5; j++)
+                packmat_vec_set(vv, (last ? f->cpw : 0) + j, 1);
+            Poller p = { 0, 0 };
+            CHECK(vec_mul_mat_checked(d.view(f, 1, n), vv, vm, count_poll,
+                                      &p) == PACKMAT_OK);
+            polls[last] = p.calls;
+        }
+        CHECK(polls[0] == polls[1] && polls[0] >= 2);
+    }
+}
+
 // M8's multiples by a fixed scalar, which multiply in bytes for n <= 128:
 // every scalar, on whole vectors of 0 to 17 cells and around the edges of
 // words and of steps of two words, in place and not, and on ranges
@@ -2579,6 +2829,9 @@ void test_ops()
     test_gf2_products();
     test_narrow_transposes();
     test_narrow_products();
+    test_sparse_vec_muls();
+    test_sparse_polls();
+    test_sparse_route_polls();
     test_m8_scalars();
     test_m4rm_products();
     test_mul_scratch();
