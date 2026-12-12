@@ -355,7 +355,7 @@ struct LaneMod<uint64_t> {
 **  to 52 ns). SSE2 does not, and gcc splats a scalar into a vector of 32
 **  bytes through memory: on x86 the even and the odd bytes of 16 take
 **  16-bit lanes of one vector each (tutulla, gcc 14: 440 to 119 ns). Steps
-**  of two words; d may be a.
+**  of two words; d may be a. Vectors by reference, as in Vec.
 */
 struct ByteShoup {
     typedef uint8_t  V __attribute__((vector_size(16)));
@@ -372,47 +372,53 @@ struct ByteShoup {
         PACKMAT_ASSERT(n_ <= 128 && s_ < n_ && sp_ == (s_ << 8) / n_);
     }
 
-    // r mod n for bytes r < 2n: the smaller of r and r - n, as a mask
-    V reduce(const V & r) const
+    // r = r mod n for bytes r < 2n: the smaller of r and r - n, as a mask
+    void reduce(V & r) const
     {
         const V t = r - n8;
         const V m = (V)(t < r);
-        return (t & m) | (r & ~m);
+        r = (t & m) | (r & ~m);
     }
 
 #ifdef PACKMAT_LANES_X86
-    // x s - q n for lanes x < 2^8
-    U part(const U & x) const
+    // x = x s - q n for lanes x < 2^8
+    void part(U & x) const
     {
         const U q = (x * sp) >> 8;
-        return x * s - q * n;
+        x = x * s - q * n;
     }
 
-    V mul(const V & x) const
+    // x = x s mod n
+    void mul(V & x) const
     {
-        const U u = (U)x;
-        return reduce((V)(part(u & 0xff) | part(u >> 8) << 8));
+        U e = (U)x & 0xff, o = (U)x >> 8;
+        part(e);
+        part(o);
+        x = (V)(e | o << 8);
+        reduce(x);
     }
 #else
-    V mul(const V & x) const
+    void mul(V & x) const
     {
         const VW w = __builtin_convertvector(x, VW);
         const V  q = __builtin_convertvector((VW)((w * sp) >> 8), V);
-        return reduce(x * s8 - q * n8);
+        x = x * s8 - q * n8;
+        reduce(x);
     }
 #endif
 
-    // y + x s mod n
-    V addmul(const V & y, const V & x) const
+    // y = y + x s mod n
+    void addmul(V & y, const V & x) const
     {
-        return reduce(y + mul(x));
+        V t = x;
+        mul(t);
+        y += t;
+        reduce(y);
     }
 
-    static V load(const uint64_t * p)
+    static void load(V & x, const uint64_t * p)
     {
-        V x;
         memcpy(&x, p, sizeof x);
-        return x;
     }
 
     static void store(uint64_t * p, const V & x)
@@ -427,24 +433,38 @@ struct ByteShoup {
     void mul_words(uint64_t * d, const uint64_t * a, size_t words) const
     {
         PACKMAT_ASSERT(words >= 2);
-        const V last = load(a + words - 2);
-        size_t  k = 0;
-        for (; k + 2 <= words; k += 2)
-            store(d + k, mul(load(a + k)));
-        if (k < words)
-            store(d + words - 2, mul(last));
+        V last, x;
+        load(last, a + words - 2);
+        size_t k = 0;
+        for (; k + 2 <= words; k += 2) {
+            load(x, a + k);
+            mul(x);
+            store(d + k, x);
+        }
+        if (k < words) {
+            mul(last);
+            store(d + words - 2, last);
+        }
     }
 
     // d += s a
     void addmul_words(uint64_t * d, const uint64_t * a, size_t words) const
     {
         PACKMAT_ASSERT(words >= 2);
-        const V ld = load(d + words - 2), la = load(a + words - 2);
-        size_t  k = 0;
-        for (; k + 2 <= words; k += 2)
-            store(d + k, addmul(load(d + k), load(a + k)));
-        if (k < words)
-            store(d + words - 2, addmul(ld, la));
+        V ld, la, y, x;
+        load(ld, d + words - 2);
+        load(la, a + words - 2);
+        size_t k = 0;
+        for (; k + 2 <= words; k += 2) {
+            load(y, d + k);
+            load(x, a + k);
+            addmul(y, x);
+            store(d + k, y);
+        }
+        if (k < words) {
+            addmul(ld, la);
+            store(d + words - 2, ld);
+        }
     }
 };
 #endif
