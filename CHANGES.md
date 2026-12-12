@@ -1,5 +1,321 @@
 # GAP - history of changes
 
+## GAP 4.17.0-beta1 (December 2026)
+
+The following gives an overview of the changes compared to the previous
+release. This list is not complete, many more internal or minor changes
+were made, but we tried to only list those changes which we think might
+affect some users directly.
+
+### Highlights
+
+- [#6859](https://github.com/gap-system/gap/pull/6859), [#6860](https://github.com/gap-system/gap/pull/6860), [#6861](https://github.com/gap-system/gap/pull/6861), [#6862](https://github.com/gap-system/gap/pull/6862), [#6870](https://github.com/gap-system/gap/pull/6870), [#6871](https://github.com/gap-system/gap/pull/6871), [#6902](https://github.com/gap-system/gap/pull/6902), [#6903](https://github.com/gap-system/gap/pull/6903), [#6904](https://github.com/gap-system/gap/pull/6904) Make GAP start faster
+- [#6877](https://github.com/gap-system/gap/pull/6877), [#6878](https://github.com/gap-system/gap/pull/6878), [#6879](https://github.com/gap-system/gap/pull/6879), [#6880](https://github.com/gap-system/gap/pull/6880) Add an experimental "native" Windows port (based on mingw-w64 instead of Cygwin)
+- [#6488](https://github.com/gap-system/gap/pull/6488) Move the library of perfect groups into the `PerfGrp` package
+- [#6409](https://github.com/gap-system/gap/pull/6409) Change `PreImages`, `PreImagesSet`, `PreImagesElm` and `PreImagesRepresentative` to validate inputs, and add `NC` variants (e.g. `PreImagesNC`) to allow disabling these checks again
+
+### New features
+
+- [#6876](https://github.com/gap-system/gap/pull/6876) Add `ConformalOrthogonalGroup`, `ConformalUnitaryGroup` and the projective conformal groups
+- [#6536](https://github.com/gap-system/gap/pull/6536) Add `RunProcess`, a safer and more powerful alternative to `Exec`
+- [#6509](https://github.com/gap-system/gap/pull/6509) Add an accumulating SHA256 API (`SHA256State`, `UpdateSHA256`, `UpdateSHA256File`)
+- [#6505](https://github.com/gap-system/gap/pull/6505) Add `HexSHA256File` for computing the SHA256 checksum of a file
+- [#6504](https://github.com/gap-system/gap/pull/6504) Add `CurrentSecondsSinceEpoch` for obtaining the current date and time
+- [#6502](https://github.com/gap-system/gap/pull/6502) Add `IsFittingFree`
+- [#6487](https://github.com/gap-system/gap/pull/6487) Add `IsFrattiniFree` (technically it existed before but had no methods for actually computing it)
+- [#6455](https://github.com/gap-system/gap/pull/6455) Add `ChiefLength` (length of any chief series)
+
+### Performance improvements
+
+- [#6906](https://github.com/gap-system/gap/pull/6906) Speed up `Resultant` over finite fields
+- [#6899](https://github.com/gap-system/gap/pull/6899) Speed up polynomial division over small finite fields
+- [#6897](https://github.com/gap-system/gap/pull/6897) Speed up `ReduceCoeffs` for long plain lists
+- [#6894](https://github.com/gap-system/gap/pull/6894) Speed up `IsEmpty` for lists of mutable lists
+- [#6856](https://github.com/gap-system/gap/pull/6856) Speed up determinants of compressed matrices
+- [#6828](https://github.com/gap-system/gap/pull/6828) Speed up `SymmetricParts` and `AntiSymmetricParts`
+- [#6823](https://github.com/gap-system/gap/pull/6823) Speed up subspace intersections and sums over non-prime finite fields
+- [#6818](https://github.com/gap-system/gap/pull/6818) Speed up `Embedding(P, 2)` for semidirect products with vector spaces
+- [#6817](https://github.com/gap-system/gap/pull/6817) Speed up `ConvertToVectorRep` and `CopyToVectorRep`
+- [#6804](https://github.com/gap-system/gap/pull/6804) Speed up `IrreducibleModules` for groups with a nontrivial p-core
+- [#6793](https://github.com/gap-system/gap/pull/6793) Speed up `IsSubset` for a long and a short list
+- [#6756](https://github.com/gap-system/gap/pull/6756) Add `EnumeratorOfCombinations( mset, k )` and speed up orbits of permutation groups on sets and tuples
+- [#6674](https://github.com/gap-system/gap/pull/6674) Speed up partition backtrack in full symmetric groups
+- [#6662](https://github.com/gap-system/gap/pull/6662) Speed up `AutomorphismGroup` for some groups with many normal subgroups
+- [#6649](https://github.com/gap-system/gap/pull/6649) Speed up row and column operations such as `AddMatrixRowsLeft` for `IsGenericMatrixRep`
+- [#6630](https://github.com/gap-system/gap/pull/6630) Speed up `SemiSimpleType` and `DirectSumDecomposition` for Lie algebras
+- [#6621](https://github.com/gap-system/gap/pull/6621) Speed up `AdjointMatrix`, `RightDerivations` and `LeftDerivations`
+- [#6619](https://github.com/gap-system/gap/pull/6619) Speed up multiplication in universal enveloping algebras
+- [#6605](https://github.com/gap-system/gap/pull/6605) Speed up stabilizer chain verification when a base is known
+- [#6604](https://github.com/gap-system/gap/pull/6604) Speed up `NormalClosure` for permutation groups
+- [#6603](https://github.com/gap-system/gap/pull/6603) Fix occasional very slow stabilizer chain verification, making e.g. `Socle(PGL(2,4489))` consistently faster
+- [#6574](https://github.com/gap-system/gap/pull/6574) Speed up handling of certain finite cyclotomic matrix groups that got slower in GAP 4.16
+- [#6547](https://github.com/gap-system/gap/pull/6547) Speed up `Extensions(G,M)` for a non-solvable `G`, as well as `LargerQuotientBySubgroupAbelianization` and `MaximalAbelianQuotient` for certain subgroups of fp groups
+- [#6544](https://github.com/gap-system/gap/pull/6544) Improve overall performance of isomorphism test for groups
+- [#6500](https://github.com/gap-system/gap/pull/6500) Speed up `AutomorphismGroup` for solvable Frattini-free groups
+- [#6495](https://github.com/gap-system/gap/pull/6495) Speed up powering a matrix by a large exponent when its minimal polynomial is small
+- [#6494](https://github.com/gap-system/gap/pull/6494) Speed up computing automorphisms/isomorphisms of solvable groups
+- [#6485](https://github.com/gap-system/gap/pull/6485) Speed up `SchurCover`, `EpimorphismSchurCover` and `AbelianInvariantsMultiplier`
+- [#6461](https://github.com/gap-system/gap/pull/6461) Fix hangs and errors when constructing group extensions
+- [#6293](https://github.com/gap-system/gap/pull/6293) Speed up matrix powering, by improving the heuristic for choosing between different algorithms
+
+### Improved and extended functionality
+
+- [#6919](https://github.com/gap-system/gap/pull/6919) Make `GroupWithMemory` and other objects with memory work for groups of matrix objects
+- [#6916](https://github.com/gap-system/gap/pull/6916) Make `PrimeDivisors` return a mutable list
+- [#6895](https://github.com/gap-system/gap/pull/6895) Let `PowerModCoeffs` accept the exponent 0
+- [#6894](https://github.com/gap-system/gap/pull/6894) Let early methods of attributes and properties run before the type of an internal object is computed, and give stored attribute values precedence over them
+- [#6892](https://github.com/gap-system/gap/pull/6892) Add `Size` methods for list and position dictionaries
+- [#6836](https://github.com/gap-system/gap/pull/6836) Support non-prime `k` in `RootsUnityMod`
+- [#6810](https://github.com/gap-system/gap/pull/6810) Add `Projection` for semidirect products with a vector space
+- [#6797](https://github.com/gap-system/gap/pull/6797) Change `EnumeratorOfCombinations(mset)` to make it equal to `Combinations(mset)`
+- [#6775](https://github.com/gap-system/gap/pull/6775) Allow multiplying `infinity` and `-infinity` by nonzero rationals
+- [#6702](https://github.com/gap-system/gap/pull/6702) Add `Embedding` and `Projection` for direct sums of rings
+- [#6673](https://github.com/gap-system/gap/pull/6673) Add `testfiles` to package extension declarations
+- [#6618](https://github.com/gap-system/gap/pull/6618) Add `Embedding` and `Projection` for direct sums of algebras
+- [#6572](https://github.com/gap-system/gap/pull/6572) Add `Extensions( G, map )` where `map` is a group homomorphism to a matrix group
+- [#6565](https://github.com/gap-system/gap/pull/6565) Make `Process` distinguish exit code from failure
+- [#6497](https://github.com/gap-system/gap/pull/6497) Validate GitHub usernames in package metadata
+- [#6439](https://github.com/gap-system/gap/pull/6439) Further improvements to the Emscripten-based WebAssembly version of GAP
+
+### Changes in the documentation
+
+- [#6687](https://github.com/gap-system/gap/pull/6687) Restructure the reference manual chapter on GAP packages
+- [#6677](https://github.com/gap-system/gap/pull/6677) Move the guide to writing packages from chapter 76 of the reference manual to the website
+- [#6607](https://github.com/gap-system/gap/pull/6607) Point to the website for package submission
+- [#6606](https://github.com/gap-system/gap/pull/6606) Correct and extend the documentation of package tests and loading
+- [#6520](https://github.com/gap-system/gap/pull/6520) Fix and document argument handling of `Blocks`, `Cycle`, `Permutation` and related functions; `Blocks` and `RepresentativesMinimalBlocks` now reject intransitive actions
+
+### Build system
+
+- [#6744](https://github.com/gap-system/gap/pull/6744) Update bundled zlib to 1.3.2
+- [#6738](https://github.com/gap-system/gap/pull/6738) Fix building bundled GMP with C23 compilers
+- [#6533](https://github.com/gap-system/gap/pull/6533) Fix `--with-zlib=PREFIX` being ignored by the `configure` script
+
+### Changes to the **Julia** integration
+
+- [#6729](https://github.com/gap-system/gap/pull/6729) Fix two crashes in the Julia GC integration
+
+### Changes to the `libgap` interface
+
+- [#6788](https://github.com/gap-system/gap/pull/6788) Fix GAP objects being garbage collected while still in use in SageMath on ARM and other non-x86 platforms
+
+### Fixed bugs that could lead to incorrect results
+
+- [#6927](https://github.com/gap-system/gap/pull/6927) Fix `MTX.ModuleAutomorphisms` over non-prime fields
+- [#6900](https://github.com/gap-system/gap/pull/6900) Fix hang in `CycList([])` and wrong results after `CycList` errors
+- [#6891](https://github.com/gap-system/gap/pull/6891) Fix products and compositions of straight line programs that overwrite their inputs
+- [#6889](https://github.com/gap-system/gap/pull/6889) Fix `PrimitiveRootMod` with a lower bound for moduli 2 and 4
+- [#6849](https://github.com/gap-system/gap/pull/6849) Fix wrong results of `DegreeIndeterminate` and `Resultant` for zero polynomials
+- [#6831](https://github.com/gap-system/gap/pull/6831) Fix a bug in `NiceMonomorphism` for groups of automorphisms that could lead to wrong group orders and errors in `SubgroupsSolvableGroup`
+- [#6808](https://github.com/gap-system/gap/pull/6808) Fix `MaximalSubgroupClassReps` sometimes omitting maximal subgroups of diagonal type
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `Factors` over the rationals sometimes returning a reducible factor as irreducible, if the remaining polynomial could split into two factors of half its degree
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `Derivative` of Laurent polynomials with negative exponents, e.g. `Derivative(x^-1)` returned `x^-2`
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `Derivative` of univariate rational functions storing a wrong factorization of the new denominator, after which `Factors` could return reducible factors
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `=` for univariate rational functions in different indeterminates, e.g. `1/(x+1) = 1/(y+1)` returned `true`
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `LeadingCoefficient(pol, ind)` returning zero if `pol` does not involve the indeterminate `ind`
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix multiplication of polynomials by scalars over rings with zero divisors (such as `Integers mod 4`) leaving terms with coefficient zero, so that e.g. `IsZero` and `DegreeOfLaurentPolynomial` gave wrong answers
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `IsPrimitivePolynomial(F, pol)` returning `true` for some polynomials whose coefficients do not lie in `F`
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `RootBound` possibly returning a bound that is too small, if its numerical approximation fails
+- [#6805](https://github.com/gap-system/gap/pull/6805) Fix automorphism group computations and isomorphism tests for groups with nontrivial solvable radical, which could miss automorphisms or run into an error
+- [#6803](https://github.com/gap-system/gap/pull/6803) Fix `AbelianInvariantsSubgroupFpGroupMtc` for some subgroups with free abelian abelianization
+- [#6803](https://github.com/gap-system/gap/pull/6803) Fix subgroup presentations from the Modified Todd-Coxeter method sometimes missing relators
+- [#6802](https://github.com/gap-system/gap/pull/6802) Fix a bug in `SubgroupsSolvableGroup` that could lead to wrong results
+- [#6790](https://github.com/gap-system/gap/pull/6790) Fix `Embedding` and `Projection` of pc group direct products to not error or return corrupted results
+- [#6774](https://github.com/gap-system/gap/pull/6774) Fix `Factors` over the rationals sometimes returning a reducible polynomial as irreducible
+- [#6772](https://github.com/gap-system/gap/pull/6772) Fix `InducedClassFunction` for monomorphisms
+- [#6770](https://github.com/gap-system/gap/pull/6770) Fix `DirectSumOfAlgebraModules` and `TensorProductOfAlgebraModules` for bimodules
+- [#6767](https://github.com/gap-system/gap/pull/6767) Fix `InjectionZeroMagma` claiming to be bijective
+- [#6749](https://github.com/gap-system/gap/pull/6749) Fix `OrbitStabilizer` returning bogus orbits for some actions
+- [#6739](https://github.com/gap-system/gap/pull/6739) Fix `MTX.InducedActionSubmodule`, `MTX.InducedActionFactorModule` and `MTX.InducedAction` returning wrong modules instead of `fail` for a subspace that is not a submodule
+- [#6737](https://github.com/gap-system/gap/pull/6737) Fix `AsSubmagma`, `AsSubsemigroup` and `AsSubmonoid` to actually check that the elements are closed under multiplication
+- [#6725](https://github.com/gap-system/gap/pull/6725) Fix `MinimalGeneratingSet` returning a non-minimal generating set of cyclic groups
+- [#6723](https://github.com/gap-system/gap/pull/6723) Fix `IrrConlon` returning characters several times
+- [#6697](https://github.com/gap-system/gap/pull/6697) Fix `IsString` for immutable sorted strings
+- [#6640](https://github.com/gap-system/gap/pull/6640) Fix `LinearCharacters( G )` for character tables whose classes are ordered differently from `ConjugacyClasses( G )`
+- [#6617](https://github.com/gap-system/gap/pull/6617) Fix wrong `IsZero` for sublists of 8-bit vectors
+- [#6616](https://github.com/gap-system/gap/pull/6616) Fix wrong `IsOne` for wrapped additive elements
+- [#6615](https://github.com/gap-system/gap/pull/6615) Fix wrong `IsOne` and `IsZero` of zero GF(2) matrices
+- [#6582](https://github.com/gap-system/gap/pull/6582) Fix wrong results of the Baum-Clausen algorithm for some groups
+- [#6544](https://github.com/gap-system/gap/pull/6544) Fix a bug in the isomorphism test for groups
+- [#6535](https://github.com/gap-system/gap/pull/6535) Fix preimage computation for field homomorphisms
+- [#6460](https://github.com/gap-system/gap/pull/6460) Fix a bug that could lead to `ContainedConjugates` returning too many results (i.e., with some entries representing the same conjugacy classes)
+
+### Fixed bugs that could lead to crashes
+
+- [#6825](https://github.com/gap-system/gap/pull/6825) Fix crash in `ConvertToVectorRep` for field size 1
+- [#6714](https://github.com/gap-system/gap/pull/6714) Fix a possible crash after assigning a GF(2) vector to a one-row compressed matrix
+
+### Fixed bugs that could lead to unexpected errors
+
+- [#6941](https://github.com/gap-system/gap/pull/6941) Fix "illegal actbase" error in `IsomorphismGroups`
+- [#6883](https://github.com/gap-system/gap/pull/6883) Fix `Trace` for matrix objects
+- [#6835](https://github.com/gap-system/gap/pull/6835) Make `PrimalityProof` return `false` for composites instead of running into a break loop
+- [#6803](https://github.com/gap-system/gap/pull/6803) Fix an error in `AugmentedCosetTableInWholeGroup` when generators are given
+- [#6803](https://github.com/gap-system/gap/pull/6803) Fix `PresentationSubgroupMtc` rejecting its optional print level argument
+- [#6803](https://github.com/gap-system/gap/pull/6803) Fix errors in `AbelianInvariantsNormalClosureFpGroupRrs` and `IsInfiniteAbelianizationGroup` for large exponents
+- [#6789](https://github.com/gap-system/gap/pull/6789) Fix an error in `Irr` for some large p-groups
+- [#6786](https://github.com/gap-system/gap/pull/6786) Fix `AsField` for a single cyclotomic collection
+- [#6780](https://github.com/gap-system/gap/pull/6780) Fix `InnerAutomorphismGroup` for abelian groups
+- [#6773](https://github.com/gap-system/gap/pull/6773) Fix errors after `GroupHomomorphismByImages` when the generators are given as a new list equal to `GeneratorsOfGroup`
+- [#6739](https://github.com/gap-system/gap/pull/6739) Fix `MTX.DegreeSplittingField` for modules on which no MeatAxe test has been run yet
+- [#6695](https://github.com/gap-system/gap/pull/6695) Fix `MTX.ModuleAutomorphisms` for fields with more than 256 elements
+- [#6668](https://github.com/gap-system/gap/pull/6668) Fix `MTX.FieldGenCentMat` for modules not yet tested for absolute irreducibility
+- [#6620](https://github.com/gap-system/gap/pull/6620) Fix `PthPowerImage` for simple Lie algebras of type S and H
+- [#6512](https://github.com/gap-system/gap/pull/6512) Fix `SimpleGroupsIterator` for start values just below 10^18
+- [#6462](https://github.com/gap-system/gap/pull/6462) Fix a rare error leading to a break loop when computing automorphism groups
+
+### Other fixed bugs
+
+- [#6939](https://github.com/gap-system/gap/pull/6939) Fix `browser` and `firefox` help viewers on Windows
+- [#6834](https://github.com/gap-system/gap/pull/6834) Fix `CopyToVectorRep` for empty input to still return a new vector (and not the input again)
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix the heuristic gcd for multivariate rational polynomials, which never succeeded. As a result, multivariate rational functions are now cancelled (e.g. `((x+y)*(x-y))/((x+y)^2)` now gives `(x-y)/(x+y)`), `IsUnivariateRationalFunction` no longer runs into an error for such quotients, and arithmetic with multivariate rational functions is faster
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `SetName` for Laurent polynomials that are not indeterminates, which renamed the indeterminate or ran into an error
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix an error in `SplittingField` for nonzero constant polynomials over finite fields
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix an error in `IsPrimitivePolynomial` for constant polynomials
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix `Factors` over large finite fields running out of memory, as it computed discrete logarithms to take `p`-th roots of coefficients
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix a performance problem when factoring polynomials over fields of characteristic 2
+- [#6806](https://github.com/gap-system/gap/pull/6806) Fix a bound used in the modular gcd algorithm for rational polynomials, that could make it run for a very long time
+- [#6803](https://github.com/gap-system/gap/pull/6803) `IsStandardized` now respects `CosetTableStandard` and accepts the standard as an optional argument
+- [#6803](https://github.com/gap-system/gap/pull/6803) Fix an infinite loop in coset enumeration with option `quiet` when the coset limit is reached
+- [#6787](https://github.com/gap-system/gap/pull/6787) Fix `InverseMonoid` and `InverseSemigroup` for permutations
+- [#6784](https://github.com/gap-system/gap/pull/6784) Fix `Embedding` of a family into its `LieFamily`
+- [#6776](https://github.com/gap-system/gap/pull/6776) Fix `Process` changing GAP's directory on Cygwin
+- [#6733](https://github.com/gap-system/gap/pull/6733) Fix `ConvertToCharacterTable` for records with a group
+- [#6728](https://github.com/gap-system/gap/pull/6728) Make repeated `FactorGroup(G,N)` calls return the same group
+- [#6727](https://github.com/gap-system/gap/pull/6727) Fix `IsNaturalAlternatingGroup` hanging if 1 is fixed
+- [#6706](https://github.com/gap-system/gap/pull/6706) Fix typing non-ASCII characters at the prompt
+- [#6691](https://github.com/gap-system/gap/pull/6691) Fix `MakeImmutable` for compressed GF(2) matrices to also make the last row immutable
+- [#6688](https://github.com/gap-system/gap/pull/6688) Fix `SemiSimpleType` looping forever for some non-split Lie algebras
+- [#6675](https://github.com/gap-system/gap/pull/6675) Fix a bug in the Deep Thought collector for polycyclic groups where the output could be unreduced when one factor was empty
+- [#6647](https://github.com/gap-system/gap/pull/6647) Fix bounds and mutability checks in `SwapMatrixRows` for plain list matrices
+- [#6611](https://github.com/gap-system/gap/pull/6611) Fix `BibEntry` for yyyy-mm-dd package dates
+- [#6584](https://github.com/gap-system/gap/pull/6584) Fix interface with `xgap` and `GAP.app` (`WindowCmd` corrupting long answers or ones containing `@`)
+- [#6518](https://github.com/gap-system/gap/pull/6518) Fix prompt characters being repainted in the input color
+
+### Package distribution
+
+#### Notable package updates
+
+Packages are released independently of GAP; see each package's changelog
+for details. Highlights since GAP 4.16.1:
+
+- New package **Idp5**: identifies groups of order dividing p^5.
+- **ANUPQ** 3.4.0: fixes `PqDescendants` returning wrong descendants
+  (missing groups or isomorphic duplicates) in several situations,
+  wrong results of `StandardPresentation` and `PqEpimorphism`, and
+  many crashes and hangs of the `pq` program. New option
+  `LastClassAutomorphisms := false` makes `PqDescendants` much faster
+  when the automorphism groups of the last class are not needed.
+- **AutPGrp** 1.13: automorphism groups of p-groups whose automorphism
+  group is small compared to the GL of the Frattini quotient take under
+  a second instead of hours, e.g. `SmallGroup(512, 10481128)`.
+- **ClassicalMaximals** 1.3: classes C1 to C8 in all dimensions, and
+  fixes for missing, duplicate or wrongly generated maximal subgroups.
+- **curlInterface** 2.5.0: TLS certificates are verified again by default;
+  earlier versions disabled verification.
+- **GUAVA** 3.22/3.23: fixes several decoders (generalized Reed-Solomon,
+  BCH, Hamming, cyclic) that returned wrong words, and `RootsCode`'s BCH
+  bound.
+- **PackageManager** 2.0.0: resolves dependencies before downloading,
+  adds `UpdateAllPackages` and user preferences. **Breaking:** the
+  `InstallPackageFrom...` functions are removed; `InstallPackage`
+  handles all sources.
+- **Polycyclic** 2.19: fixes wrong results or errors in more than 40
+  functions, among them `ComplementClasses`, `IsNilpotentGroup`,
+  `LowIndexSubgroupClasses` and `NormalizerPcpGroup`. New: `Intersection`
+  of arbitrary subgroups of pcp-groups, `RepresentativeAction`, and
+  `IsConjugate` for subgroups.
+- **PrimGrp** 5.0.1: the primitive groups of degree 4096 to 8191 now ship
+  with the package, so all degrees below 8192 are available without a
+  separate download. `PrimitiveIdentification` is faster. **Breaking:**
+  the irreducible solvable matrix groups (`IrreducibleSolvableGroupMS`
+  and friends) are removed; use the `irredsol` package, which covers
+  them. Generators of 1444 groups changed, and 2149 group names lost the
+  space after commas, e.g. `PSL(2,25).2_3`; the numbering did not change.
+- **recog** 1.6.0: recognises An and Sn of degree n >= 7 in any
+  representation (was n >= 11), names classical groups in dimension 2,
+  handles matrix groups written over a larger field than needed, and
+  uses black-box recognition of SL(d,q) in defining characteristic. Many
+  fixes for wrong sizes and errors, especially in `RecogniseClassical`.
+- **Native Windows**: ANUPQ, IO, nq, kbmag, ferret and Semigroups now
+  build for the experimental native Windows port.
+
+#### New packages redistributed with GAP
+
+- [**Idp5**](https://heikodietrich.github.io/idp5/) 1.0.0: Identification of the groups of order dividing p^5, by Heiko Dietrich, Henrik Schanze
+
+#### Updated packages redistributed with GAP
+
+The GAP 4.17.0-beta1 distribution contains 174 packages, of which 66 have been
+updated since GAP 4.16.1. The full list of updated packages is given below:
+
+- [**ANUPQ**](https://gap-packages.github.io/anupq/): 3.3.3 -> 3.4.0
+- [**AutoDoc**](https://gap-packages.github.io/AutoDoc): 2026.06.30 -> 2026.11.15
+- [**AutomGrp**](https://gap-packages.github.io/automgrp): 1.3.3 -> 1.4.0
+- [**AutPGrp**](https://gap-packages.github.io/autpgrp/): 1.12.0 -> 1.13.1
+- [**Browse**](https://www.math.rwth-aachen.de/~Browse): 1.8.23 -> 1.8.24
+- [**CAP**](https://homalg-project.github.io/pkg/CAP): 2026.07-04 -> 2026.12-16
+- [**CddInterface**](https://homalg-project.github.io/CddInterface): 2026.03.02 -> 2026.10.01
+- [**ClassicalMaximals**](https://gap-packages.github.io/ClassicalMaximals/): 1.1 -> 1.3
+- [**cohomolo**](https://gap-packages.github.io/cohomolo): 1.7.0 -> 1.7.1
+- [**curlInterface**](https://gap-packages.github.io/curlInterface/): 2.4.4 -> 2.5.0
+- [**EDIM**](https://www.math.rwth-aachen.de/~Frank.Luebeck/EDIM): 1.3.8 -> 1.3.9
+- [**ferret**](https://gap-packages.github.io/ferret/): 1.0.16 -> 1.0.17
+- [**FGA**](https://gap-packages.github.io/fga/): 1.5.0 -> 1.5.1
+- [**FinInG**](https://gap-packages.github.io/FinInG): 1.5.6 -> 1.5.7
+- [**Forms**](https://gap-packages.github.io/forms): 1.3.0 -> 1.4.0
+- [**GAPDoc**](https://www.math.rwth-aachen.de/~Frank.Luebeck/GAPDoc): 1.6.10 -> 1.6.11
+- [**GBNP**](https://gap-packages.github.io/gbnp/): 1.1.0 -> 1.2.0
+- [**GeneralizedMorphismsForCAP**](https://homalg-project.github.io/pkg/GeneralizedMorphismsForCAP): 2026.06-01 -> 2026.12-01
+- [**genss**](https://gap-packages.github.io/genss): 1.6.10 -> 1.7.0
+- [**groupoids**](https://gap-packages.github.io/groupoids/): 1.83 -> 1.84
+- [**GrpConst**](https://gap-packages.github.io/grpconst/): 2.7.0 -> 2.7.1
+- [**Guarana**](https://gap-packages.github.io/guarana/): 0.96.3 -> 0.96.4
+- [**GUAVA**](https://gap-packages.github.io/guava): 3.21 -> 3.23
+- [**HAP**](https://gap-packages.github.io/hap): 1.78 -> 1.79
+- [**IBNP**](https://gap-packages.github.io/ibnp/): 0.18 -> 0.21
+- [**InduceReduce**](https://gap-packages.github.io/InduceReduce/): 1.4 -> 1.5
+- [**IO**](https://gap-packages.github.io/io): 4.10.0 -> 4.11.1
+- [**json**](https://gap-packages.github.io/json/): 2.4.0 -> 3.0.0
+- [**JupyterViz**](https://gap-packages.github.io/jupyterviz): 1.5.6 -> 1.5.7
+- [**kan**](https://gap-packages.github.io/kan/): 1.37 -> 1.38
+- [**kbmag**](https://gap-packages.github.io/kbmag): 1.6.0 -> 1.6.1
+- [**LinearAlgebraForCAP**](https://homalg-project.github.io/pkg/LinearAlgebraForCAP): 2026.06-02 -> 2026.12-01
+- [**ModIsom**](https://gap-packages.github.io/modisom/): 3.1.0 -> 3.2.0
+- [**ModularGroup**](https://ag-weitze-schmithusen.github.io/ModularGroup): 2.0.3 -> 2.1.0
+- [**ModulePresentationsForCAP**](https://homalg-project.github.io/pkg/ModulePresentationsForCAP): 2026.06-01 -> 2026.12-01
+- [**MonoidalCategories**](https://homalg-project.github.io/pkg/MonoidalCategories): 2026.08-02 -> 2026.12-01
+- [**nq**](https://gap-packages.github.io/nq/): 2.5.11 -> 2.6.1
+- [**NumericalSgps**](https://gap-packages.github.io/numericalsgps): 1.4.0 -> 1.5.0
+- [**OpenMath**](https://gap-packages.github.io/openmath): 11.5.5 -> 11.5.6
+- [**orb**](https://gap-packages.github.io/orb): 5.1.0 -> 5.1.1
+- [**Origami**](https://AG-Weitze-Schmithusen.github.io/Origami/): 2.0.4 -> 2.0.6
+- [**PackageMaker**](https://gap-packages.github.io/PackageMaker): 1.0.2 -> 1.1.1
+- [**PackageManager**](https://gap-packages.github.io/PackageManager/): 1.6.4 -> 2.0.0
+- [**Polycyclic**](https://gap-packages.github.io/polycyclic/): 2.18 -> 2.19
+- [**polymaking**](https://gap-packages.github.io/polymaking/): 0.8.9 -> 0.9.0
+- [**PrimGrp**](https://gap-packages.github.io/primgrp/): 4.0.3 -> 5.0.1
+- [**qpa**](https://gap-packages.github.io/qpa): 1.37 -> 1.38
+- [**RCWA**](https://gap-packages.github.io/rcwa/): 4.10.0 -> 4.10.2
+- [**RDS**](https://gap-packages.github.io/rds/): 1.10 -> 1.11
+- [**recog**](https://gap-packages.github.io/recog): 1.5.1 -> 1.6.0
+- [**RepnDecomp**](https://gap-packages.github.io/RepnDecomp): 1.3.1 -> 1.3.2
+- [**Repsn**](https://gap-packages.github.io/repsn/): 3.1.3 -> 3.1.4
+- [**ResClasses**](https://gap-packages.github.io/resclasses/): 4.7.4 -> 4.8.0
+- [**Semigroups**](https://semigroups.github.io/Semigroups): 5.6.3 -> 5.7.1
+- [**SglPPow**](https://gap-packages.github.io/sglppow/): 2.6 -> 2.7
+- [**SLA**](https://gap-packages.github.io/sla/): 1.6.2 -> 1.6.3
+- [**SmallClassNr**](https://stertooy.github.io/SmallClassNr): 1.7.0 -> 1.7.3
+- [**Smallsemi**](https://gap-packages.github.io/smallsemi/): 0.7.2 -> 0.7.4
+- [**Sophus**](https://gap-packages.github.io/sophus/): 1.27 -> 1.28
+- [**SpinSym**](https://gap-packages.github.io/spinsym/): 1.5.2 -> 1.6.0
+- [**StandardFF**](https://www.math.rwth-aachen.de/~Frank.Luebeck/gap/StandardFF/): 1.0 -> 1.1
+- [**TwistedConjugacy**](https://stertooy.github.io/TwistedConjugacy): 3.4.1 -> 3.5.0
+- [**utils**](https://gap-packages.github.io/utils): 0.98 -> 1.02
+- [**Wedderga**](https://gap-packages.github.io/wedderga): 4.12.1 -> 4.12.2
+- [**XGAP**](https://gap-packages.github.io/xgap): 4.33 -> 4.34
+- [**XMod**](https://gap-packages.github.io/xmod/): 2.99 -> 3.01
+
 ## GAP 4.16.1 (August 2026)
 
 The following gives an overview of the changes compared to the previous
