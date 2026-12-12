@@ -486,6 +486,11 @@ template <>
 void Generic<Pk>::transpose(packmat_mat d, packmat_mat a)
 {
     const uint32_t nr = a.nrows, nc = a.ncols;
+    // a vector has the same words as a row and as a column
+    if (nr == 1 || nc == 1) {
+        memcpy(d.w, a.w, plain_words(a) * sizeof(uint64_t));
+        return;
+    }
     const uint32_t ra = layout_rpw(CPW, nc), rd = layout_rpw(CPW, nr);
     const size_t   sa = ra > 1 ? 1 : layout_stride(CPW, nc);
     const size_t   sd = layout_stride(CPW, nr);

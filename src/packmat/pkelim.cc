@@ -1273,10 +1273,24 @@ int echelon(packmat_mat   m,
                           scratch, p, *m.f);
 }
 
+// Rank works on a^T (rank a = rank a^T) if a's rows share units and a^T's
+// do not: a copy of a's rows, a unit each, would take up to cpw times a's
+// words, a^T about as many
+template <class K>
+bool rank_on_transpose(uint32_t nrows, uint32_t ncols)
+{
+    return ncols > 0 && ncols <= K::CPW / 2 && nrows > K::CPW / 2;
+}
+
 // Rank and determinant: rows of a unit or more in a copy, then the tables
 template <class K>
 size_t rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 {
+    if (rank_on_transpose<K>(nrows, ncols)) {
+        const uint32_t t = nrows;
+        nrows = ncols;
+        ncols = t;
+    }
     const size_t s = K::row_words(ncols);
     return ((size_t)nrows * s + (narrow<K>(s, nrows, false)
                                      ? 0
@@ -1291,16 +1305,27 @@ int rank(packmat_mat  a,
          packmat_poll poll,
          void *       data)
 {
-    Poll       p(poll, data);
-    const Rows c = { static_cast<uint64_t *>(scratch),
-                     K::row_words(a.ncols) };
-    if (K::copy_rows(c, a, p))
-        return PACKMAT_INTERRUPTED;
-    if (narrow<K>(c.s, a.nrows, false))
-        return narrow_echelon<K>(*a.f, c, a.nrows, a.ncols, false, rank, 0,
-                                 p);
-    return run_echelon<K>(c, a.nrows, a.ncols, 0, ECHELON_STOP_ANYWHERE, 0,
-                          rank, 0, c.w + (size_t)a.nrows * c.s, p, *a.f);
+    Poll     p(poll, data);
+    uint32_t nr = a.nrows, nc = a.ncols;
+    Rows     c = { static_cast<uint64_t *>(scratch), 0 };
+    if (rank_on_transpose<K>(nr, nc)) {
+        // a^T has rows at units; one tick for its words, as copy_rows
+        ops(a.f).transpose(packmat_mat_view(a.f, c.w, nc, nr), a);
+        nr = a.ncols;
+        nc = a.nrows;
+        c.s = K::row_words(nc);
+        if (p.tick((uint64_t)nr * c.s))
+            return PACKMAT_INTERRUPTED;
+    }
+    else {
+        c.s = K::row_words(nc);
+        if (K::copy_rows(c, a, p))
+            return PACKMAT_INTERRUPTED;
+    }
+    if (narrow<K>(c.s, nr, false))
+        return narrow_echelon<K>(*a.f, c, nr, nc, false, rank, 0, p);
+    return run_echelon<K>(c, nr, nc, 0, ECHELON_STOP_ANYWHERE, 0, rank, 0,
+                          c.w + (size_t)nr * c.s, p, *a.f);
 }
 
 template <class K>

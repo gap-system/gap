@@ -519,16 +519,20 @@ void kind_shape(const packmat_field * f4,
     }
 
     // elimination on PK words with tables of at most 256 KiB: rank and
-    // determinant in a copy of rows of a word or more, the inverse in dst
-    // or, if its rows share words, in such a copy beside n indices;
-    // packmat_echelon on shared rows without scratch
+    // determinant in a copy of rows of a word or more (rank of a^T if a's
+    // rows share words and a^T's do not), the inverse in dst or, if its
+    // rows share words, in such a copy beside n indices; packmat_echelon on
+    // shared rows without scratch
     const size_t tables = (size_t)256 << 10;
     const size_t copy = (size_t)nr * packmat::pk_words(16, nc) * 8;
+    const size_t rcopy = nc > 0 && nc <= 8 && nr > 8
+                             ? (size_t)nc * packmat::pk_words(16, nr) * 8
+                             : copy;
     const size_t perm = ((size_t)nr * 4 + 7) / 8 * 8;
     CHECK(packmat_echelon_scratch(f4, nr, nc) <=
           (nc <= 8 && nc > 0 ? 0 : tables));
-    CHECK(packmat_rank_scratch(f4, nr, nc) >= copy &&
-          packmat_rank_scratch(f4, nr, nc) <= copy + tables);
+    CHECK(packmat_rank_scratch(f4, nr, nc) >= rcopy &&
+          packmat_rank_scratch(f4, nr, nc) <= rcopy + tables);
     if (nr == nc) {
         CHECK(packmat_determinant_scratch(f4, nr) ==
               packmat_rank_scratch(f4, nr, nr));

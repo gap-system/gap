@@ -1416,6 +1416,23 @@ void test_gf2_interrupts()
 
 // packmat.h's bounds on the scratch: packmat_echelon at most 256 KiB,
 // rank and determinant a copy plus that, the inverse n indices plus that
+// The bytes of the copy that rank takes: PK and GF3 copy rows a word or
+// unit each, but a^T when a's rows share words or units and a^T's do not
+static uint64_t
+rank_copy(int kind, const packmat_field * f, uint32_t r, uint32_t c)
+{
+    if (kind != PACKMAT_PK && kind != PACKMAT_GF3)
+        return packmat_matrix_words(f, r, c) * 8;
+    const uint32_t cpw = kind == PACKMAT_PK ? 16 : 64;
+    if (c > 0 && c <= cpw / 2 && r > cpw / 2) {
+        const uint32_t t = r;
+        r = c;
+        c = t;
+    }
+    const uint64_t unit = kind == PACKMAT_PK ? 8 : 16;
+    return (uint64_t)r * ((c + (uint64_t)cpw - 1) / cpw) * unit;
+}
+
 void test_scratch_bounds()
 {
     const KindModulus kinds[] = { { PACKMAT_GF2, 2 },
@@ -1439,11 +1456,7 @@ void test_scratch_bounds()
                  q.kind, (unsigned long long)q.n);
         for (uint32_t r : dims)
             for (uint32_t c : dims) {
-                size_t copy = packmat_matrix_words(F.f, r, c) * 8;
-                if (q.kind == PACKMAT_PK)
-                    copy = (size_t)r * ((c + 15) / 16) * 8;
-                if (q.kind == PACKMAT_GF3)
-                    copy = (size_t)r * 2 * ((c + 63) / 64) * 8;
+                const size_t copy = rank_copy(q.kind, F.f, r, c);
                 CHECK(packmat_echelon_scratch(F.f, r, c) <= most);
                 CHECK(packmat_rank_scratch(F.f, r, c) <= copy + most);
                 CHECK(packmat_rank_scratch(F.f, r, c) >= copy);
@@ -1593,12 +1606,12 @@ unsigned diag_rank_polls(const ElimKind & K, uint32_t nr, uint32_t nc)
     return q.polls;
 }
 
-// Poll counts of the PK elimination on fixed inputs, by every route: the
-// narrow code on rows that share words, of one and of two words, the
-// tables, the inverse through M8 cells, packmat_echelon with a
-// transformation; the copies' ticks carry into the elimination. Then a
-// stop at the first poll, which for copies of 2^16 words or more is the
-// copy's.
+// Poll counts of the PK elimination on fixed inputs, by every route: rank
+// of rows that share words on the transpose, the narrow code on rows of
+// one and of two words, the tables, the inverse through M8 cells,
+// packmat_echelon with a transformation; the copies' ticks carry into the
+// elimination. Then a stop at the first poll, which for copies of 2^16
+// words or more is the copy's (1100000 x 1: the transpose's).
 void test_pk_poll_literals()
 {
     struct Case {
@@ -1607,7 +1620,7 @@ void test_pk_poll_literals()
         unsigned polls[2];    // p = 5, 7
     };
     const Case cases[] = {
-        { RANK, 30000, 8, 0, { 4, 4 } },
+        { RANK, 30000, 8, 0, { 2, 2 } },
         { RANK, 20000, 20, 0, { 10, 10 } },
         { DETERMINANT, 300, 300, 0, { 5, 5 } },
         { RANK, 300, 300, 200, { 4, 4 } },
@@ -1615,7 +1628,7 @@ void test_pk_poll_literals()
         { INVERSE, 299, 299, 0, { 14, 15 } },
         { ECHELON, 200, 300, 0, { 9, 10 } },
         { ECHELON, 300, 200, 150, { 9, 9 } },
-        { RANK, 66000, 1, 0, { 2, 2 } },
+        { RANK, 1100000, 1, 0, { 5, 7 } },
         { RANK, 33000, 17, 0, { 16, 16 } },
         { RANK, 4100, 257, 0, { 52, 54 } },
         { RANK, 3800, 257, 0, { 49, 51 } },
@@ -1629,8 +1642,8 @@ void test_pk_poll_literals()
             snprintf(where, sizeof(where),
                      "PK poll literals: p = %llu, op %d, %u x %u, rank %u",
                      (unsigned long long)p, c.op, c.nr, c.nc, c.rank);
-            // m and t only where the case uses them: t of 66000 x 66000
-            // does not fit in 32 bits
+            // m and t only where the case uses them: t of 1100000 x 1100000
+            // would take 605 GB
             Buf a(words(f, c.nr, c.nc)),
                 m(c.op == ECHELON ? words(f, c.nr, c.nc) : 0),
                 t(c.op == ECHELON || c.op == INVERSE ? words(f, c.nr, c.nr)
@@ -1723,11 +1736,12 @@ void test_pk_sparse_polls()
     }
 }
 
-// Poll counts of the GF3 elimination on fixed inputs: the tables on rows
-// that share units, of one unit and of more, the narrow code on many rows
-// of one unit (by pk_elim_override), the inverse, packmat_echelon with a
-// transformation; then a stop at the first poll, which for copies of 2^16
-// words or more is the copy's
+// Poll counts of the GF3 elimination on fixed inputs: rank of rows that
+// share units on the transpose, the tables on rows of one unit and of
+// more, the narrow code on many rows of one unit (by pk_elim_override), the
+// inverse, packmat_echelon with a transformation; then a stop at the first
+// poll, which for copies of 2^16 words or more is the copy's (2200000 x 1:
+// the transpose's)
 void test_gf3_poll_literals()
 {
     struct Case {
@@ -1737,7 +1751,7 @@ void test_gf3_poll_literals()
         bool     narrow;
     };
     const Case cases[] = {
-        { RANK, 40000, 20, 0, 7, false },
+        { RANK, 40000, 20, 0, 4, false },
         { RANK, 40000, 64, 0, 66, true },
         { RANK, 300, 300, 200, 1, false },
         { DETERMINANT, 600, 600, 0, 13, false },
@@ -1745,8 +1759,9 @@ void test_gf3_poll_literals()
         { INVERSE, 1500, 1500, 0, 438, false },
         { ECHELON, 200, 300, 0, 3, false },
         { ECHELON, 300, 200, 150, 3, false },
-        { RANK, 70000, 20, 0, 11, false },
+        { RANK, 70000, 20, 0, 8, false },
         { RANK, 33000, 65, 0, 35, false },
+        { RANK, 2200000, 1, 0, 3, false },
         { DETERMINANT, 1500, 1500, 0, 159, false },
     };
     Field                 F(PACKMAT_GF3, 3, 0);
