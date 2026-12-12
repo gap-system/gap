@@ -225,12 +225,13 @@ for details. Highlights since GAP 4.16.1:
   `LowIndexSubgroupClasses` and `NormalizerPcpGroup`. New: `Intersection`
   of arbitrary subgroups of pcp-groups, `RepresentativeAction`, and
   `IsConjugate` for subgroups.
-- **PrimGrp** 5.0.0: the primitive groups of degree 4096 to 8191 now ship
+- **PrimGrp** 5.0.1: the primitive groups of degree 4096 to 8191 now ship
   with the package, so all degrees below 8192 are available without a
   separate download. `PrimitiveIdentification` is faster. **Breaking:**
   the irreducible solvable matrix groups (`IrreducibleSolvableGroupMS`
   and friends) are removed; use the `irredsol` package, which covers
-  them. Generators of 1444 groups changed; the numbering did not.
+  them. Generators of 1444 groups changed, and 2149 group names lost the
+  space after commas, e.g. `PSL(2,25).2_3`; the numbering did not change.
 - **recog** 1.6.0: recognises An and Sn of degree n >= 7 in any
   representation (was n >= 11), names classical groups in dimension 2,
   handles matrix groups written over a larger field than needed, and
@@ -245,7 +246,7 @@ for details. Highlights since GAP 4.16.1:
 
 #### Updated packages redistributed with GAP
 
-The GAP 4.17.0-beta1 distribution contains 174 packages, of which 63 have been
+The GAP 4.17.0-beta1 distribution contains 174 packages, of which 66 have been
 updated since GAP 4.16.1. The full list of updated packages is given below:
 
 - [**ANUPQ**](https://gap-packages.github.io/anupq/): 3.3.3 -> 3.4.0
@@ -253,7 +254,7 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**AutomGrp**](https://gap-packages.github.io/automgrp): 1.3.3 -> 1.4.0
 - [**AutPGrp**](https://gap-packages.github.io/autpgrp/): 1.12.0 -> 1.13.1
 - [**Browse**](https://www.math.rwth-aachen.de/~Browse): 1.8.23 -> 1.8.24
-- [**CAP**](https://homalg-project.github.io/pkg/CAP): 2026.07-04 -> 2026.12-15
+- [**CAP**](https://homalg-project.github.io/pkg/CAP): 2026.07-04 -> 2026.12-16
 - [**CddInterface**](https://homalg-project.github.io/CddInterface): 2026.03.02 -> 2026.10.01
 - [**ClassicalMaximals**](https://gap-packages.github.io/ClassicalMaximals/): 1.1 -> 1.3
 - [**cohomolo**](https://gap-packages.github.io/cohomolo): 1.7.0 -> 1.7.1
@@ -268,6 +269,7 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**GeneralizedMorphismsForCAP**](https://homalg-project.github.io/pkg/GeneralizedMorphismsForCAP): 2026.06-01 -> 2026.12-01
 - [**genss**](https://gap-packages.github.io/genss): 1.6.10 -> 1.7.0
 - [**groupoids**](https://gap-packages.github.io/groupoids/): 1.83 -> 1.84
+- [**GrpConst**](https://gap-packages.github.io/grpconst/): 2.7.0 -> 2.7.1
 - [**Guarana**](https://gap-packages.github.io/guarana/): 0.96.3 -> 0.96.4
 - [**GUAVA**](https://gap-packages.github.io/guava): 3.21 -> 3.23
 - [**HAP**](https://gap-packages.github.io/hap): 1.78 -> 1.79
@@ -288,9 +290,11 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**OpenMath**](https://gap-packages.github.io/openmath): 11.5.5 -> 11.5.6
 - [**orb**](https://gap-packages.github.io/orb): 5.1.0 -> 5.1.1
 - [**Origami**](https://AG-Weitze-Schmithusen.github.io/Origami/): 2.0.4 -> 2.0.6
+- [**PackageMaker**](https://gap-packages.github.io/PackageMaker): 1.0.2 -> 1.1.1
 - [**PackageManager**](https://gap-packages.github.io/PackageManager/): 1.6.4 -> 2.0.0
 - [**Polycyclic**](https://gap-packages.github.io/polycyclic/): 2.18 -> 2.19
 - [**polymaking**](https://gap-packages.github.io/polymaking/): 0.8.9 -> 0.9.0
+- [**PrimGrp**](https://gap-packages.github.io/primgrp/): 4.0.3 -> 5.0.1
 - [**qpa**](https://gap-packages.github.io/qpa): 1.37 -> 1.38
 - [**RCWA**](https://gap-packages.github.io/rcwa/): 4.10.0 -> 4.10.2
 - [**RDS**](https://gap-packages.github.io/rds/): 1.10 -> 1.11
