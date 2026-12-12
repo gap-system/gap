@@ -110,6 +110,11 @@ true
 gap> ForAll( [ a, Matrix( IsZmodnZMatrixRep, R, [ [ 8, -1 ] ] ),
 >              Matrix( [ [ 8, -1 ] ], 2, m ) ], u -> u = m );
 true
+gap> Unpack( Vector( Enumerator( R ), v ) ) = AsList( R );
+true
+gap> m:= Matrix( IsZmodnZMatrixRep, R, [ [ 1, 2, 3 ], [ 4, 5, 0 ] ] );;
+gap> Unpack( TransposedMatMutable( m ) ) = TransposedMat( Unpack( m ) );
+true
 
 # sums and differences need equal dimensions
 gap> R:= Integers mod 6;;
@@ -175,6 +180,11 @@ gap> w[1]:= Z(257)^5;
 Error, <ob> must be an integer or in the base domain of <v>
 gap> w[1]:= 1/5;
 Error, <ob> must be an integer or in the base domain of <v>
+gap> Vector( [ 1/5, 1 ], v );
+Error, <l> must be a list of integers or of elements in <basedomain>
+gap> m:= ZeroMatrix( IsZmodnZMatrixRep, R, 2, 2 );;
+gap> m[1,1]:= 1/5;
+Error, <ob> must be an integer or in the base domain of <m>
 gap> AddRowVector( w, v, 1/5 );
 Error, <s> must be an integer or in the base domain of <v>
 gap> AddRowVector( w, v, ZmodnZObj( 1, 4 ), 1, 2 );
