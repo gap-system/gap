@@ -197,7 +197,10 @@ affect some users directly.
 #### Notable package updates
 
 Packages are released independently of GAP; see each package's changelog
-for details. Highlights since GAP 4.16.1:
+for details. Below we list the updates since GAP 4.16.1 that add notable
+functionality or data, speed up computations substantially, or change
+behaviour incompatibly. Releases with only bug fixes, maintenance or
+compatibility changes are not listed.
 
 - New package **Idp5**: identifies groups of order dividing p^5.
 - **ANUPQ** 3.4.0: fixes `PqDescendants` returning wrong descendants
@@ -211,11 +214,16 @@ for details. Highlights since GAP 4.16.1:
   a second instead of hours, e.g. `SmallGroup(512, 10481128)`.
 - **ClassicalMaximals** 1.3: classes C1 to C8 in all dimensions, and
   fixes for missing, duplicate or wrongly generated maximal subgroups.
-- **curlInterface** 2.5.0: TLS certificates are verified again by default;
-  earlier versions disabled verification.
-- **GUAVA** 3.22/3.23: fixes several decoders (generalized Reed-Solomon,
-  BCH, Hamming, cyclic) that returned wrong words, and `RootsCode`'s BCH
-  bound.
+- **HAP** 1.79: adds `DualComplex`, `TensorWithIntegersMod2Torsion`,
+  `HomToRationals`, `ResolutionFiniteSubgroup_NonFree` and functions for
+  Voronoi generators. **Breaking:** `CuspidalCohomologyHomomorphism` is
+  renamed to `InteriorCohomologyHomomorphism`.
+- **json** 3.0.0: works without its kernel extension, using a parser
+  written in GAP; validates UTF-8, handles infinity and NaN, and
+  `GapToJsonString` is faster.
+- **NumericalSgps** 1.5.0: adds numerical sets with their arithmetic,
+  posets and antichains induced by numerical semigroups, and many
+  functions for ideals of numerical semigroups.
 - **PackageManager** 2.0.0: resolves dependencies before downloading,
   adds `UpdateAllPackages` and user preferences. **Breaking:** the
   `InstallPackageFrom...` functions are removed; `InstallPackage`
@@ -237,8 +245,6 @@ for details. Highlights since GAP 4.16.1:
   handles matrix groups written over a larger field than needed, and
   uses black-box recognition of SL(d,q) in defining characteristic. Many
   fixes for wrong sizes and errors, especially in `RecogniseClassical`.
-- **Native Windows**: ANUPQ, IO, nq, kbmag, ferret and Semigroups now
-  build for the experimental native Windows port.
 
 #### New packages redistributed with GAP
 
@@ -246,7 +252,7 @@ for details. Highlights since GAP 4.16.1:
 
 #### Updated packages redistributed with GAP
 
-The GAP 4.17.0-beta1 distribution contains 174 packages, of which 66 have been
+The GAP 4.17.0-beta1 distribution contains 174 packages, of which 67 have been
 updated since GAP 4.16.1. The full list of updated packages is given below:
 
 - [**ANUPQ**](https://gap-packages.github.io/anupq/): 3.3.3 -> 3.4.0
@@ -276,6 +282,7 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**IBNP**](https://gap-packages.github.io/ibnp/): 0.18 -> 0.21
 - [**InduceReduce**](https://gap-packages.github.io/InduceReduce/): 1.4 -> 1.5
 - [**IO**](https://gap-packages.github.io/io): 4.10.0 -> 4.11.1
+- [**IRREDSOL**](https://github.com/bh11/irredsol/): 1.4.6 -> 1.4.7
 - [**json**](https://gap-packages.github.io/json/): 2.4.0 -> 3.0.0
 - [**JupyterViz**](https://gap-packages.github.io/jupyterviz): 1.5.6 -> 1.5.7
 - [**kan**](https://gap-packages.github.io/kan/): 1.37 -> 1.38
