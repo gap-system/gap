@@ -238,6 +238,60 @@ static inline BOOL IsMutablePacked(Obj obj)
     RequireArgumentCondition(funcname, op, IsMutablePacked(op),              \
                              "must be a mutable " type)
 
+// PK_MAT or PK_VEC, plus PK_MUT if mutable, for a packed object; 0 for
+// anything else. One look at the type's flags, where IS_PACKED_MAT,
+// IS_PACKED_VEC and IsMutablePacked look three times.
+enum { PK_MAT = 1, PK_VEC = 2, PK_MUT = 4 };
+
+static inline int PackedBits(Obj obj)
+{
+    if (TNUM_OBJ(obj) != T_DATOBJ)
+        return 0;
+    const Obj type = TYPE_DATOBJ(obj);
+    if (type == 0)
+        return 0;
+    const Obj flags = FLAGS_TYPE(type);
+    int       bits;
+    if (SAFE_C_ELM_FLAGS(flags,
+                         INT_INTOBJ(FLAG1_FILT(IsPackedMatrixRepFilt))))
+        bits = PK_MAT;
+    else if (SAFE_C_ELM_FLAGS(flags,
+                              INT_INTOBJ(FLAG1_FILT(IsPackedVectorRepFilt))))
+        bits = PK_VEC;
+    else
+        return 0;
+#ifdef HPCGAP
+    if (IS_MUTABLE_OBJ(obj))
+#else
+    if (SAFE_C_ELM_FLAGS(flags, INT_INTOBJ(FLAG1_FILT(IsMutableFilt))))
+#endif
+        bits |= PK_MUT;
+    return bits;
+}
+
+// The context of tdata after FIELD has checked it, for use after an
+// allocation, which may move the bag
+static inline packmat_field * CheckedField(Obj tdata)
+{
+    return FIELD_OF_BAG(ELM_PLIST(tdata, TDATA_FIELD));
+}
+
+// View of the packed object obj of context f
+static inline packmat_mat ViewIn(const packmat_field * f, Obj obj, BOOL mat)
+{
+    const uint32_t * d = CONST_DIMS(obj);
+    return mat ? packmat_mat_view(f, CELLS(obj), d[0], d[1])
+               : packmat_vec_view(f, CELLS(obj), d[0]);
+}
+
+// INVERSE of the context of a field bag that FIELD has checked, from the
+// end of the bag, whose size CheckField checks
+static inline const uint16_t * InverseOfBag(Obj bag, uint64_t n)
+{
+    return (const uint16_t *)((const char *)CONST_ADDR_OBJ(bag) +
+                              SIZE_OBJ(bag) - InverseSize(n, 1));
+}
+
 static void RequirePackedMat(const char * funcname, Obj M)
 {
     if (!IS_PACKED_MAT(M))
@@ -278,29 +332,47 @@ static inline packmat_mat VIEW(Obj obj, BOOL mat)
     return mat ? MAT_VIEW(obj) : VEC_VIEW(obj);
 }
 
-static void RequireSameContext(const char * funcname, Obj a, Obj b)
+// The type data of a and b, which must be the same
+static Obj SameData(const char * funcname, Obj a, Obj b)
 {
-    if (TDATA(a) != TDATA(b))
+    const Obj tdata = TDATA(a);
+    if (TDATA(b) != tdata)
         ErrorMayQuit("%s: the arguments must have the same base domain",
                      (Int)funcname, 0);
+    return tdata;
 }
 
-// a and b are both packed matrices or both packed vectors, with the same
-// base domain and dimensions; returns TRUE for matrices
-static BOOL RequireCompatible(const char * funcname, Obj a, Obj b)
+// RequireCompatible for a and b with PackedBits ba and bb; returns the type
+// data
+static Obj CompatibleData(const char * funcname, Obj a, int ba, Obj b, int bb)
 {
-    const BOOL mat = RequirePackedObj(funcname, a, "<a>");
-    if (RequirePackedObj(funcname, b, "<b>") != mat)
+    if (!ba)
+        RequireArgumentEx(funcname, a, "<a>",
+                          "must be a packed matrix or vector");
+    if (!bb)
+        RequireArgumentEx(funcname, b, "<b>",
+                          "must be a packed matrix or vector");
+    const BOOL mat = (ba & PK_MAT) != 0;
+    if ((ba ^ bb) & PK_MAT)
         ErrorMayQuit("%s: <a> and <b> must both be matrices or both vectors",
                      (Int)funcname, 0);
-    RequireSameContext(funcname, a, b);
+    const Obj        tdata = SameData(funcname, a, b);
     const uint32_t * da = CONST_DIMS(a);
     const uint32_t * db = CONST_DIMS(b);
     if (da[0] != db[0] || da[1] != db[1])
         ErrorMayQuit(mat ? "%s: <a> and <b> must have the same dimensions"
                          : "%s: <a> and <b> must have the same length",
                      (Int)funcname, 0);
-    return mat;
+    return tdata;
+}
+
+// a and b are both packed matrices or both packed vectors, with the same
+// base domain and dimensions; returns TRUE for matrices
+static BOOL RequireCompatible(const char * funcname, Obj a, Obj b)
+{
+    const int ba = PackedBits(a);
+    CompatibleData(funcname, a, ba, b, PackedBits(b));
+    return (ba & PK_MAT) != 0;
 }
 
 // 1 if etype is the entry type for one: fail for an FFE, else the type of
@@ -393,10 +465,10 @@ static Obj NewPackedVec(Obj type, UInt len)
     return NewPacked(type, len, 0, packmat_vector_words(f, len));
 }
 
-// Type number k (SIB_MAT, ...) of the context of tdata
-static Obj SiblingType(Obj tdata, Int k)
+// Type number k (SIB_MAT, ...) of the context of tdata, which FIELD has
+// checked, with the sibling types
+static Obj CheckedSibling(Obj tdata, Int k)
 {
-    FIELD(tdata);    // checks the sibling types once per session
     Obj bag = ELM_PLIST(tdata, TDATA_FIELD);
     Obj type = ELM_PLIST(DATA_TYPE(TYPE_DATOBJ(bag)), k);
     // forged type data may share a checked field bag
@@ -405,10 +477,21 @@ static Obj SiblingType(Obj tdata, Int k)
     return type;
 }
 
+static Obj SiblingType(Obj tdata, Int k)
+{
+    FIELD(tdata);
+    return CheckedSibling(tdata, k);
+}
+
+static inline Int SiblingOf(BOOL mat, BOOL mut)
+{
+    return mat ? (mut ? SIB_MAT : SIB_IMM_MAT)
+               : (mut ? SIB_VEC : SIB_IMM_VEC);
+}
+
 static Obj ResultType(Obj tdata, BOOL mat, BOOL mut)
 {
-    return SiblingType(tdata, mat ? (mut ? SIB_MAT : SIB_IMM_MAT)
-                                  : (mut ? SIB_VEC : SIB_IMM_VEC));
+    return SiblingType(tdata, SiblingOf(mat, mut));
 }
 
 // New zero object of type <type> with the dimensions of obj
@@ -539,10 +622,28 @@ static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
     return TRUE;
 }
 
-static uint64_t ScalarResidue(const char * funcname, Obj tdata, Obj s)
+// ScalarResidueOrFail, inline for an FFE of the base field: the inverse
+// table from the end of the field bag, without INVERSE's call into the core
+static inline BOOL ScalarResidueFast(Obj tdata, Obj s, uint64_t * r)
+{
+    if (IS_FFE(s)) {
+        Obj one = ELM_PLIST(tdata, TDATA_ONE);
+        if (IS_FFE(one) && FLD_FFE(s) == FLD_FFE(one)) {
+            const packmat_field * f = FIELD(tdata);
+            const FFV             v = VAL_FFE(s);
+            *r = f->ranked
+                     ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[v]
+                     : v;
+            return TRUE;
+        }
+    }
+    return ScalarResidueOrFail(tdata, s, r);
+}
+
+static inline uint64_t ScalarResidue(const char * funcname, Obj tdata, Obj s)
 {
     uint64_t r;
-    if (!ScalarResidueOrFail(tdata, s, &r))
+    if (!ScalarResidueFast(tdata, s, &r))
         ErrorMayQuit("%s: <s> must be an integer or lie in the base domain",
                      (Int)funcname, 0);
     return r;
@@ -1498,15 +1599,25 @@ static BOOL MayOverlap(IndexList a, IndexList b)
 
 enum { RES_IMM, RES_MUT, RES_SAME };
 
+// SumDiff, ProdScalar and AddVectorFull look up the type data, the flags
+// and the context once, each a chain of dependent loads (munk: 15 of the
+// 60 ns of a loop of v + w at 8 went to FIELD and the flag tests).
 static Obj SumDiff(const char * funcname, Obj a, Obj b, BOOL diff)
 {
-    const BOOL mat = RequireCompatible(funcname, a, b);
-    const BOOL mut = IsMutablePacked(a) || IsMutablePacked(b);
-    Obj        res = NewLike(a, ResultType(TDATA(a), mat, mut));
+    const int  ba = PackedBits(a);
+    const int  bb = PackedBits(b);
+    const Obj  tdata = CompatibleData(funcname, a, ba, b, bb);
+    const BOOL mat = (ba & PK_MAT) != 0;
+    FIELD(tdata);
+    Obj res =
+        NewLike(a, CheckedSibling(tdata, SiblingOf(mat, (ba | bb) & PK_MUT)));
+    const packmat_field * f = CheckedField(tdata);
     if (diff)
-        packmat_sub(VIEW(res, mat), VIEW(a, mat), VIEW(b, mat));
+        packmat_sub(ViewIn(f, res, mat), ViewIn(f, a, mat),
+                    ViewIn(f, b, mat));
     else
-        packmat_add(VIEW(res, mat), VIEW(a, mat), VIEW(b, mat));
+        packmat_add(ViewIn(f, res, mat), ViewIn(f, a, mat),
+                    ViewIn(f, b, mat));
     return res;
 }
 
@@ -1565,12 +1676,19 @@ static Obj FuncPACKMAT_ZERO_SAMEMUT(Obj self, Obj obj)
 // as list matrices, which are scalars too, go to the next method.
 static Obj ProdScalar(Obj obj, Obj s)
 {
-    const BOOL mat = RequirePackedObj("*", obj, "<obj>");
+    const int bits = PackedBits(obj);
+    if (!bits)
+        RequireArgumentEx("*", obj, "<obj>",
+                          "must be a packed matrix or vector");
+    const BOOL mat = (bits & PK_MAT) != 0;
+    const Obj  tdata = TDATA(obj);
     uint64_t   r;
-    if (!ScalarResidueOrFail(TDATA(obj), s, &r))
+    if (!ScalarResidueFast(tdata, s, &r))    // checks the context
         return TRY_NEXT_METHOD;
-    Obj res = NewLike(obj, ResultType(TDATA(obj), mat, IsMutablePacked(obj)));
-    packmat_scale(VIEW(res, mat), VIEW(obj, mat), r);
+    Obj res =
+        NewLike(obj, CheckedSibling(tdata, SiblingOf(mat, bits & PK_MUT)));
+    const packmat_field * f = CheckedField(tdata);
+    packmat_scale(ViewIn(f, res, mat), ViewIn(f, obj, mat), r);
     return res;
 }
 
@@ -1631,10 +1749,14 @@ static Obj FuncPACKMAT_MULT_MATRIX(Obj self, Obj M, Obj s)
 static void AddVectorFull(Obj dst, Obj src, Obj s, Obj from, Obj to)
 {
     const char * name = "AddVector";
-    RequireVec(name, dst, "<dst>");
-    RequireMutablePacked(name, dst, "vector");
-    RequireVec(name, src, "<src>");
-    RequireSameContext(name, dst, src);
+    const int    bits = PackedBits(dst);
+    if (!(bits & PK_VEC))
+        RequireArgumentEx(name, dst, "<dst>", "must be a packed vector");
+    if (!(bits & PK_MUT))
+        RequireArgumentEx(name, dst, "<dst>", "must be a mutable vector");
+    if (!(PackedBits(src) & PK_VEC))
+        RequireArgumentEx(name, src, "<src>", "must be a packed vector");
+    const Obj  tdata = SameData(name, dst, src);
     const UInt len = CONST_DIMS(dst)[0];
     if (CONST_DIMS(src)[0] != len)
         ErrorMayQuit("AddVector: <dst> and <src> must have the same length",
@@ -1642,15 +1764,22 @@ static void AddVectorFull(Obj dst, Obj src, Obj s, Obj from, Obj to)
     uint32_t lo = 0, hi = (uint32_t)len;
     if (from)
         GetRange(name, from, to, len, &lo, &hi);
-    const uint64_t r = s == Fail ? 1 : ScalarResidue(name, TDATA(dst), s);
+    uint64_t r = 1;
+    if (s == Fail)
+        FIELD(tdata);
+    else
+        r = ScalarResidue(name, tdata, s);    // checks the context
+    // after the residue, which may run GAP code
+    const packmat_field * f = CheckedField(tdata);
+    const packmat_mat vd = ViewIn(f, dst, FALSE), vs = ViewIn(f, src, FALSE);
     if (lo == 0 && hi == len) {
         if (r == 1)
-            packmat_add(VEC_VIEW(dst), VEC_VIEW(dst), VEC_VIEW(src));
+            packmat_add(vd, vd, vs);
         else
-            packmat_addmul(VEC_VIEW(dst), VEC_VIEW(src), r);
+            packmat_addmul(vd, vs, r);
         return;
     }
-    packmat_vec_addmul(VEC_VIEW(dst), VEC_VIEW(src), r, lo, hi);
+    packmat_vec_addmul(vd, vs, r, lo, hi);
 }
 
 static Obj FuncPACKMAT_ADD_VECTOR(Obj self, Obj dst, Obj src)
@@ -2072,10 +2201,12 @@ static size_t ProductScratch(int op, packmat_mat a, packmat_mat b)
     }
 }
 
-// res = a*b by the product op, with the kinds of all three; dims of res
-// as for NewPacked. The scratch, if any, and res are allocated before the
-// views are taken, since an allocation may move a and b.
+// res = a*b by the product op, with the kinds of all three, over the
+// context of tdata, which FIELD has checked; res of type <type> and dims
+// d0, d1 as for NewPacked. The scratch, if any, and res are allocated
+// before the views are taken, since an allocation may move a and b.
 static Obj Product(int  op,
+                   Obj  tdata,
                    Obj  type,
                    BOOL resmat,
                    UInt d0,
@@ -2085,15 +2216,19 @@ static Obj Product(int  op,
                    Obj  b,
                    BOOL bmat)
 {
-    const size_t bytes = ProductScratch(op, VIEW(a, amat), VIEW(b, bmat));
+    const packmat_field * f = CheckedField(tdata);
+    const size_t          bytes =
+        ProductScratch(op, ViewIn(f, a, amat), ViewIn(f, b, bmat));
+    const uint64_t words = resmat ? packmat_matrix_words(f, d0, d1)
+                                  : packmat_vector_words(f, d0);
     const Obj    buf = bytes ? NewKernelBuffer(SCRATCH_OFFSET + bytes) : 0;
     GAP_ASSERT(!buf || SIZE_OBJ(buf) >= SCRATCH_OFFSET + bytes);
     packmat_poll poll = PollInterrupt;
     for (;;) {
-        Obj res =
-            resmat ? NewPackedMat(type, d0, d1) : NewPackedVec(type, d0);
-        const packmat_mat vd = VIEW(res, resmat), va = VIEW(a, amat),
-                          vb = VIEW(b, bmat);
+        Obj res = NewPacked(type, d0, d1, words);
+        f = CheckedField(tdata);
+        const packmat_mat vd = ViewIn(f, res, resmat),
+                          va = ViewIn(f, a, amat), vb = ViewIn(f, b, bmat);
         void * scratch = buf ? SCRATCH(buf) : 0;
         GAP_ASSERT(ProductScratch(op, va, vb) == bytes);
         int st;
@@ -2117,67 +2252,90 @@ static Obj Product(int  op,
     }
 }
 
-static BOOL MutableResult(Obj a, Obj b)
+// The factors a and b of a product, with PackedBits ba and bb, must have
+// the kinds PK_MAT or PK_VEC wanted; returns their type data, checked
+static Obj ProductData(const char * funcname,
+                       Obj          a,
+                       int          ba,
+                       int          wa,
+                       const char * aname,
+                       Obj          b,
+                       int          bb,
+                       int          wb,
+                       const char * bname)
 {
-    return IsMutablePacked(a) || IsMutablePacked(b);
+    if (!(ba & wa))
+        RequireArgumentEx(funcname, a, aname,
+                          wa == PK_MAT ? "must be a packed matrix"
+                                       : "must be a packed vector");
+    if (!(bb & wb))
+        RequireArgumentEx(funcname, b, bname,
+                          wb == PK_MAT ? "must be a packed matrix"
+                                       : "must be a packed vector");
+    const Obj tdata = SameData(funcname, a, b);
+    FIELD(tdata);
+    return tdata;
 }
 
 static Obj FuncPACKMAT_MAT_MUL(Obj self, Obj a, Obj b)
 {
-    RequireMat("*", a, "<a>");
-    RequireMat("*", b, "<b>");
-    RequireSameContext("*", a, b);
+    const int ba = PackedBits(a), bb = PackedBits(b);
+    const Obj tdata =
+        ProductData("*", a, ba, PK_MAT, "<a>", b, bb, PK_MAT, "<b>");
     const uint32_t * da = CONST_DIMS(a);
     const uint32_t * db = CONST_DIMS(b);
     if (da[1] != db[0])
         ErrorMayQuit("*: <a> must have as many columns as <b> has rows", 0,
                      0);
-    return Product(PROD_MUL, ResultType(TDATA(a), TRUE, MutableResult(a, b)),
+    return Product(PROD_MUL, tdata,
+                   CheckedSibling(tdata, SiblingOf(TRUE, (ba | bb) & PK_MUT)),
                    TRUE, da[0], db[1], a, TRUE, b, TRUE);
 }
 
 static Obj FuncPACKMAT_VEC_MUL_MAT(Obj self, Obj v, Obj M)
 {
-    RequireVec("*", v, "<v>");
-    RequireMat("*", M, "<M>");
-    RequireSameContext("*", v, M);
+    const int bv = PackedBits(v), bm = PackedBits(M);
+    const Obj tdata =
+        ProductData("*", v, bv, PK_VEC, "<v>", M, bm, PK_MAT, "<M>");
     if (CONST_DIMS(v)[0] != CONST_DIMS(M)[0])
         ErrorMayQuit("*: the length of <v> must be the number of rows of <M>",
                      0, 0);
-    return Product(PROD_VEC_MUL_MAT,
-                   ResultType(TDATA(v), FALSE, MutableResult(v, M)), FALSE,
-                   CONST_DIMS(M)[1], 0, v, FALSE, M, TRUE);
+    return Product(
+        PROD_VEC_MUL_MAT, tdata,
+        CheckedSibling(tdata, SiblingOf(FALSE, (bv | bm) & PK_MUT)), FALSE,
+        CONST_DIMS(M)[1], 0, v, FALSE, M, TRUE);
 }
 
 static Obj FuncPACKMAT_MAT_MUL_VEC(Obj self, Obj M, Obj v)
 {
-    RequireMat("*", M, "<M>");
-    RequireVec("*", v, "<v>");
-    RequireSameContext("*", M, v);
+    const int bm = PackedBits(M), bv = PackedBits(v);
+    const Obj tdata =
+        ProductData("*", M, bm, PK_MAT, "<M>", v, bv, PK_VEC, "<v>");
     if (CONST_DIMS(v)[0] != CONST_DIMS(M)[1])
         ErrorMayQuit(
             "*: the length of <v> must be the number of columns of <M>", 0,
             0);
-    return Product(PROD_MAT_MUL_VEC,
-                   ResultType(TDATA(v), FALSE, MutableResult(M, v)), FALSE,
-                   CONST_DIMS(M)[0], 0, M, TRUE, v, FALSE);
+    return Product(
+        PROD_MAT_MUL_VEC, tdata,
+        CheckedSibling(tdata, SiblingOf(FALSE, (bv | bm) & PK_MUT)), FALSE,
+        CONST_DIMS(M)[0], 0, M, TRUE, v, FALSE);
 }
 
 static Obj FuncPACKMAT_KRONECKER(Obj self, Obj a, Obj b)
 {
     const char * name = "KroneckerProduct";
-    RequireMat(name, a, "<a>");
-    RequireMat(name, b, "<b>");
-    RequireSameContext(name, a, b);
+    const int    ba = PackedBits(a), bb = PackedBits(b);
+    const Obj    tdata =
+        ProductData(name, a, ba, PK_MAT, "<a>", b, bb, PK_MAT, "<b>");
     const uint64_t nr = (uint64_t)CONST_DIMS(a)[0] * CONST_DIMS(b)[0];
     const uint64_t nc = (uint64_t)CONST_DIMS(a)[1] * CONST_DIMS(b)[1];
     if (nr > MAX_DIM || nc > MAX_DIM)
         ErrorMayQuit(
             "KroneckerProduct: the result has too many rows or columns", 0,
             0);
-    return Product(PROD_KRONECKER,
-                   ResultType(TDATA(a), TRUE, MutableResult(a, b)), TRUE,
-                   (UInt)nr, (UInt)nc, a, TRUE, b, TRUE);
+    return Product(PROD_KRONECKER, tdata,
+                   CheckedSibling(tdata, SiblingOf(TRUE, (ba | bb) & PK_MUT)),
+                   TRUE, (UInt)nr, (UInt)nc, a, TRUE, b, TRUE);
 }
 
 
