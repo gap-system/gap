@@ -398,8 +398,8 @@ static int m4rm(packmat_mat      d,
     PACKMAT_ASSERT(plan.bits >= 1 && plan.bits <= M4RM_BITS);
     PACKMAT_ASSERT(plan.words >= 1 && plan.words <= M4RM_SLICE);
     uint64_t * tab = static_cast<uint64_t *>(scratch);
-    memset(d.w, 0, num_words(d) * sizeof(uint64_t));
-    if (p.tick(num_words(d)))
+    memset(d.w, 0, plain_words(d) * sizeof(uint64_t));
+    if (p.tick(plain_words(d)))
         return PACKMAT_INTERRUPTED;
     const size_t stride = layout_stride(64, b.ncols);
     if (stride == 0) {
@@ -469,7 +469,7 @@ struct Gf2 : WordPasses<Gf2> {
     // Parity of the common set bits
     static uint64_t dot(packmat_mat a, packmat_mat b)
     {
-        const size_t words = num_words(a);
+        const size_t words = plain_words(a);
         uint64_t     x = 0;
         for (size_t k = 0; k < words; k++)
             x ^= a.w[k] & b.w[k];
@@ -561,7 +561,7 @@ struct Gf2 : WordPasses<Gf2> {
     bit_product(packmat_mat d, packmat_mat a, packmat_mat b, Poll & p)
     {
         Generic<Gf2>::zero(d);
-        if (p.tick(num_words(d)))
+        if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
         const uint32_t n = b.ncols;
         const uint32_t r = layout_rpw(64, n);
@@ -604,7 +604,7 @@ struct Gf2 : WordPasses<Gf2> {
     {
         Generic<Gf2>::zero(d);
         Poll p(poll, data);
-        if (p.tick(num_words(d)))
+        if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
         const uint32_t n = m.ncols;
         const uint32_t r = layout_rpw(64, n);
@@ -645,7 +645,7 @@ void Generic<Gf2>::transpose(packmat_mat d, packmat_mat a)
         return;
     // a vector has the same words as a row and as a column
     if (nr == 1 || nc == 1) {
-        memcpy(d.w, a.w, num_words(a) * sizeof(uint64_t));
+        memcpy(d.w, a.w, plain_words(a) * sizeof(uint64_t));
         return;
     }
     const bool   ashared = layout_rpw(64, nc) > 1;

@@ -213,7 +213,7 @@ const size_t CHUNK = 128;
 template <class Fn>
 inline bool for_nonzero_entries(packmat_mat v, Fn fn)
 {
-    const size_t words = num_words(v);
+    const size_t words = plain_words(v);
     for (size_t k = 0; k < words; k++) {
         const uint64_t w = v.w[k];
         for (uint64_t g = Pk::nonzero_guards(w); g; g &= g - 1) {
@@ -514,7 +514,7 @@ void Generic<Pk>::transpose(packmat_mat d, packmat_mat a)
 
 uint64_t Pk::dot(packmat_mat a, packmat_mat b)
 {
-    const size_t words = num_words(a);
+    const size_t words = plain_words(a);
     uint64_t     s = 0;
     for (size_t k0 = 0; k0 < words; k0 += DOT_CHUNK) {
         const size_t  cw = words - k0 < DOT_CHUNK ? words - k0 : DOT_CHUNK;
@@ -562,7 +562,7 @@ int Pk::mat_mul_vec(packmat_mat  d,
 {
     Generic<Pk>::zero(d);
     Poll p(poll, data);
-    if (p.tick(num_words(d)))
+    if (p.tick(plain_words(d)))
         return PACKMAT_INTERRUPTED;
     const SmallMod mod(d.f->n);
     const uint32_t nc = m.ncols, nr = m.nrows;
@@ -885,7 +885,7 @@ int Pk::product(packmat_mat  d,
 {
     Generic<Pk>::zero(d);
     Poll p(poll, data);
-    if (p.tick(num_words(d)))
+    if (p.tick(plain_words(d)))
         return PACKMAT_INTERRUPTED;
     const uint32_t m = a.nrows, k = a.ncols, n = b.ncols;
     if (m == 0 || k == 0 || n == 0)

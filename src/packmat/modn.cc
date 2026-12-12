@@ -1761,7 +1761,7 @@ struct M64 : WordPasses<M64> {
     {
         Generic<M64>::zero(d);
         Poll p(poll, data);
-        if (p.tick(num_words(d)))
+        if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
         const packmat_field f = *d.f;
         return product_views<WordView>(f, d, a, b, scratch, p);
@@ -2069,7 +2069,7 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
     static uint64_t dot(packmat_mat a, packmat_mat b)
     {
         const packmat_field f = *a.f;
-        const size_t        cells = num_words(a) * CPW;
+        const size_t        cells = plain_words(a) * CPW;
         uint64_t            c = 0, h = 0;
         for (size_t e = 0; e < cells; e++) {
             const uint64_t p =
@@ -2097,7 +2097,7 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
     {
         Generic<Narrow>::zero(d);
         Poll p(poll, data);
-        if (p.tick(num_words(d)))
+        if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
         const packmat_field f = *d.f;
         if (B < 32 && lane_takes(CPW, a.nrows, a.ncols, b.ncols))
@@ -2134,7 +2134,7 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
     {
         Generic<Narrow>::zero(d);
         Poll p(poll, data);
-        if (p.tick(num_words(d)))
+        if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
         const packmat_field     f = *d.f;
         const LaneView<T, true> vm(m);
@@ -2195,8 +2195,8 @@ template <class T>
 void lane_transpose(packmat_mat d, packmat_mat a)
 {
     const uint32_t STRIP = 32;
-    if (num_words(d))
-        memset(d.w, 0, num_words(d) * sizeof(uint64_t));
+    if (plain_words(d))
+        memset(d.w, 0, plain_words(d) * sizeof(uint64_t));
     const LaneView<T, true> va(a), vd(d);
     const size_t            flip = lane_flip<T>();
     size_t                  dr[STRIP];

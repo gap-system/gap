@@ -263,6 +263,14 @@ inline size_t num_words(packmat_mat m)
     return (size_t)field_words(m.f, m.nrows, m.ncols);
 }
 
+// num_words for the kinds whose units are words, all but GF3, without its
+// test of the kind
+inline size_t plain_words(packmat_mat m)
+{
+    PACKMAT_ASSERT(m.f->kind != PACKMAT_GF3);
+    return (size_t)layout_units(m.f->cpw, m.nrows, m.ncols);
+}
+
 inline bool same_shape(packmat_mat a, packmat_mat b)
 {
     return a.f == b.f && a.nrows == b.nrows && a.ncols == b.ncols;
@@ -593,7 +601,7 @@ struct Generic {
 
     static void zero(packmat_mat m)
     {
-        const size_t words = num_words(m);
+        const size_t words = plain_words(m);
         if (words)
             memset(m.w, 0, words * sizeof(uint64_t));
     }
@@ -652,19 +660,19 @@ struct Generic {
     static void add(packmat_mat d, packmat_mat a, packmat_mat b)
     {
         const packmat_field f = *d.f;
-        K::add_words(f, d.w, a.w, b.w, num_words(d));
+        K::add_words(f, d.w, a.w, b.w, plain_words(d));
     }
 
     static void sub(packmat_mat d, packmat_mat a, packmat_mat b)
     {
         const packmat_field f = *d.f;
-        K::sub_words(f, d.w, a.w, b.w, num_words(d));
+        K::sub_words(f, d.w, a.w, b.w, plain_words(d));
     }
 
     static void neg(packmat_mat d, packmat_mat a)
     {
         const packmat_field f = *d.f;
-        K::neg_words(f, d.w, a.w, num_words(d));
+        K::neg_words(f, d.w, a.w, plain_words(d));
     }
 
     static void scale(packmat_mat d, packmat_mat a, uint64_t s)
@@ -674,7 +682,7 @@ struct Generic {
             return;
         }
         const packmat_field f = *d.f;
-        K::mul_words(f, d.w, a.w, num_words(d), K::scalar(f, s));
+        K::mul_words(f, d.w, a.w, plain_words(d), K::scalar(f, s));
     }
 
     static void addmul(packmat_mat d, packmat_mat a, uint64_t s)
@@ -682,13 +690,13 @@ struct Generic {
         if (s == 0)
             return;
         const packmat_field f = *d.f;
-        K::addmul_words(f, d.w, a.w, num_words(d), K::scalar(f, s));
+        K::addmul_words(f, d.w, a.w, plain_words(d), K::scalar(f, s));
     }
 
     // Unused cells are zero
     static uint64_t weight(packmat_mat m)
     {
-        const size_t words = num_words(m);
+        const size_t words = plain_words(m);
         uint64_t     n = 0;
         for (size_t k = 0; k < words; k++)
             n += C::nonzero_cells(m.w[k]);
@@ -699,7 +707,7 @@ struct Generic {
     // nonzero there
     static uint64_t distance(packmat_mat a, packmat_mat b)
     {
-        const size_t words = num_words(a);
+        const size_t words = plain_words(a);
         uint64_t     n = 0;
         for (size_t k = 0; k < words; k++)
             n += C::nonzero_cells(a.w[k] ^ b.w[k]);
@@ -953,7 +961,7 @@ struct Generic {
     {
         zero(d);
         Poll p(poll, data);
-        if (p.tick(num_words(d)))
+        if (p.tick(plain_words(d)))
             return PACKMAT_INTERRUPTED;
         const packmat_field f = *d.f;
         const uint64_t      len = (uint64_t)b.ncols * B;
