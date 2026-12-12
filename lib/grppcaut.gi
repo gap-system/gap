@@ -1148,7 +1148,7 @@ InstallGlobalFunction(AutomorphismGroupSolvableGroup,function( G )
     end;
 
     actbase:=ValueOption("autactbase");
-    PushOptions(rec(actbase:=fail)); # remove this option from concern
+    PushOptions(rec(autactbase:=fail)); # remove this option from concern
     somechar:=ValueOption("someCharacteristics");
     if somechar<>fail then
       scharorb:=somechar.orbits;
