@@ -343,6 +343,112 @@ struct LaneMod<uint64_t> {
     }
 };
 
+#ifdef PACKMAT_HAVE_VECTORS
+/****************************************************************************
+**
+**  Bytes times a fixed scalar s mod n <= 128, for the passes of M8 (its
+**  cells are bytes, in any order). Shoup: with sp = floor(s 2^8 / n), as in
+**  Narrow's scalar, q = floor(x sp / 2^8) is the quotient of x s / n or one
+**  less, so x s - q n lies in [0, 2n), below 2^8, and is exact mod 2^8.
+**  arm64 multiplies bytes: x s - q n in bytes, q from 16-bit lanes, twice
+**  the cells of a step of M8's 16-bit lanes (munk: s * v at 1000 cells 91
+**  to 52 ns). SSE2 does not, and gcc splats a scalar into a vector of 32
+**  bytes through memory: on x86 the even and the odd bytes of 16 take
+**  16-bit lanes of one vector each (tutulla, gcc 14: 440 to 119 ns). Steps
+**  of two words; d may be a.
+*/
+struct ByteShoup {
+    typedef uint8_t  V __attribute__((vector_size(16)));
+    typedef uint16_t U __attribute__((vector_size(16)));
+    typedef uint16_t VW __attribute__((vector_size(32)));
+
+    uint16_t s, n, sp;
+    uint8_t  s8, n8;
+
+    ByteShoup(uint64_t s_, uint64_t sp_, uint64_t n_)
+        : s((uint16_t)s_), n((uint16_t)n_), sp((uint16_t)sp_),
+          s8((uint8_t)s_), n8((uint8_t)n_)
+    {
+        PACKMAT_ASSERT(n_ <= 128 && s_ < n_ && sp_ == (s_ << 8) / n_);
+    }
+
+    // r mod n for bytes r < 2n: the smaller of r and r - n, as a mask
+    V reduce(const V & r) const
+    {
+        const V t = r - n8;
+        const V m = (V)(t < r);
+        return (t & m) | (r & ~m);
+    }
+
+#ifdef PACKMAT_LANES_X86
+    // x s - q n for lanes x < 2^8
+    U part(const U & x) const
+    {
+        const U q = (x * sp) >> 8;
+        return x * s - q * n;
+    }
+
+    V mul(const V & x) const
+    {
+        const U u = (U)x;
+        return reduce((V)(part(u & 0xff) | part(u >> 8) << 8));
+    }
+#else
+    V mul(const V & x) const
+    {
+        const VW w = __builtin_convertvector(x, VW);
+        const V  q = __builtin_convertvector((VW)((w * sp) >> 8), V);
+        return reduce(x * s8 - q * n8);
+    }
+#endif
+
+    // y + x s mod n
+    V addmul(const V & y, const V & x) const
+    {
+        return reduce(y + mul(x));
+    }
+
+    static V load(const uint64_t * p)
+    {
+        V x;
+        memcpy(&x, p, sizeof x);
+        return x;
+    }
+
+    static void store(uint64_t * p, const V & x)
+    {
+        memcpy(p, &x, sizeof x);
+    }
+
+    // words >= 2; an odd number takes a last step over the last two words,
+    // from their cells as they were. A step of one word in 8 bytes of a
+    // vector cost gcc for x86 more than the step (tutulla: 8 cells 39
+    // against 9 ns), so Narrow's cell loop takes single words.
+    void mul_words(uint64_t * d, const uint64_t * a, size_t words) const
+    {
+        PACKMAT_ASSERT(words >= 2);
+        const V last = load(a + words - 2);
+        size_t  k = 0;
+        for (; k + 2 <= words; k += 2)
+            store(d + k, mul(load(a + k)));
+        if (k < words)
+            store(d + words - 2, mul(last));
+    }
+
+    // d += s a
+    void addmul_words(uint64_t * d, const uint64_t * a, size_t words) const
+    {
+        PACKMAT_ASSERT(words >= 2);
+        const V ld = load(d + words - 2), la = load(a + words - 2);
+        size_t  k = 0;
+        for (; k + 2 <= words; k += 2)
+            store(d + k, addmul(load(d + k), load(a + k)));
+        if (k < words)
+            store(d + words - 2, addmul(ld, la));
+    }
+};
+#endif
+
 /****************************************************************************
 **
 **  Rows of cells of type Y, as combine() reads them

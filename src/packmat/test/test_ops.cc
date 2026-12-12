@@ -2341,6 +2341,71 @@ static void test_narrow_products()
 **  Driver
 */
 
+// M8's multiples by a fixed scalar, which multiply in bytes for n <= 128:
+// every scalar, on whole vectors of 0 to 17 cells and around the edges of
+// words and of steps of two words, in place and not, and on ranges
+static void test_m8_scalars()
+{
+    const uint64_t   ns[] = { 2, 3, 11, 13, 64, 127, 128, 129, 251, 256 };
+    vector<uint32_t> lens;
+    for (uint32_t len = 0; len <= 17; len++)
+        lens.push_back(len);
+    for (uint32_t len : { 23u, 24u, 25u, 31u, 32u, 33u, 47u, 48u, 49u, 200u })
+        lens.push_back(len);
+    for (uint64_t n : ns) {
+        Field                 F(PACKMAT_M8, n, 0);
+        const packmat_field * f = F.f;
+        for (uint32_t len : lens) {
+            snprintf(where, sizeof(where), "M8 scalars: n = %llu, length %u",
+                     (unsigned long long)n, len);
+            const ref::Mat U = random_mat(n, 1, len),
+                           V = random_mat(n, 1, len);
+            const size_t      vw = (size_t)packmat_vector_words(f, len);
+            Buf               u(vw), v(vw), d(vw);
+            const packmat_mat vu = load(f, u, U), vv = load(f, v, V);
+            const packmat_mat vd = d.view(f, 1, len);
+            const uint32_t edges[] = { 0, 1, 7, 8, 9, 15, 16, 17, 24, len };
+            for (uint64_t s = 0; s < n; s++) {
+                ref::Mat P(1, len), Q(1, len), R(1, len);
+                for (uint32_t i = 0; i < len; i++) {
+                    P.at(0, i) = ref::mul(n, s, U.at(0, i));
+                    Q.at(0, i) =
+                        ref::add(n, U.at(0, i), ref::mul(n, s, V.at(0, i)));
+                    R.at(0, i) = ref::add(n, U.at(0, i), P.at(0, i));
+                }
+                scramble(d);
+                packmat_scale(vd, vu, s);
+                CHECK(holds(f, d, P));
+                load(f, d, U);
+                packmat_scale(vd, vd, s);
+                CHECK(holds(f, d, P));
+                load(f, d, U);
+                packmat_addmul(vd, vv, s);
+                CHECK(holds(f, d, Q));
+                load(f, d, U);
+                packmat_addmul(vd, vd, s);
+                CHECK(holds(f, d, R));
+                for (uint32_t from : edges)
+                    for (uint32_t to : edges) {
+                        if (from > to || to > len)
+                            continue;
+                        ref::Mat A = U, B = U;
+                        for (uint32_t i = from; i < to; i++) {
+                            A.at(0, i) = P.at(0, i);
+                            B.at(0, i) = Q.at(0, i);
+                        }
+                        load(f, d, U);
+                        packmat_vec_scale(vd, s, from, to);
+                        CHECK(holds(f, d, A));
+                        load(f, d, U);
+                        packmat_vec_addmul(vd, vv, s, from, to);
+                        CHECK(holds(f, d, B));
+                    }
+            }
+        }
+    }
+}
+
 void test_ops()
 {
     // GF2: rows per word change at ncols 21/22 and 32/33
@@ -2514,6 +2579,7 @@ void test_ops()
     test_gf2_products();
     test_narrow_transposes();
     test_narrow_products();
+    test_m8_scalars();
     test_m4rm_products();
     test_mul_scratch();
     test_m64_products();

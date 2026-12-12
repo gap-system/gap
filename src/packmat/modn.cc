@@ -2023,13 +2023,20 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
     }
 
     // For n = 2^B the product wraps in T. The test is on n as P: after a
-    // test of f.n, clang does not vectorise q * n for M32.
+    // test of f.n, clang does not vectorise q * n for M32. M8 with n <=
+    // 128 multiplies two words and more in bytes (ByteShoup).
     static void mul_words(const packmat_field & f,
                           uint64_t *            d,
                           const uint64_t *      a,
                           size_t                words,
                           const Scalar &        c)
     {
+#ifdef PACKMAT_HAVE_VECTORS
+        if (B == 8 && f.n <= 128 && words >= 2) {
+            ByteShoup(c.s, c.sp, f.n).mul_words(d, a, words);
+            return;
+        }
+#endif
         const P s = (P)c.s, sp = (P)c.sp, n = (P)f.n;
         if (n == 0)
             lanes(d, a, words * CPW, [s](T x) { return (T)((W)x * s); });
@@ -2045,6 +2052,12 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
                              size_t                words,
                              const Scalar &        c)
     {
+#ifdef PACKMAT_HAVE_VECTORS
+        if (B == 8 && f.n <= 128 && words >= 2) {
+            ByteShoup(c.s, c.sp, f.n).addmul_words(d, a, words);
+            return;
+        }
+#endif
         const P s = (P)c.s, sp = (P)c.sp, n = (P)f.n;
         const T nt = (T)f.n;
         if (n == 0)
