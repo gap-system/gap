@@ -534,6 +534,17 @@ InstallMethod( \*,
   { s, v } -> MakeIsPlistVectorRep( v![BDPOS],
                   PROD_SCL_LIST_DEFAULT( s, v![ELSPOS] ), true ) );
 
+# Matrix objects are in 'IsScalar'; these rank above the two methods above,
+# so a matrix in a representation without its own method for plist vectors
+# reaches the generic methods in matobj.gi instead of being taken as scalar.
+InstallMethod( \*,
+  [ "IsPlistVectorRep", "IsMatrixObj" ],
+  { v, M } -> Vector( Unpack( v ) * Unpack( M ), v ) );
+
+InstallMethod( \*,
+  [ "IsMatrixObj", "IsPlistVectorRep" ],
+  { M, v } -> Vector( Unpack( M ) * Unpack( v ), v ) );
+
 InstallMethod( \/,
   [ "IsPlistVectorRep", "IsScalar" ],
   function( v, s )
