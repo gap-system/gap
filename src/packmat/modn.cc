@@ -2111,10 +2111,11 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
     {
         const uint32_t k = v.ncols;
         const size_t   vw = k / CPW + (k % CPW != 0);
-        // a dense v stops the count early
+        // a dense v stops the count early; zero words cost a test
         unsigned cnt = 0;
         for (size_t w = 0; w < vw && cnt <= SPARSE; w++)
-            cnt += popcount64(C::nonzero_marks(v.w[w]));
+            if (v.w[w] != 0)
+                cnt += popcount64(C::nonzero_marks(v.w[w]));
         if (cnt > SPARSE)
             return -1;
         if (p.tick(vw))
@@ -2124,6 +2125,8 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
             layout_rpw(CPW, n) > 1 ? 1 : layout_stride(CPW, n);
         for (size_t w = 0; w < vw; w++) {
             const uint64_t x = v.w[w];
+            if (x == 0)
+                continue;
             for (uint64_t g = C::nonzero_marks(x); g; g &= g - 1) {
                 const unsigned c = ctz64(g) / B;
                 Generic<Narrow>::addmul_row(d, 0, b, (uint32_t)(w * CPW + c),
