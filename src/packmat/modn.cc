@@ -2103,7 +2103,8 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
 
     // v * M for at most SPARSE nonzero entries x of v, at j: d += x row j
     // of b per entry, d zero; the lanes would cost more to set up and
-    // reduce. Ticks the words of v, then of each row; 0 if v has more.
+    // reduce. Ticks the words of v either way, then of each row; -1 if v
+    // has more.
     static const unsigned SPARSE = 4;
 
     static int
@@ -2116,10 +2117,10 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
         for (size_t w = 0; w < vw && cnt <= SPARSE; w++)
             if (v.w[w] != 0)
                 cnt += popcount64(C::nonzero_marks(v.w[w]));
-        if (cnt > SPARSE)
-            return -1;
         if (p.tick(vw))
             return PACKMAT_INTERRUPTED;
+        if (cnt > SPARSE)
+            return -1;
         const uint32_t n = b.ncols;
         const uint64_t rw =
             layout_rpw(CPW, n) > 1 ? 1 : layout_stride(CPW, n);

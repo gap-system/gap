@@ -2515,8 +2515,10 @@ static void test_sparse_vec_polls(const packmat_field * f,
 }
 
 // Polls of v * M for v = 1 in its first w entries, by kind: GF3 and PK as
-// their models; the narrow kinds, at most 4 entries: d, the scan of v,
-// then a row for each entry
+// their models; the narrow kinds: d, the scan of v, then a row for each of
+// at most 4 entries, else, for M8 and M16 with n < 4 and k >= 16, the
+// thin columns of lanes.cc: per column, the words of each chunk of 4096
+// cells of v + 1
 static unsigned
 sparse_vec_polls(const packmat_field * f, uint32_t k, uint32_t n, uint32_t w)
 {
@@ -2533,8 +2535,14 @@ sparse_vec_polls(const packmat_field * f, uint32_t k, uint32_t n, uint32_t w)
         const uint32_t cpw = f->cpw;
         q.tick(packmat_matrix_words(f, 1, n));
         q.tick(k / cpw + (k % cpw != 0));
-        for (uint32_t j = 0; j < w; j++)
-            q.tick(n <= cpw / 2 ? 1 : n / cpw + (n % cpw != 0));
+        if (w <= 4) {
+            for (uint32_t j = 0; j < w; j++)
+                q.tick(n <= cpw / 2 ? 1 : n / cpw + (n % cpw != 0));
+            return q.polls;
+        }
+        for (uint32_t j = 0; j < n; j++)
+            for (uint32_t t0 = 0; t0 < k; t0 += 4096)
+                q.tick((k - t0 < 4096 ? k - t0 : 4096) / cpw + 1);
     }
     return q.polls;
 }
@@ -2555,9 +2563,11 @@ static void test_sparse_polls()
         for (uint32_t w = 1; w <= 4; w++)
             test_sparse_vec_polls(F.f, 4, 1u << 20, w,
                                   sparse_vec_polls(F.f, 4, 1u << 20, w));
-        // short rows, sparse v over many
-        test_sparse_vec_polls(F.f, 1u << 21, 3, 3,
-                              sparse_vec_polls(F.f, 1u << 21, 3, 3));
+        // short rows, sparse v over many; 5 entries: the scan, then the
+        // routes
+        for (uint32_t w = 3; w <= 5; w += 2)
+            test_sparse_vec_polls(F.f, 1u << 21, 3, w,
+                                  sparse_vec_polls(F.f, 1u << 21, 3, w));
     }
 }
 
