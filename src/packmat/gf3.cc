@@ -881,14 +881,6 @@ void transpose(packmat_mat d, packmat_mat a)
 **  Products
 */
 
-// The rows of d += v * b, d the units of a row of b, or of one unit if
-// b's rows share units; v of k cells. Sums the rows with entry 1 and those
-// with entry 2 apart, by chunks of CHUNK units, so that the sign needs no
-// branch. Ticks words: those of each row added, and per chunk those of d
-// and of v, whose scan is the work of a zero v. True if the caller must
-// stop. Each route counts on a copy of the poll, which stays in a
-// register: through the reference, each tick was a load and a store
-// (munk: v * M at 20, 20 entries, ... ns).
 const size_t CHUNK = 64;
 
 // Out of line: the short rows and the wide ones would cost the inlined
@@ -1066,6 +1058,13 @@ GF3_NOINLINE bool vec_mul_wide(
     return false;
 }
 
+// The rows of d += v * b, d the units of a row of b, or of one unit if
+// b's rows share units; v of k cells. Sums the rows with entry 1 and those
+// with entry 2 apart, by chunks of CHUNK units, so that the sign needs no
+// branch. Ticks words: those of each row added, and per chunk those of d
+// and of v, whose scan is the work of a zero v. True if the caller must
+// stop. Each route counts on a copy of the poll, which stays in a
+// register: through the reference, each tick would be a load and a store.
 bool vec_mul(
     uint64_t * d, const uint64_t * v, uint32_t k, packmat_mat b, Poll & p)
 {

@@ -101,7 +101,7 @@ inline void lane_store(uint64_t * w, size_t e, T x)
 // Element p of matrix words, by memory order. Passes that ignore the flip
 // reach matrix words only through these and Vec's load_mem and
 // narrow_mem, so that an emulation of a big-endian target can replace
-// them.
+// them; ByteShoup copies words of bytes, whose order it does not use.
 template <class T>
 inline T mem_load(const T * p)
 {
