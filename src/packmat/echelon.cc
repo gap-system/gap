@@ -23,21 +23,45 @@ row_words(const packmat_field & f, uint32_t from, uint32_t ncols)
     return 1 + (uint64_t)(ncols - from) * f.bits / 64;
 }
 
+namespace {
+
+// Scalars of GF(p): S::inv, S::mul and S::neg of the elimination below
+struct PrimeScalars {
+    static uint64_t inv(const packmat_field & f, uint64_t x)
+    {
+        uint64_t  inv = 0;
+        const int unit = mod_inv(f, x, &inv);
+        PACKMAT_ASSERT(unit == PACKMAT_OK);
+        (void)unit;
+        return inv;
+    }
+    static uint64_t mul(const packmat_field & f, uint64_t a, uint64_t b)
+    {
+        return mod_mul(f, a, b);
+    }
+    static uint64_t neg(const packmat_field & f, uint64_t a)
+    {
+        return mod_neg(f, a);
+    }
+};
+
+}    // namespace
+
 size_t
 packmat::generic_echelon_scratch(const packmat_field *, uint32_t, uint32_t)
 {
     return 0;
 }
 
-int packmat::generic_echelon(packmat_mat   m,
-                             packmat_mat * t,
-                             unsigned      flags,
-                             uint32_t *    pivots,
-                             uint32_t *    rank,
-                             uint64_t *    det,
-                             void *,
-                             packmat_poll poll,
-                             void *       data)
+template <class S>
+static int row_echelon(packmat_mat   m,
+                       packmat_mat * t,
+                       unsigned      flags,
+                       uint32_t *    pivots,
+                       uint32_t *    rank,
+                       uint64_t *    det,
+                       packmat_poll  poll,
+                       void *        data)
 {
     const packmat_field & f = *m.f;
     PACKMAT_ASSERT(f.prime);
@@ -76,11 +100,8 @@ int packmat::generic_echelon(packmat_mat   m,
 
         // norm the pivot row; its cells left of c are zero
         const uint64_t x = packmat_mat_get(m, r, c);
-        uint64_t       inv = 0;
-        const int      unit = mod_inv(f, x, &inv);
-        PACKMAT_ASSERT(unit == PACKMAT_OK);
-        (void)unit;
-        d = mod_mul(f, d, x);
+        const uint64_t inv = S::inv(f, x);
+        d = S::mul(f, d, x);
         op.scale_row(m, r, inv, c, nc);
         if (t)
             op.scale_row(*t, r, inv, 0, tc);
@@ -94,7 +115,7 @@ int packmat::generic_echelon(packmat_mat   m,
             const uint64_t y = packmat_mat_get(m, k, c);
             if (y == 0)
                 continue;
-            const uint64_t s = mod_neg(f, y);
+            const uint64_t s = S::neg(f, y);
             op.addmul_row(m, k, m, r, s, c, nc);
             if (t)
                 op.addmul_row(*t, k, *t, r, s, 0, tc);
@@ -110,8 +131,22 @@ int packmat::generic_echelon(packmat_mat   m,
     if (rank)
         *rank = r;
     if (det)
-        *det = r < nr ? 0 : odd ? mod_neg(f, d) : d;
+        *det = r < nr ? 0 : odd ? S::neg(f, d) : d;
     return PACKMAT_OK;
+}
+
+int packmat::generic_echelon(packmat_mat   m,
+                             packmat_mat * t,
+                             unsigned      flags,
+                             uint32_t *    pivots,
+                             uint32_t *    rank,
+                             uint64_t *    det,
+                             void *,
+                             packmat_poll poll,
+                             void *       data)
+{
+    return row_echelon<PrimeScalars>(m, t, flags, pivots, rank, det, poll,
+                                     data);
 }
 
 size_t packmat::generic_invert_scratch(const packmat_field *, uint32_t)
@@ -123,8 +158,9 @@ size_t packmat::generic_invert_scratch(const packmat_field *, uint32_t)
 // into a unit vector and stores column k of the inverse there instead,
 // which needs no second matrix; the row swaps of the steps, in perm,
 // become column swaps at the end, in reverse order.
-int packmat::generic_invert(
-    packmat_mat m, uint32_t * perm, void *, packmat_poll poll, void * data)
+template <class S>
+static int
+row_invert(packmat_mat m, uint32_t * perm, packmat_poll poll, void * data)
 {
     const packmat_field & f = *m.f;
     PACKMAT_ASSERT(f.prime);
@@ -145,10 +181,7 @@ int packmat::generic_invert(
         perm[k] = i;
         op.swap_rows(m, i, k);
 
-        uint64_t  inv = 0;
-        const int unit = mod_inv(f, packmat_mat_get(m, k, k), &inv);
-        PACKMAT_ASSERT(unit == PACKMAT_OK);
-        (void)unit;
+        const uint64_t inv = S::inv(f, packmat_mat_get(m, k, k));
         packmat_mat_set(m, k, k, 1);
         op.scale_row(m, k, inv, 0, n);
         for (uint32_t r = 0; r < n; r++) {
@@ -156,7 +189,7 @@ int packmat::generic_invert(
             if (y == 0)
                 continue;
             packmat_mat_set(m, r, k, 0);
-            op.addmul_row(m, r, m, k, mod_neg(f, y), 0, n);
+            op.addmul_row(m, r, m, k, S::neg(f, y), 0, n);
             if (p.tick(words))
                 return PACKMAT_INTERRUPTED;
         }
@@ -164,6 +197,12 @@ int packmat::generic_invert(
     for (uint32_t k = n; k-- > 0;)
         op.swap_cols(m, k, perm[k]);
     return PACKMAT_OK;
+}
+
+int packmat::generic_invert(
+    packmat_mat m, uint32_t * perm, void *, packmat_poll poll, void * data)
+{
+    return row_invert<PrimeScalars>(m, perm, poll, data);
 }
 
 static size_t
