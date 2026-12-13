@@ -27,33 +27,44 @@
 ##  <Oper Name="\&lt;" Arg='M1, M2' Label="for two matrix objects"/>
 ##
 ##  <Description>
-##  Two vector objects in <Ref Filt="IsList"/> are equal if they are equal as
-##  lists.
-##  Two matrix objects in <Ref Filt="IsList"/> are equal if they are equal as
-##  lists.
-##  <P/>
-##  Two vector objects of which at least one is not in <Ref Filt="IsList"/>
-##  are equal with respect to <Ref Oper="\="/> if they have the same
+##  Two vector objects are equal with respect to <Ref Oper="\="/>
+##  if they have the same
 ##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value,
-##  the same <Ref Attr="BaseDomain" Label="for a vector object"/> value,
-##  the same length,
-##  and the same entries.
-##  <P/>
-##  Two matrix objects of which at least one is not in <Ref Filt="IsList"/>
-##  are equal with respect to <Ref Oper="\="/> if they have the same
+##  equal <Ref Attr="BaseDomain" Label="for a vector object"/> values,
+##  the same length, and the same entries.
+##  Two matrix objects are equal if they have the same
 ##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value,
-##  the same <Ref Attr="BaseDomain" Label="for a matrix object"/> value,
-##  the same dimensions,
-##  and the same entries.
+##  equal <Ref Attr="BaseDomain" Label="for a matrix object"/> values,
+##  the same dimensions, and the same entries.
 ##  <P/>
-##  We do <E>not</E> state a general rule how vector and matrix objects
-##  shall behave w.r.t. the comparison by <Ref Oper="\&lt;"/>.
-##  Note that a <Q>row lexicographic order</Q> would be quite unnatural
-##  for matrices that are internally represented via a list of columns.
+##  <Ref Oper="\&lt;"/> orders vector objects lexicographically by their
+##  entries, and matrix objects lexicographically by their entries in row
+##  major order.
 ##  <P/>
-##  Note that the operations <Ref Oper="\="/> and <Ref Oper="\&lt;"/>
-##  are used to form sorted lists and sets of objects,
-##  see for example <Ref Oper="Sort"/> and <Ref Oper="Set"/>.
+##  Comparing two vector objects or two matrix objects with <C>=</C> or
+##  <C>&lt;</C> raises an error if their representations or base domains
+##  differ,
+##  and so does comparing a vector or matrix object with a list.
+##  Hence <Ref Oper="\in" Label="for a collection"/>,
+##  <Ref Oper="Position"/>, <Ref Oper="Sort"/> and <Ref Func="Set"/>
+##  raise errors on lists that mix them.
+##  To compare entries only, compare the results of
+##  <Ref Oper="Unpack" Label="for a matrix object"/>.
+##  <P/>
+##  List vectors and list matrices compare by their entries, as lists.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> M = Matrix( [ [ 1, 2 ], [ 3, 4 ] ], M );  M < 2 * M;
+##  true
+##  true
+##  gap> P:= Matrix( IsPlistMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> M = P;
+##  Error, cannot compare matrix objects with different representations or bas\
+##  e domains
+##  gap> Unpack( M ) = Unpack( P );
+##  true
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -947,12 +958,25 @@ end );
 ##  the standard scalar product of the two arguments
 ##  (an element of the base domain of the vector objects).
 ##  <P/>
-##  All this is defined only if the vector objects have the same length and
-##  are defined over the same base domain and have the same representation,
-##  and if the products with the given scalar belong to the base domain;
-##  otherwise it is not specified what happens.
-##  If the result is a vector object then it has the same representation and
-##  the same base domain as the given vector object(s).
+##  The two vector objects must have the same representation, equal base
+##  domains, and the same length, otherwise an error is raised.
+##  It is not specified what happens if a scalar or a product with it is not
+##  in the base domain.
+##  A vector object combined with a list raises an error.
+##  If the result is a vector object then it has the representation and
+##  the base domain of the given vector object(s).
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2 ] );;
+##  gap> w:= Vector( [ 3, 4 ], v );;
+##  gap> Unpack( v + w );  Unpack( 2 * v - w );  v * w;
+##  [ 4, 6 ]
+##  [ -1, 0 ]
+##  11
+##  gap> v + [ 3, 4 ];
+##  Error, cannot mix a vector object and a list vector
+##  gap> v + ChangedBaseDomain( w, Cyclotomics );
+##  Error, vector objects must have the same representation and base domain
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1154,6 +1178,8 @@ InstallMethod( MultVectorRight,
 ##  <Meth Name="\*" Arg="s, M" Label="for scalar and matrix object"/>
 ##  <Meth Name="\*" Arg="M, s" Label="for Matrix object and scalar"/>
 ##  <Meth Name="\*" Arg="M1, M2" Label="for two matrix objects"/>
+##  <Meth Name="\*" Arg="v, M" Label="for vector object and matrix object"/>
+##  <Meth Name="\*" Arg="M, v" Label="for matrix object and vector object"/>
 ##  <Meth Name="\/" Arg="M, s" Label="for matrix object and scalar"/>
 ##  <Meth Name="\^" Arg="M, n" Label="for matrix object and integer"/>
 ##
@@ -1172,6 +1198,15 @@ InstallMethod( MultVectorRight,
 ##  <Ref Filt="IsOrdinaryMatrix"/> then the entries of the result are those
 ##  of the ordinary matrix product.
 ##  <P/>
+##  The product <A>v</A><C> * </C><A>M</A> of a vector object <A>v</A> with
+##  <Ref Attr="NumberRows" Label="for a matrix object"/><C>( </C><A>M</A><C> )</C>
+##  entries and a matrix object <A>M</A> is a new mutable vector object in
+##  the representation of <A>v</A>,
+##  and <A>M</A><C> * </C><A>v</A> is defined analogously.
+##  The representation of <A>v</A> must be the
+##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
+##  of <A>M</A>.
+##  <P/>
 ##  The quotient of a matrix object <A>M</A> and a scalar <A>s</A>
 ##  is a new fully mutable matrix object whose entries are the corresponding
 ##  quotients.
@@ -1185,12 +1220,29 @@ InstallMethod( MultVectorRight,
 ##  <A>M</A><C>^</C><A>n</A> is the (<C>-</C><A>n</A>)-th power of the
 ##  inverse of <A>M</A>.
 ##  <P/>
-##  All this is defined only if the matrix objects have the same dimensions and
-##  are defined over the same base domain and have the same representation,
-##  and if the products with the given scalar belong to the base domain;
-##  otherwise it is not specified what happens.
-##  If the result is a matrix object then it has the same representation and
-##  the same base domain as the given matrix object(s).
+##  The matrix objects must have the same representation, equal base
+##  domains, and fitting dimensions, otherwise an error is raised;
+##  to combine others, convert one of them first,
+##  see Section <Ref Sect="How to Write Code for Vector and Matrix Objects"/>.
+##  It is not specified what happens if a scalar or a product with it is not
+##  in the base domain.
+##  A matrix object combined with a list, such as a list matrix or a list
+##  vector, raises an error.
+##  A matrix object that is the result has the representation and the base
+##  domain of the given matrix object(s).
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> Unpack( M + M );  Unpack( M * M );  Unpack( M^-1 );
+##  [ [ 2, 4 ], [ 6, 8 ] ]
+##  [ [ 7, 10 ], [ 15, 22 ] ]
+##  [ [ -2, 1 ], [ 3/2, -1/2 ] ]
+##  gap> Unpack( Vector( [ 1, 1 ], M ) * M );
+##  [ 4, 6 ]
+##  gap> [ 1, 1 ] * M;
+##  Error, cannot mix a list vector and a matrix object
+##  gap> M * Matrix( IsPlistMatrixRep, Rationals, [ [ 1, 0 ], [ 0, 1 ] ] );
+##  Error, matrix objects must have the same representation and base domain
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1393,6 +1445,13 @@ InstallMethod( TransposedMatImmutable,
 ##  <Ref Attr="Characteristic" Label="for vector object"/> returns
 ##  the corresponding value of the
 ##  <Ref Attr="BaseDomain" Label="for a vector object"/> value of <A>v</A>.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, GF(5), Z(5)^0 * [ 1, 2 ] );;
+##  gap> Unpack( -v );  IsZero( v + -v );  Characteristic( v );
+##  [ Z(5)^2, Z(5)^3 ]
+##  true
+##  5
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1504,6 +1563,14 @@ InstallMethod( Characteristic,
 ##  <Ref Attr="Characteristic" Label="for matrix object"/> returns
 ##  the corresponding value of the
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> value of <A>M</A>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> Unpack( Inverse( M ) );
+##  [ [ -2, 1 ], [ 3/2, -1/2 ] ]
+##  gap> IsOne( M * Inverse( M ) );  IsZero( Zero( M ) );
+##  true
+##  true
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

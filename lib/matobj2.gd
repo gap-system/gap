@@ -16,142 +16,7 @@
 ##  by plain lists.
 ##  In this file all the operations and attributes are defined.
 ##  It is read later in the GAP library reading process.
-##
-
-
-#############################################################################
-##
-##  <#GAPDoc Label="MatObj_Overview">
-##
-##  Traditionally, vectors and matrices in &GAP; have been represented by
-##  (lists of) lists, see the chapters
-##  <Ref Chap="Row Vectors"/> and <Ref Chap="Matrices"/>.
-##  More precisely, the term <Q>vector</Q>
-##  (corresponding to the filter <Ref Filt="IsVector"/>)
-##  is used in the abstract sense of an <Q>element of a vector space</Q>,
-##  the term <Q>row vector</Q> (corresponding to <Ref Filt="IsRowVector"/>)
-##  is used to denote a <Q>coordinate vector</Q> which is represented by
-##  a &GAP; list (see <Ref Filt="IsList"/>),
-##  and the term <Q>matrix</Q> is used to denote a list of lists, with
-##  additional properties (see <Ref Filt="IsMatrix"/>).
-##  <P/>
-##  Unfortunately, such lists (objects in <Ref Filt="IsPlistRep"/>)
-##  cannot store their type,
-##  and so it is impossible to use the advantages of &GAP;'s method selection
-##  on them.
-##  This situation is unsustainable in the long run
-##  since more special representations (compressed, sparse, etc.)
-##  have already been and even more will be implemented.
-##  Here we describe a programming interface to vectors and matrices,
-##  which solves this problem.
-##  <P/>
-##  The idea of this interface is that &GAP; should be able to
-##  represent vectors and matrices by objects that store their type,
-##  in order to benefit from method selection.
-##  These objects are created by <Ref Func="Objectify"/>,
-##  we therefore refer to them as <Q>vector objects</Q> and
-##  <Q>matrix objects</Q> respectively.
-##  <P/>
-##  (Of course the terminology is somewhat confusing:
-##  An <Q>abstract matrix</Q> in &GAP; can be represented either by a list of
-##  lists or by a matrix object.
-##  It can be detected from the filter <Ref Filt="IsMatrixOrMatrixObj"/>;
-##  this is the union of the filters <Ref Filt="IsMatrix"/>
-##  &ndash;which denotes those matrices that are represented by lists of
-##  lists&ndash;
-##  and the filter <Ref Filt="IsMatrixObj"/>
-##  &ndash;which defines <Q>proper</Q> matrix objects in the above sense.
-##  In particular, we do <E>not</E> regard the objects in
-##  <Ref Filt="IsMatrix"/> as special cases of objects in
-##  <Ref Filt="IsMatrixObj"/>, or vice versa.
-##  Thus one can install specific methods for all three situations:
-##  just for <Q>proper</Q> matrix objects, just for matrices represented
-##  by lists of lists, or for both kinds of matrices.
-##  For example, a &GAP; package may decide to accept only <Q>proper</Q>
-##  matrix objects as arguments of its functions, or it may try to support
-##  also objects in <Ref Filt="IsMatrix"/> as far as this is possible.)
-##  <P/>
-##  We want to be able to write (efficient) code that is independent of the
-##  actual representation (in the sense of &GAP;'s representation filters,
-##  see Section <Ref Sect="Representation"/>)
-##  and preserves it.
-##  <P/>
-##  This latter requirement makes it necessary to distinguish between
-##  different representations of matrices:
-##  <Q>Row list</Q> matrices (see <Ref Filt="IsRowListMatrix"/>)
-##  behave basically like lists of rows,
-##  in particular the rows are individual &GAP; objects that can
-##  be shared between different matrix objects.
-##  One can think of other representations of matrices,
-##  such as matrices whose subobjects represent columns,
-##  or <Q>flat</Q> matrices which do not have subobjects like rows or
-##  columns at all.
-##  The different kinds of matrices have to be distinguished
-##  already with respect to the definition of the operations for them.
-##  <P/>
-##  In particular vector and matrix objects know their base domain
-##  (see <Ref Attr="BaseDomain" Label="for a vector object"/>)
-##  and their dimensions.
-##  The basic condition is that the entries of vector and matrix objects
-##  must either lie in the base domain or naturally embed in the sense that
-##  addition and multiplication automatically work with elements of the
-##  base domain;
-##  for example, a matrix object over a polynomial ring may also contain
-##  entries from the coefficient ring.
-##  <P/>
-##  Vector and matrix objects may be mutable or immutable.
-##  Of course all operations changing an object are only allowed/implemented
-##  for mutable variants.
-##  <P/>
-##  Vector objects are equal with respect to <Ref Oper="\="/>
-##  if they have the same length and the same entries.
-##  It is not necessary that they have the same base domain.
-##  Matrices are equal with respect to <Ref Oper="\="/>
-##  if they have the same dimensions and the same entries.
-##  <P/>
-##  For a row list matrix object, it is not guaranteed that all its rows
-##  have the same vector type.
-##  It is for example thinkable that a matrix object stores some of its rows
-##  in a sparse representation and some in a dense one.
-##  However, it is guaranteed that the rows of two matrices in the same
-##  representation are compatible in the sense that all vector operations
-##  defined in this interface can be applied to them and that new matrices
-##  in the same representation as the original matrix can be formed out of
-##  them.
-##  <P/>
-##  Note that there is neither a default mapping from the set of
-##  matrix object representations to the set of vector representations
-##  nor one in the reverse direction.
-##  There is in general no <Q>associated</Q> vector object representation
-##  to a matrix object representation or vice versa.
-##  (However,
-##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>
-##  may describe a vector object representation that is compatible with a
-##  given matrix object.)
-##  <P/>
-##  The recommended way to write code that preserves the representation
-##  basically works by using constructing operations that take template
-##  objects to decide about the intended representation for the new object.
-##  <P/>
-##  Vector and matrix objects do not have to be &GAP; lists in the sense of
-##  <Ref Filt="IsList"/>.
-##  Note that objects not in the filter <Ref Filt="IsList"/> need not
-##  support all list operations, and their behaviour is not prescribed by the
-##  rules for lists, e.g., behaviour w.r.t. arithmetic operations.
-##  However, row list matrices behave nearly like lists of row vectors
-##  that insist on being dense and containing only vectors of the same
-##  length and with the same base domain.
-##  <P/>
-##  Vector and matrix objects are not likely to benefit from &GAP;'s
-##  immediate methods (see section <Ref Sect="Immediate Methods"/>).
-##  Therefore it may be useful to set the filter
-##  <Ref Filt="IsNoImmediateMethodsObject"/> in the definition of new kinds
-##  of vector and matrix objects.
-##  <P/>
-##  For information on how to implement new <Ref Filt="IsMatrixObj"/> and
-##  <Ref Filt="IsVectorObj"/> representations see Section
-##  <Ref Sect="Implementing New Vector and Matrix Objects Types"/>.
-##  <#/GAPDoc>
+##  The concepts and rules are stated in 'doc/ref/matobj.xml'.
 ##
 
 
@@ -166,6 +31,11 @@
 ##  <Description>
 ##  returns the length of the vector object <A>v</A>,
 ##  which is defined to be the number of entries of <A>v</A>.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+##  gap> Length( v );
+##  3
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -189,15 +59,27 @@ DeclareAttribute( "Length", IsVectorObj );
 ##  Called with a vector object <A>v</A> or a matrix object <A>M</A>,
 ##  respectively,
 ##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> returns
-##  a filter <C>f</C> such that when
-##  <Ref Oper="NewVector"/> or <Ref Oper="NewMatrix"/>, respectively,
-##  is called with <C>f</C> then a vector object or a matrix object,
-##  respectively, in the same representation as the argument is produced.
+##  the filter <C>f</C> such that <Ref Oper="NewVector"/> or
+##  <Ref Oper="NewMatrix"/>, respectively, called with <C>f</C> returns an
+##  object in the representation of the argument.
+##  Two vector or matrix objects have the same representation
+##  if and only if they have the same
+##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value.
+##  For a list vector or list matrix,
+##  the value is <Ref Filt="IsPlistRep"/> or the filter of its compressed
+##  representation.
 ##  <P/>
-##  If the <Ref Attr="ConstructingFilter" Label="for a vector object"/>
-##  value of <A>v</A> or <A>M</A> implies <Ref Filt="IsCopyable"/> then
-##  mutable versions of <A>v</A> or <A>M</A> can be created,
-##  otherwise all vector or matrix objects with this filter are immutable.
+##  If the value implies <Ref Filt="IsCopyable"/> then
+##  mutable objects in this representation can be created,
+##  otherwise all of them are immutable.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> ConstructingFilter( M );
+##  <Representation "IsGenericMatrixRep">
+##  gap> ConstructingFilter( IdentityMatrix( GF(4), 2 ) );
+##  <Representation "Is8BitMatrixRep">
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -216,12 +98,24 @@ DeclareAttribute( "ConstructingFilter", IsVecOrMatObj );
 ##
 ##  <Returns>a filter</Returns>
 ##  <Description>
-##  Called with a matrix object <A>M</A>,
+##  Called with a matrix or matrix object <A>M</A>,
 ##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> returns
-##  either a filter <C>f</C> such that vector objects with
-##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value
-##  <C>f</C> are compatible in the sense that <A>M</A> can be multiplied with
-##  these vector objects, or <K>fail</K> if no such filter is known.
+##  the representation of the vector objects that can be multiplied with
+##  <A>M</A>,
+##  as a <Ref Attr="ConstructingFilter" Label="for a vector object"/> value.
+##  The constructors that take <A>M</A> as an example object for a vector,
+##  such as <C>ZeroVector( n, </C><A>M</A><C> )</C>,
+##  <C>Vector( list, </C><A>M</A><C> )</C>, and
+##  <C>RowOfMatrix( </C><A>M</A><C>, i )</C>,
+##  return vectors in this representation.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> CompatibleVectorFilter( M );
+##  <Representation "IsPlistVectorRep">
+##  gap> CompatibleVectorFilter( [ [ 1, 2 ], [ 3, 4 ] ] );
+##  <Representation "IsPlistRep">
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -260,6 +154,7 @@ DeclareAttribute( "CompatibleVectorFilter", IsMatrixOrMatrixObj );
 ##  from the base domain of <A>v</A> then
 ##  <A>v</A><C>[</C><A>i</A><C>]:= </C><A>obj</A> assigns <A>obj</A> to the
 ##  <A>i</A>-th position of <A>v</A>.
+##  The representation and the base domain of <A>v</A> do not change.
 ##  <P/>
 ##  If <A>list</A> is a list of positive integers that are not larger than
 ##  the length of <A>v</A> then
@@ -273,11 +168,19 @@ DeclareAttribute( "CompatibleVectorFilter", IsMatrixOrMatrixObj );
 ##  <Ref Oper="\[\]\:\=" Label="for a vector object and an integer"/>
 ##  need not perform consistency checks.
 ##  <P/>
-##  Note that the sublist assignment operation <Ref Oper="\{\}\:\="/>
-##  is left out here since it tempts the programmer to use constructions like
-##  <C>v{ [ 1 .. 3 ] }:= w{ [ 4 .. 6 ] }</C>
-##  which produces an unnecessary intermediate object;
-##  one should use <Ref Oper="CopySubVector"/> instead.
+##  There is no sublist assignment <Ref Oper="\{\}\:\="/>,
+##  since <C>v{ [ 1 .. 3 ] }:= w{ [ 4 .. 6 ] }</C> creates an intermediate
+##  object; use <Ref Oper="CopySubVector"/> instead.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+##  gap> v[2];
+##  2
+##  gap> v[2]:= 5;;  Unpack( v );
+##  [ 1, 5, 3 ]
+##  gap> Unpack( v{ [ 3, 1 ] } );
+##  [ 3, 1 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -301,6 +204,12 @@ DeclareOperation( "{}", [ IsVectorObj, IsList ] );
 ##  that is not zero.
 ##  If all entries are zero,
 ##  the function returns <C>Length(<A>v</A>) + 1</C>.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 0, 0, 3 ] );;
+##  gap> PositionNonZero( v );  PositionNonZero( ZeroVector( 3, v ) );
+##  3
+##  4
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -320,6 +229,11 @@ DeclareOperation( "PositionNonZero", [ IsVectorObj ] );
 ##  Returns the index of the last entry in the vector object <A>v</A>
 ##  that is not zero.
 ##  If all entries are zero, the function returns <M>0</M>.
+##  <P/>
+##  This operation is deprecated: it has no counterpart for list vectors.
+##  For both kinds of vectors,
+##  <C>First( [ Length( v ), Length( v ) - 1 .. 1 ], i -> not IsZero( v[i] ) )</C>
+##  returns the same position, and <K>fail</K> for a zero vector.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -345,6 +259,11 @@ DeclareOperation( "PositionLastNonZero", [ IsVectorObj ] );
 ##  <P/>
 ##  If the argument <A>func</A> is not given,
 ##  applies  <Ref Func="IdFunc"/> to all entries.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+##  gap> List( v, x -> x^2 );
+##  [ 1, 4, 9 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -367,13 +286,24 @@ DeclareOperation( "ListOp", [ IsVectorObj, IsFunction ] );
 ##  <Returns>A plain list</Returns>
 ##  <Description>
 ##  Returns a new mutable plain list (see <Ref Filt="IsPlistRep"/>)
-##  containing the entries of the vector object <A>v</A> or the matrix object
-##  <A>M</A>, respectively.
-##  In the case of a matrix object,
-##  the result is a plain list of plain lists.
+##  containing the entries of the vector or vector object <A>v</A>
+##  or of the matrix or matrix object <A>M</A>, respectively.
+##  In the case of a matrix, the result is a plain list of plain lists.
 ##  <P/>
 ##  Changing the result does not change <A>v</A> or <A>M</A>, respectively.
 ##  The entries themselves are not copied.
+##  <P/>
+##  This is the way to turn a vector or matrix object into a list vector or
+##  list matrix,
+##  see Section <Ref Sect="How to Write Code for Vector and Matrix Objects"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> L:= Unpack( M );
+##  [ [ 1, 2 ], [ 3, 4 ] ]
+##  gap> IsPlistRep( L );  IsMatrix( L );
+##  true
+##  true
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -399,13 +329,21 @@ DeclareOperation( "Unpack", [ IsVecOrMatObj ] );
 ##  <Returns>a vector object</Returns>
 ##
 ##  <Description>
-##  Returns a new mutable vector object in the representation of <A>v1</A>
-##  or the first entry of the nonempty list <A>vlist</A> of vector objects,
+##  Returns a new mutable vector object in the representation and over the
+##  base domain of <A>v1</A>
+##  or of the first entry of the nonempty list <A>vlist</A>,
 ##  respectively,
-##  such that the entries are the concatenation of the given vector objects.
+##  whose entries are those of the given vector objects, one after the other.
+##  The given vector objects must have the same representation and equal
+##  base domains.
 ##  <P/>
 ##  (Note that <Ref Func="Concatenation" Label="for several lists"/>
 ##  is a function for which no methods can be installed.)
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2 ] );;
+##  gap> Unpack( ConcatenationOfVectors( v, Vector( [ 3 ], v ), v ) );
+##  [ 1, 2, 3, 1, 2 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -430,6 +368,11 @@ DeclareGlobalFunction( "ConcatenationOfVectors" );
 ##  the name <Ref Oper="ExtractSubVector"/> was introduced in analogy to
 ##  <Ref Oper="ExtractSubMatrix"/>, for which no equivalent syntax using
 ##  curly brackets is available.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3, 4 ] );;
+##  gap> Unpack( ExtractSubVector( v, [ 2 .. 4 ] ) );
+##  [ 2, 3, 4 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -475,6 +418,17 @@ DeclareOperationKernel( "ExtractSubVector",
 ##  This can be helpful if entries of <A>src</A> are known to be zero.
 ##  <P/>
 ##  If <A>from</A> is bigger than <A>to</A>, the operation does nothing.
+##  <P/>
+##  As for <C>+</C>, the two vectors must be of one kind, and vector objects
+##  must have the same representation and equal base domains.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+##  gap> w:= Vector( [ 1, 1, 1 ], v );;
+##  gap> AddVector( v, w, 2 );  Unpack( v );
+##  [ 3, 4, 5 ]
+##  gap> AddVector( v, -1, w );  Unpack( v );
+##  [ 2, 3, 4 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -515,13 +469,11 @@ DeclareOperation( "AddVector",
 ##  and <Ref Oper="MultVectorRight" Label="for a vector object"/>
 ##  does so from the right.
 ##  <P/>
-##  Note that <Ref Oper="MultVector" Label="for a vector object"/>
-##  is just a synonym for
-##  <Ref Oper="MultVectorLeft" Label="for a vector object"/>.
-##  This was chosen because vectors in &GAP; are by default row vectors
-##  and scalar multiplication is usually written as
-##  <M>a \cdot v = a \cdot [v_1, ..., v_n] = [a \cdot v_1, ..., a \cdot v_n]</M>
-##  with scalars being applied from the left.
+##  <Ref Oper="MultVector" Label="for a vector object"/>
+##  is a synonym for
+##  <Ref Oper="MultVectorLeft" Label="for a vector object"/>,
+##  because scalars are usually applied to row vectors from the left:
+##  <M>a \cdot v = a \cdot [v_1, ..., v_n] = [a \cdot v_1, ..., a \cdot v_n]</M>.
 ##  <P/>
 ##  If the optional parameters <A>from</A> and <A>to</A> are given then
 ##  only the index range <C>[<A>from</A>..<A>to</A>]</C> is guaranteed to be
@@ -529,7 +481,11 @@ DeclareOperation( "AddVector",
 ##  to do so.
 ##  This can be helpful if entries of <A>v</A> are known to be zero.
 ##  If <A>from</A> is bigger than <A>to</A>, the operation does nothing.
-##  <P/>
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+##  gap> MultVector( v, 2 );  Unpack( v );
+##  [ 2, 4, 6 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -561,29 +517,34 @@ DeclareOperation( "ScalarProduct", [ IsVectorObj, IsVectorObj ] );
 ##  <#GAPDoc Label="VectorObj_ZeroVector">
 ##  <ManSection>
 ##  <Heading>ZeroVector</Heading>
-##  <Oper Name="ZeroVector" Arg="filt,R,len" Label="for filter, base domain and length"/>
-##  <Oper Name="ZeroVector" Arg="R,len" Label="for base domain and length"/>
 ##  <Oper Name="ZeroVector" Arg="len,v" Label="for length and vector object"/>
 ##  <Oper Name="ZeroVector" Arg="len,M" Label="for length and matrix object"/>
+##  <Oper Name="ZeroVector" Arg="filt,R,len" Label="for filter, base domain and length"/>
+##  <Oper Name="ZeroVector" Arg="R,len" Label="for base domain and length"/>
 ##
 ##  <Returns>a vector object</Returns>
 ##  <Description>
-##  For a filter <A>filt</A>, a semiring <A>R</A> and a nonnegative integer <A>len</A>,
-##  this operation returns a new vector object of length <A>len</A> over <A>R</A>
-##  in the representation <A>filt</A> containing only zeros.
+##  For a vector or vector object <A>v</A> and a nonnegative integer
+##  <A>len</A>,
+##  this operation returns a new zero vector of length <A>len</A>
+##  of the same kind, in the same representation, and over the same base
+##  domain as <A>v</A>.
 ##  <P/>
-##  If only <A>R</A> and <A>len</A> are given,
-##  then &GAP; guesses a suitable representation.
-##  <P/>
-##  For a vector object <A>v</A> and a nonnegative integer <A>len</A>,
-##  this operation returns a new vector object of length <A>len</A>
-##  in the same representation as <A>v</A> containing only zeros.
-##  <P/>
-##  For a matrix object <A>M</A> and a nonnegative integer <A>len</A>,
-##  this operation returns a new zero vector object of length
-##  <A>len</A> in the representation given by the
+##  For a matrix or matrix object <A>M</A> and a nonnegative integer
+##  <A>len</A>,
+##  this operation returns a new zero vector of length <A>len</A>
+##  over the base domain of <A>M</A>, in the representation given by the
 ##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
-##  of <A>M</A>, provided that such a representation exists.
+##  of <A>M</A>.
+##  For <A>len</A> equal to the number of rows of <A>M</A>,
+##  the result can be multiplied with <A>M</A> from the left.
+##  <P/>
+##  For a filter <A>filt</A>, a semiring <A>R</A> and a nonnegative integer
+##  <A>len</A>,
+##  this operation returns a new zero vector object of length <A>len</A>
+##  over <A>R</A> in the representation <A>filt</A>.
+##  If only <A>R</A> and <A>len</A> are given,
+##  then &GAP; chooses a representation.
 ##  <P/>
 ##  If the <Ref Attr="ConstructingFilter" Label="for a vector object"/>
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
@@ -592,6 +553,15 @@ DeclareOperation( "ScalarProduct", [ IsVectorObj, IsVectorObj ] );
 ##  Default methods for
 ##  <Ref Oper="ZeroVector" Label="for filter, base domain and length"/>
 ##  delegate to <Ref Oper="NewZeroVector"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> v:= ZeroVector( 2, M );
+##  <plist vector over GF(5) of length 2>
+##  gap> v[1]:= Z(5)^0;;  Unpack( v * M );
+##  [ Z(5)^0, Z(5) ]
+##  gap> ZeroVector( 3, Unpack( M ) );
+##  [ 0*Z(5), 0*Z(5), 0*Z(5) ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -612,36 +582,28 @@ DeclareOperation( "ZeroVector", [ IsInt, IsVecOrMatObj ] );
 ##
 ##  <#GAPDoc Label="StandardBasisVector">
 ##  <ManSection>
-##  <Oper Name="StandardBasisVector" Arg="filt,R,len,i"
-##   Label="for filter, base domain, length, and position"/>
-##  <Oper Name="StandardBasisVector" Arg="R,len,i"
-##   Label="for base domain, length, and position"/>
 ##  <Oper Name="StandardBasisVector" Arg="len,v,i"
 ##   Label="for length and vector object"/>
 ##  <Oper Name="StandardBasisVector" Arg="len,M,i"
 ##   Label="for length and matrix object"/>
+##  <Oper Name="StandardBasisVector" Arg="filt,R,len,i"
+##   Label="for filter, base domain, length, and position"/>
+##  <Oper Name="StandardBasisVector" Arg="R,len,i"
+##   Label="for base domain, length, and position"/>
 ##
 ##  <Returns>a vector object</Returns>
 ##  <Description>
-##  For a filter <A>filt</A>, a semiring <A>R</A>, and positive integers
-##  <A>len</A> and <A>i</A>,
-##  this operation returns a new vector object of length <A>len</A> over
-##  <A>R</A> in the representation <A>filt</A>,
-##  containing zeros at the positions different from <A>i</A>
-##  and containing the identity at position <A>i</A>.
-##  <P/>
+##  These operations return a new vector of length <A>len</A>
+##  containing the identity at position <A>i</A>
+##  and zeros at the other positions.
+##  The kind, the representation and the base domain of the result
+##  are determined as for <Ref Oper="ZeroVector" Label="for length and vector object"/>:
+##  from the vector or vector object <A>v</A>,
+##  from the matrix or matrix object <A>M</A>
+##  (via <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>),
+##  or from the filter <A>filt</A> and the semiring <A>R</A>.
 ##  If only <A>R</A>, <A>len</A>, and <A>i</A> are given,
-##  then &GAP; guesses a suitable representation.
-##  <P/>
-##  If a vector object <A>v</A> is given,
-##  this operation returns a new standard basis vector of length <A>len</A>
-##  in the same representation as <A>v</A>.
-##  <P/>
-##  For a matrix object <A>M</A> and a positive integer <A>len</A>,
-##  this operation returns a new standard basis vector of length
-##  <A>len</A> in the representation given by the
-##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
-##  of <A>M</A>, provided that such a representation exists.
+##  then &GAP; chooses a representation.
 ##  <P/>
 ##  If the <Ref Attr="ConstructingFilter" Label="for a vector object"/>
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
@@ -656,12 +618,9 @@ DeclareOperation( "ZeroVector", [ IsInt, IsVecOrMatObj ] );
 ##  [ 0*Z(2), 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ]
 ##  gap> StandardBasisVector( 4, v, 1 );
 ##  [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ]
-##  gap> v:= StandardBasisVector( Integers, 5, 3 );
-##  <plist vector over Integers of length 5>
-##  gap> StandardBasisVector( 4, v, 1 );
-##  <plist vector over Integers of length 4>
-##  gap> StandardBasisVector( 3, IdentityMatrix( GF(4), 2 ), 1 );
-##  [ Z(2)^0, 0*Z(2), 0*Z(2) ]
+##  gap> M:= IdentityMatrix( IsGenericMatrixRep, Rationals, 3 );;
+##  gap> Unpack( StandardBasisVector( 3, M, 2 ) * M );
+##  [ 0, 1, 0 ]
 ##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
@@ -690,6 +649,10 @@ DeclareOperation( "StandardBasisVector",
 ##   Label="for a list and a vector object"/>
 ##  <Oper Name="Vector" Arg='vecobj,example_vecobj'
 ##   Label="for two vector objects"/>
+##  <Oper Name="Vector" Arg='list,example_mat'
+##   Label="for a list and a matrix or matrix object"/>
+##  <Oper Name="Vector" Arg='vecobj,example_mat'
+##   Label="for a vector object and a matrix or matrix object"/>
 ##  <Oper Name="Vector" Arg='[filt,]R,list'
 ##   Label="for filter, base domain, and list"/>
 ##  <Oper Name="Vector" Arg='[filt,]R,vecobj'
@@ -699,40 +662,35 @@ DeclareOperation( "StandardBasisVector",
 ##
 ##  <Returns>a vector object</Returns>
 ##  <Description>
-##  If a vector object <A>example_vecobj</A> is given as the second argument,
-##  then a vector object is returned whose entries are defined by those of
-##  the first argument (a list <A>list</A> or another vector object
-##  <A>vecobj</A>) and whose
-##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> and
-##  <Ref Attr="BaseDomain" Label="for a vector object"/> are taken from
+##  If a vector or vector object <A>example_vecobj</A> is given as the
+##  second argument,
+##  then the result has the entries given by the first argument
+##  (a list <A>list</A> or a vector object <A>vecobj</A>),
+##  and the kind, the
+##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value, and
+##  the <Ref Attr="BaseDomain" Label="for a vector object"/> value of
 ##  <A>example_vecobj</A>.
 ##  <P/>
-##  The variants without a given <A>example_vecobj</A> are intended only for
-##  situations where no such example object is available.
-##  In these cases, the entries of the result are described by the given
-##  list <A>list</A> or vector object <A>vecobj</A>.
-##  The <Ref Attr="BaseDomain" Label="for a vector object"/> of the result
-##  is either the given semiring <A>R</A>, or it is guessed from <A>list</A>.
-##  The <Ref Attr="ConstructingFilter" Label="for a vector object"/>
-##  value of the result is either the given filter <A>filt</A>,
-##  or it is guessed from <A>R</A> or <A>list</A>.
+##  If a matrix or matrix object <A>example_mat</A> is given as the second
+##  argument, then the result has the entries given by the first argument,
+##  the base domain of <A>example_mat</A>, and the
+##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value of
+##  <A>example_mat</A> as its
+##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value,
+##  so that it can be multiplied with <A>example_mat</A>.
 ##  <P/>
-##  Note that for a known vector object <A>v</A> of the intended kind,
-##  <C>Vector( </C><A>list</A><C>, </C><A>v</A><C> )</C> is preferable to
-##  <C>Vector( BaseDomain( </C><A>v</A><C> ), </C><A>list</A><C> )</C>
-##  because the latter ignores the
-##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value of
-##  <A>v</A>, and the guessed value may differ from it,
+##  The variants without an example object are meant for creating the first
+##  object of a computation.
+##  The base domain of the result is the given semiring <A>R</A>,
+##  or it is guessed from <A>list</A>;
+##  the representation is the given filter <A>filt</A>,
+##  or &GAP; chooses one.
+##  Note that <C>Vector( BaseDomain( </C><A>v</A><C> ), </C><A>list</A><C> )</C>
+##  need not return a vector in the representation of <A>v</A>,
 ##  see the example below.
 ##  <P/>
-##  The variant
-##  <C>Vector( </C><A>vecobj</A><C>, </C><A>example_vecobj</A><C> )</C>
-##  is supported also for the case that <A>example_vecobj</A> is a row
-##  vector but not a vector object.
-##  In this situation, the result is a row vector that is equal to
-##  <A>vecobj</A> and whose internal representation fits to that of
-##  <A>example_vecobj</A>.
-##  <P/>
+##  In all cases, an error is raised if an entry does not lie in the base
+##  domain of the result.
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="Vector" Label="for filter, base domain, and list"/>
 ##  need not perform consistency checks.
@@ -741,7 +699,6 @@ DeclareOperation( "StandardBasisVector",
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
 ##  mutable if and only if the argument that determines the entries of the
 ##  result (<A>list</A> or <A>vecobj</A>) is mutable.
-##  <P/>
 ##  In the case of a mutable result, it is <E>not</E> guaranteed that
 ##  the given list of entries is copied.
 ##  <P/>
@@ -757,6 +714,11 @@ DeclareOperation( "StandardBasisVector",
 ##  <vector mod 8: [ 4, 5, 6 ]>
 ##  gap> Vector( BaseDomain( v ), [ 4, 5, 6 ] * One( R ) );
 ##  <plist vector over (Integers mod 8) of length 3>
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> w:= Vector( Z(5)^0 * [ 1, 0 ], M );
+##  <plist vector over GF(5) of length 2>
+##  gap> Unpack( w * M );
+##  [ Z(5)^0, Z(5) ]
 ##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
@@ -803,6 +765,15 @@ DeclareOperation( "Vector", [ IsList ] );
 ##  <P/>
 ##  The returned object is mutable if and only if <A>filt</A> implies
 ##  <Ref Filt="IsCopyable"/>.
+##  <P/>
+##  These are tag based operations (see <Ref Func="InstallTagBasedMethod"/>)
+##  that representations install methods for;
+##  other code calls <Ref Oper="Vector" Label="for a list and a vector object"/>
+##  and <Ref Oper="ZeroVector" Label="for length and vector object"/>.
+##  <Example><![CDATA[
+##  gap> NewVector( IsPlistVectorRep, Rationals, [ 1, 2 ] );
+##  <plist vector over Rationals of length 2>
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -828,7 +799,7 @@ DeclareTagBasedOperation( "NewZeroVector",
 ##
 ##  <Description>
 ##  For a filter <A>filt</A>, a semiring <A>R</A>,
-##  a positive integer <A>ncols</A>, and a list <A>list</A>,
+##  a nonnegative integer <A>ncols</A>, and a list <A>list</A>,
 ##  <Ref Oper="NewMatrix"/> returns a matrix object which has
 ##  the <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
 ##  <A>filt</A>,
@@ -842,8 +813,8 @@ DeclareTagBasedOperation( "NewZeroVector",
 ##  entries in row major order.
 ##  The list <A>list</A> is guaranteed not to be changed by this operation.
 ##  <P/>
-##  The corresponding entries must be in or compatible with <A>R</A>.
-##  If <A>list</A> already contains vector objects, they are copied.
+##  The entries must lie in <A>R</A>.
+##  If <A>list</A> contains vector objects, they are copied.
 ##  <P/>
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="NewMatrix"/> need not perform consistency checks.
@@ -864,6 +835,19 @@ DeclareTagBasedOperation( "NewZeroVector",
 ##  <P/>
 ##  The returned object is mutable if and only if <A>filt</A> implies
 ##  <Ref Filt="IsCopyable"/>.
+##  <P/>
+##  These are tag based operations (see <Ref Func="InstallTagBasedMethod"/>)
+##  that representations install methods for;
+##  other code calls
+##  <Ref Oper="Matrix" Label="for a list, ncols, and a matrix object"/>,
+##  <Ref Oper="ZeroMatrix" Label="for dimensions and matrix object"/>, and
+##  <Ref Oper="IdentityMatrix" Label="for dimension and matrix object"/>.
+##  <Example><![CDATA[
+##  gap> NewMatrix( IsGenericMatrixRep, Rationals, 2, [ 1, 2, 3, 4 ] );
+##  <2x2 generic matrix over Rationals>
+##  gap> NewZeroMatrix( IsGenericMatrixRep, Rationals, 0, 2 );
+##  <0x2 generic matrix over Rationals>
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -895,14 +879,25 @@ DeclareTagBasedOperation( "NewIdentityMatrix",
 ##  <Ref Oper="ChangedBaseDomain" Label="for a vector object"/> returns
 ##  a new vector object (matrix object)
 ##  with <Ref Attr="BaseDomain" Label="for a vector object"/> value <A>R</A>,
-##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value
-##  equal to that of <A>v</A> (<A>M</A>),
+##  the representation of <A>v</A> (<A>M</A>),
 ##  and the same entries as <A>v</A> (<A>M</A>).
+##  An error is raised if an entry does not lie in <A>R</A>.
+##  It is not specified what happens if the representation of <A>v</A>
+##  (<A>M</A>) does not admit the base domain <A>R</A>.
 ##  <P/>
 ##  The result is mutable if and only if <A>v</A> (<A>M</A>) is mutable.
 ##  <P/>
-##  For example, one can create a vector defined over <C>GF(4)</C>
-##  from a vector defined over <C>GF(2)</C> with this operation.
+##  To change the base domain to that of another object <C>B</C>,
+##  together with the representation,
+##  use <C>Matrix( </C><A>M</A><C>, B )</C> or
+##  <C>Vector( </C><A>v</A><C>, B )</C>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(2), Z(2) * [ [ 1, 0 ], [ 1, 1 ] ] );;
+##  gap> N:= ChangedBaseDomain( M, GF(4) );
+##  <2x2 generic matrix over GF(2^2)>
+##  gap> Unpack( N ) = Unpack( M );
+##  true
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -934,6 +929,12 @@ DeclareOperation( "ChangedBaseDomain", [ IsVecOrMatObj, IsSemiring ] );
 ##  a <Ref Oper="Random" Label="for random source and collection"/>
 ##  method must be available that takes a random source as its first
 ##  argument and the base domain as its second argument.
+##  <Example><![CDATA[
+##  gap> M:= ZeroMatrix( IsGenericMatrixRep, GF(5), 2, 3 );;
+##  gap> Randomize( RandomSource( IsMersenneTwister, 1 ), M );;
+##  gap> ForAll( Concatenation( Unpack( M ) ), x -> x in GF(5) );
+##  true
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -955,23 +956,30 @@ DeclareOperation( "Randomize", [ IsRandomSource, IsMatrixOrMatrixObj and IsMutab
 ##  <Returns>nothing</Returns>
 ##
 ##  <Description>
-##  For two row vectors or vector objects <A>src</A> and <A>dst</A>,
+##  For two vectors or vector objects <A>src</A> and <A>dst</A>
+##  of one kind,
 ##  such that <A>dst</A> is mutable,
 ##  and two lists <A>scols</A> and <A>dcols</A> of positions,
 ##  <Ref Oper="CopySubVector"/> assigns the entries
 ##  <A>src</A><C>{ </C><A>scols</A><C> }</C>
 ##  (see <Ref Oper="ExtractSubVector"/>)
 ##  to the positions <A>dcols</A> in <A>dst</A>,
-##  but without creating an intermediate object and thus
-##  &ndash;at least in special cases&ndash;
-##  much more efficiently.
+##  without creating an intermediate object.
+##  Vector objects must have the same representation and equal base
+##  domains.
 ##  <P/>
-##  For certain objects like compressed vectors this might be significantly
-##  more efficient if <A>scols</A> and <A>dcols</A> are ranges
+##  For some representations, such as compressed vectors,
+##  this is much faster if <A>scols</A> and <A>dcols</A> are ranges
 ##  with increment 1.
 ##  <P/>
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="CopySubVector"/> need not perform consistency checks.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3, 4 ] );;
+##  gap> w:= ZeroVector( 4, v );;
+##  gap> CopySubVector( v, w, [ 1 .. 2 ], [ 3 .. 4 ] );  Unpack( w );
+##  [ 0, 0, 1, 2 ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -990,6 +998,11 @@ DeclareOperationKernel( "CopySubVector",
 ##  <Description>
 ##  returns the Hamming weight of the vector object <A>v</A>,
 ##  i.e., the number of nonzero entries in <A>v</A>.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, GF(3), Z(3) * [ 1, 0, 2, 0 ] );;
+##  gap> WeightOfVector( v );
+##  2
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1007,7 +1020,13 @@ DeclareOperation( "WeightOfVector", [ IsVectorObj ] );
 ##  <Description>
 ##  returns the Hamming distance of the vector objects <A>v1</A> and
 ##  <A>v2</A>, i.e., the number of entries in which the vectors differ.
-##  The vectors must have equal length.
+##  The vectors must have equal length,
+##  the same representation, and equal base domains.
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, GF(3), Z(3) * [ 1, 0, 2, 0 ] );;
+##  gap> DistanceOfVectors( v, ZeroVector( 4, v ) );
+##  2
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1024,14 +1043,21 @@ DeclareOperation( "DistanceOfVectors", [ IsVectorObj, IsVectorObj ] );
 ##  <Oper Name="ExtractSubMatrix" Arg='M, rows, cols'/>
 ##
 ##  <Description>
-##  Creates a copy of the submatrix described by the two
-##  lists, which mean subsets of row and column positions, respectively.
-##  This does <A>M</A>{<A>rows</A>}{<A>cols</A>} and returns the result.
-##  It preserves the representation of the matrix.
+##  Returns a new matrix with the entries of <A>M</A> in the rows at the
+##  positions in the list <A>rows</A> and the columns at the positions in
+##  the list <A>cols</A>, in the given order.
+##  For a list matrix, this is <A>M</A><C>{</C><A>rows</A><C>}{</C><A>cols</A><C>}</C>.
+##  The result has the kind, representation and base domain of <A>M</A>.
+##  Removing rows or columns from a matrix object is done this way.
 ##  <P/>
 ##  If the <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
 ##  fully mutable.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2, 3 ], [ 4, 5, 6 ] ] );;
+##  gap> Unpack( ExtractSubMatrix( M, [ 2 ], [ 3, 1 ] ) );
+##  [ [ 6, 4 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1049,10 +1075,17 @@ DeclareOperationKernel( "ExtractSubMatrix",
 ##  <Oper Name="MutableCopyMatrix" Arg='M' Label="for a matrix object"/>
 ##
 ##  <Description>
-##  For a matrix object <A>M</A>, this operation returns a fully mutable
-##  copy of <A>M</A>, with the same
+##  For a matrix or matrix object <A>M</A>, this operation returns a fully
+##  mutable copy of <A>M</A>, with the same
 ##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> and
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> values.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> MakeImmutable( M );;  N:= MutableCopyMatrix( M );;
+##  gap> N[1,1]:= 0;;  Unpack( N );  M[1,1];
+##  [ [ 0, 2 ], [ 3, 4 ] ]
+##  1
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1071,17 +1104,30 @@ DeclareOperation( "MutableCopyMatrix", [ IsMatrixOrMatrixObj ] );
 ##  <Returns>nothing</Returns>
 ##
 ##  <Description>
-##  Does <C><A>dst</A>{<A>drows</A>}{<A>dcols</A>} :=
-##  <A>src</A>{<A>srows</A>}{<A>scols</A>}</C>
-##  without creating an intermediate object and thus
-##  &ndash;at least in special cases&ndash;
-##  much more efficiently.
-##  For certain objects like compressed vectors this might be
-##  significantly more efficient if <A>scols</A> and <A>dcols</A> are
-##  ranges with increment 1.
+##  Assigns the entries of <A>src</A> in the rows <A>srows</A> and the
+##  columns <A>scols</A> to the rows <A>drows</A> and the columns
+##  <A>dcols</A> of the mutable matrix <A>dst</A>,
+##  without creating an intermediate object.
+##  For list matrices, this is
+##  <C><A>dst</A>{<A>drows</A>}{<A>dcols</A>} :=
+##  <A>src</A>{<A>srows</A>}{<A>scols</A>}</C>.
+##  The two matrices must be of one kind,
+##  and matrix objects must have the same representation and equal base
+##  domains.
+##  <P/>
+##  For some representations, such as compressed matrices,
+##  this is much faster if <A>scols</A> and <A>dcols</A> are ranges with
+##  increment 1.
 ##  <P/>
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="CopySubMatrix"/> need not perform consistency checks.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> D:= ZeroMatrix( 3, 3, M );;
+##  gap> CopySubMatrix( M, D, [ 1, 2 ], [ 2, 3 ], [ 1, 2 ], [ 2, 3 ] );
+##  gap> Unpack( D );
+##  [ [ 0, 0, 0 ], [ 0, 1, 2 ], [ 0, 3, 4 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1105,8 +1151,8 @@ DeclareOperationKernel( "CopySubMatrix",
 ##  <Returns>an entry of the matrix object</Returns>
 ##
 ##  <Description>
-##  For a matrix object <A>M</A>, this operation returns the entry in
-##  row <A>row</A> and column <A>col</A>.
+##  For a matrix or matrix object <A>M</A>, this operation returns the entry
+##  in row <A>row</A> and column <A>col</A>.
 ##  <P/>
 ##  Also the syntax <A>M</A><C>[ </C><A>row</A><C>, </C><A>col</A><C> ]</C>
 ##  is supported.
@@ -1114,7 +1160,13 @@ DeclareOperationKernel( "CopySubMatrix",
 ##  Note that this is <E>not</E> equivalent to
 ##  <A>M</A><C>[ </C><A>row</A><C> ][ </C><A>col</A><C> ]</C>,
 ##  which would first try to access <A>M</A><C>[ </C><A>row</A><C> ]</C>,
-##  and this is in general not possible.
+##  and this is not possible for most matrix objects.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> M[2,1];  MatElm( M, 1, 2 );
+##  3
+##  2
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1135,10 +1187,12 @@ DeclareSynonym( "MatElm", ELM_MAT );
 ##  <Returns>nothing</Returns>
 ##
 ##  <Description>
-##  For a mutable matrix object <A>M</A>, this operation assigns the object
-##  <A>obj</A> to the position in row <A>row</A> and column <A>col</A>,
-##  provided that <A>obj</A> is compatible with the
-##  <Ref Attr="BaseDomain" Label="for a matrix object"/> value of <A>M</A>.
+##  For a mutable matrix or matrix object <A>M</A>, this operation assigns
+##  the object <A>obj</A> to the position in row <A>row</A> and column
+##  <A>col</A>.
+##  For a matrix object, <A>obj</A> must lie in the
+##  <Ref Attr="BaseDomain" Label="for a matrix object"/> value of <A>M</A>,
+##  and the representation and the base domain of <A>M</A> do not change.
 ##  <P/>
 ##  Also the syntax
 ##  <A>M</A><C>[ </C><A>row</A><C>, </C><A>col</A><C> ]:= </C><A>obj</A>
@@ -1147,10 +1201,17 @@ DeclareSynonym( "MatElm", ELM_MAT );
 ##  Note that this is <E>not</E> equivalent to
 ##  <A>M</A><C>[ </C><A>row</A><C> ][ </C><A>col</A><C> ]:= </C><A>obj</A>,
 ##  which would first try to access <A>M</A><C>[ </C><A>row</A><C> ]</C>,
-##  and this is in general not possible.
+##  and this is not possible for most matrix objects.
 ##  <P/>
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="SetMatElm"/> need not perform consistency checks.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(2), Z(2) * [ [ 1, 0 ], [ 0, 1 ] ] );;
+##  gap> M[1,2]:= Z(2);;  Unpack( M );
+##  [ [ Z(2)^0, Z(2)^0 ], [ 0*Z(2), Z(2)^0 ] ]
+##  gap> M[1,2]:= Z(4);
+##  Error, <val> must lie in the base domain of <M>
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1176,27 +1237,24 @@ DeclareSynonym( "SetMatElm", ASS_MAT );
 ##  <Heading>ZeroMatrix</Heading>
 ##  <Oper Name="ZeroMatrix" Arg="m, n, M"
 ##   Label="for dimensions and matrix object"/>
-##  <Oper Name="ZeroMatrix" Arg="R, m, n"
-##   Label="for base domain and dimensions"/>
 ##  <Oper Name="ZeroMatrix" Arg="filt, R, m, n"
 ##   Label="for filter, base domain, and dimensions"/>
+##  <Oper Name="ZeroMatrix" Arg="R, m, n"
+##   Label="for base domain and dimensions"/>
 ##
 ##  <Returns>a matrix object</Returns>
 ##  <Description>
-##  For a matrix object <A>M</A> and two nonnegative integers <A>m</A>
-##  and <A>n</A>, this operation returns a new matrix object
+##  For a matrix or matrix object <A>M</A> and two nonnegative integers
+##  <A>m</A> and <A>n</A>, this operation returns a new zero matrix
 ##  with <A>m</A> rows and <A>n</A> columns
-##  in the same representation and over the same base domain as <A>M</A>
-##  containing only zeros.
+##  of the kind, in the representation, and over the base domain of
+##  <A>M</A>.
 ##  <P/>
-##  If a semiring <A>R</A> and two nonnegative integers <A>m</A> and
-##  <A>n</A> are given,
-##  the representation of the result is guessed from <A>R</A>.
-##  <P/>
-##  If a filter <A>filt</A> and a semiring <A>R</A> are  given as the first
+##  If a filter <A>filt</A> and a semiring <A>R</A> are given as the first
 ##  and second argument, they are taken as the values of
 ##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> and
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> of the result.
+##  If only <A>R</A> is given, &GAP; chooses a representation.
 ##  <P/>
 ##  If the <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
@@ -1205,6 +1263,13 @@ DeclareSynonym( "SetMatElm", ASS_MAT );
 ##  Default methods for
 ##  <Ref Oper="ZeroMatrix" Label="for dimensions and matrix object"/>
 ##  delegate to <Ref Oper="NewZeroMatrix"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ] ] );;
+##  gap> ZeroMatrix( 2, 3, M );
+##  <2x3 generic matrix over Rationals>
+##  gap> ZeroMatrix( 2, 3, Unpack( M ) );
+##  [ [ 0, 0, 0 ], [ 0, 0, 0 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1225,25 +1290,24 @@ DeclareOperation( "ZeroMatrix", [ IsOperation, IsSemiring, IsInt, IsInt ] );
 ##  <Heading>IdentityMatrix</Heading>
 ##  <Oper Name="IdentityMatrix" Arg="n, M"
 ##   Label="for dimension and matrix object"/>
-##  <Oper Name="IdentityMatrix" Arg="R, n"
-##   Label="for base domain and dimension"/>
 ##  <Oper Name="IdentityMatrix" Arg="filt, R, n"
 ##   Label="for filter, base domain, and dimension"/>
+##  <Oper Name="IdentityMatrix" Arg="R, n"
+##   Label="for base domain and dimension"/>
 ##
 ##  <Returns>a matrix object</Returns>
 ##  <Description>
-##  For a matrix object <A>M</A> and a nonnegative integer <A>n</A>,
-##  this operation returns a new identity matrix object
+##  For a matrix or matrix object <A>M</A> and a nonnegative integer
+##  <A>n</A>, this operation returns a new identity matrix
 ##  with <A>n</A> rows and columns
-##  in the same representation and over the same base domain as <A>M</A>.
+##  of the kind, in the representation, and over the base domain of
+##  <A>M</A>.
 ##  <P/>
-##  If a semiring <A>R</A> and a nonnegative integer <A>n</A> is given,
-##  the representation of the result is guessed from <A>R</A>.
-##  <P/>
-##  If a filter <A>filt</A> and a semiring <A>R</A> are  given as the first
+##  If a filter <A>filt</A> and a semiring <A>R</A> are given as the first
 ##  and second argument, they are taken as the values of
 ##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> and
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> of the result.
+##  If only <A>R</A> is given, &GAP; chooses a representation.
 ##  <P/>
 ##  If the <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
@@ -1252,6 +1316,11 @@ DeclareOperation( "ZeroMatrix", [ IsOperation, IsSemiring, IsInt, IsInt ] );
 ##  Default methods for
 ##  <Ref Oper="IdentityMatrix" Label="for dimension and matrix object"/>
 ##  delegate to <Ref Oper="NewIdentityMatrix"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> Unpack( IdentityMatrix( 3, M ) );
+##  [ [ 1, 0, 0 ], [ 0, 1, 0 ], [ 0, 0, 1 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1279,12 +1348,11 @@ DeclareOperation( "IdentityMatrix", [ IsOperation, IsSemiring, IsInt ] );
 ##  <Returns>a matrix object</Returns>
 ##  <Description>
 ##  For a monic, univariate polynomial <A>pol</A> whose coefficients lie in
-##  the base domain of the matrix object <A>M</A>,
+##  the base domain of the matrix or matrix object <A>M</A>,
 ##  <Ref Oper="CompanionMatrix" Label="for polynomial and matrix object"/>
 ##  returns the companion matrix of <A>pol</A>,
-##  as a matrix object with the same
-##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> and
-##  <Ref Attr="BaseDomain" Label="for a matrix object"/> values as <A>M</A>.
+##  of the kind, in the representation, and over the base domain of
+##  <A>M</A>.
 ##  <P/>
 ##  We use column convention, that is, the negatives of the coefficients of
 ##  <A>pol</A> appear in the last column of the result.
@@ -1294,9 +1362,8 @@ DeclareOperation( "IdentityMatrix", [ IsOperation, IsSemiring, IsInt ] );
 ##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value
 ##  <A>filt</A> and
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> value <A>R</A>.
-##  <P/>
-##  If only <A>pol</A> and a semiring <A>R</A> are given,
-##  the representation of the result is guessed from <A>R</A>.
+##  If only <A>pol</A> and <A>R</A> are given,
+##  &GAP; chooses a representation.
 ##  <P/>
 ##  If the <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
@@ -1311,6 +1378,8 @@ DeclareOperation( "IdentityMatrix", [ IsOperation, IsSemiring, IsInt ] );
 ##   [ Z(5)^0, 0*Z(5), Z(5)^3 ]
 ##   [ 0*Z(5), Z(5)^0, Z(5)^2 ]
 ##  ]>
+##  gap> CompanionMatrix( x^2 + 1, M );
+##  <2x2 plist matrix over GF(5^2)>
 ##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
@@ -1349,35 +1418,34 @@ DeclareOperation( "CompanionMatrix",
 ##
 ##  <Returns>a matrix object</Returns>
 ##  <Description>
-##  If a matrix object <A>example_matobj</A> is given as the last argument,
-##  then a matrix object is returned whose entries are defined by those of
-##  the first argument (a list <A>list</A>, together with <A>ncols</A> if
-##  applicable, or another matrix object <A>matobj</A>) and whose
-##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> and
-##  <Ref Attr="BaseDomain" Label="for a matrix object"/> are taken from
-##  <A>example_matobj</A>.
-##  Here <A>list</A> can be either a list of plain lists that describe the
-##  entries of the rows, or a flat list of the entries in row major order,
-##  where <A>ncols</A> defines the number of columns.
+##  If a matrix or matrix object <A>example_matobj</A> is given as the last
+##  argument, then the result has the entries given by the first argument
+##  (a list <A>list</A>, together with <A>ncols</A> if applicable,
+##  or a matrix or matrix object <A>matobj</A>),
+##  and the kind, the
+##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value,
+##  and the <Ref Attr="BaseDomain" Label="for a matrix object"/> value
+##  of <A>example_matobj</A>.
+##  Here <A>list</A> is a list of rows, given as lists or vector objects,
+##  or a flat list of the entries in row major order,
+##  where <A>ncols</A> is the number of columns.
 ##  <P/>
-##  The variants without a given <A>example_matobj</A> are intended only for
-##  situations where no such example object is available.
-##  In these cases, the entries of the result are described by the given
-##  list <A>list</A> (and <A>ncols</A>) or matrix object <A>matobj</A>.
-##  The <Ref Attr="BaseDomain" Label="for a matrix object"/> of the result
-##  is either the given semiring <A>R</A>, or it is guessed from <A>list</A>.
-##  The <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
-##  value of the result is either the given filter <A>filt</A>,
-##  or it is guessed from <A>R</A> or <A>list</A>.
+##  <C>Matrix( </C><A>matobj</A><C>, </C><A>example_matobj</A><C> )</C>
+##  converts between kinds, representations and base domains,
+##  see Section <Ref Sect="How to Write Code for Vector and Matrix Objects"/>.
 ##  <P/>
-##  Note that for a known matrix object <A>M</A> of the intended kind,
-##  <C>Matrix( </C><A>list</A><C>, </C><A>M</A><C> )</C> is preferable to
-##  <C>Matrix( BaseDomain( </C><A>M</A><C> ), </C><A>list</A><C> )</C>
-##  because the latter ignores the
-##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value of
-##  <A>M</A>, and the guessed value may differ from it,
+##  The variants without an example object are meant for creating the first
+##  object of a computation.
+##  The base domain of the result is the given semiring <A>R</A>,
+##  or it is guessed from <A>list</A>;
+##  the representation is the given filter <A>filt</A>,
+##  or &GAP; chooses one.
+##  Note that <C>Matrix( BaseDomain( </C><A>M</A><C> ), </C><A>list</A><C> )</C>
+##  need not return a matrix in the representation of <A>M</A>,
 ##  see the example below.
 ##  <P/>
+##  In all cases, an error is raised if an entry does not lie in the base
+##  domain of the result.
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
 ##  need not perform consistency checks.
@@ -1386,11 +1454,9 @@ DeclareOperation( "CompanionMatrix",
 ##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
 ##  mutable if and only if the argument that determines the entries of the
 ##  result (<A>list</A> or <A>matobj</A>) is mutable.
-##  <P/>
-##  In the case of a mutable result, it is guaranteed that the given list
-##  <A>list</A> is copied in the sense of <Ref Oper="ShallowCopy"/>,
-##  and if <A>list</A> is a nested list then it is <E>not</E> guaranteed
-##  that also the entries of <A>list</A> are copied.
+##  In the case of a mutable result, the given list <A>list</A> is copied in
+##  the sense of <Ref Oper="ShallowCopy"/>;
+##  if <A>list</A> is a nested list then its entries need not be copied.
 ##  <P/>
 ##  Default methods for
 ##  <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
@@ -1401,6 +1467,8 @@ DeclareOperation( "CompanionMatrix",
 ##  gap> M:= Matrix( IsZmodnZMatrixRep, R, [ [ 1, 2 ], [ 3, 4 ] ] );
 ##  <matrix mod 8: [ [ 1, 2 ], [ 3, 4 ] ]>
 ##  gap> Matrix( [ [ 5, 6 ], [ 7, 0 ] ], M );
+##  <matrix mod 8: [ [ 5, 6 ], [ 7, 0 ] ]>
+##  gap> Matrix( [ 5, 6, 7, 0 ], 2, M );
 ##  <matrix mod 8: [ [ 5, 6 ], [ 7, 0 ] ]>
 ##  gap> Matrix( BaseDomain( M ), [ [ 5, 6 ], [ 7, 0 ] ] * One( R ) );
 ##  <2x2 plist matrix over (Integers mod 8)>
@@ -1433,14 +1501,16 @@ DeclareOperation( "Matrix", [ IsList ]);
 ##  <Returns>a vector object</Returns>
 ##
 ##  <Description>
-##  Called with a matrix object <A>M</A> with <M>m</M> rows,
-##  this operation returns a mutable zero vector object <M>v</M> of length
-##  <M>m</M> and in the representation given by the
-##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
-##  of <A>M</A> (provided that such a representation exists).
+##  Called with a matrix or matrix object <A>M</A> with <M>m</M> rows,
+##  this operation returns a mutable zero vector of length <M>m</M>
+##  that can be multiplied with <A>M</A>.
 ##  <P/>
-##  The idea is that there should be an efficient way to
-##  form the product <M>v</M><A>M</A>.
+##  This operation is deprecated.
+##  Use <C>ZeroVector( NrRows( </C><A>M</A><C> ), </C><A>M</A><C> )</C>
+##  instead, or <C>Vector( list, </C><A>M</A><C> )</C> for a vector with
+##  given entries,
+##  see <Ref Oper="ZeroVector" Label="for length and matrix object"/> and
+##  <Ref Oper="Vector" Label="for a list and a matrix or matrix object"/>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1459,11 +1529,20 @@ DeclareOperation( "CompatibleVector", [ IsMatrixOrMatrixObj ] );
 ##  <Returns>a plain list</Returns>
 ##
 ##  <Description>
-##  Called with a matrix object <A>M</A>, this operation
-##  returns a plain list of objects in the representation given by the
+##  Called with a matrix or matrix object <A>M</A>, this attribute
+##  returns a plain list of immutable vectors over the base domain of
+##  <A>M</A>, in the representation given by the
 ##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
-##  of <A>M</A> (provided that such a representation exists),
-##  where the <M>i</M>-th entry describes the <M>i</M>-th row of the input.
+##  of <A>M</A>,
+##  where the <M>i</M>-th entry has the entries of the <M>i</M>-th row of
+##  <A>M</A>.
+##  To get one row, use <Ref Oper="RowOfMatrix"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> rows:= RowsOfMatrix( M );;
+##  gap> List( rows, Unpack );
+##  [ [ 1, 2 ], [ 3, 4 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1478,6 +1557,126 @@ DeclareOperation( "CompatibleVector", [ IsMatrixOrMatrixObj ] );
 ##  in this situation.
 ##
 DeclareAttribute( "RowsOfMatrix", IsMatrixOrMatrixObj );
+
+
+#############################################################################
+##
+#O  RowOfMatrix( <M>, <i> )
+##
+##  <#GAPDoc Label="RowOfMatrix">
+##  <ManSection>
+##  <Oper Name="RowOfMatrix" Arg='M, i'/>
+##
+##  <Returns>a vector</Returns>
+##
+##  <Description>
+##  For a matrix or matrix object <A>M</A> and a row number <A>i</A>,
+##  this operation returns a new vector with the entries of the
+##  <A>i</A>-th row of <A>M</A>,
+##  over the base domain of <A>M</A> and in the representation given by
+##  the <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>
+##  value of <A>M</A>, so that it can be multiplied with <A>M</A>.
+##  For a list matrix <A>M</A>, it is a shallow copy of
+##  <A>M</A><C>[</C><A>i</A><C>]</C>.
+##  If its <Ref Attr="ConstructingFilter" Label="for a vector object"/>
+##  value implies <Ref Filt="IsCopyable"/> then the result is mutable,
+##  and changing it does not change <A>M</A>.
+##  <P/>
+##  Unlike <A>M</A><C>[</C><A>i</A><C>]</C>, this works for every matrix
+##  object, and unlike
+##  <Ref Attr="RowsOfMatrix" Label="for a matrix object"/> it copies only
+##  one row.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> v:= RowOfMatrix( M, 2 );
+##  <plist vector over GF(5) of length 2>
+##  gap> Unpack( v );
+##  [ Z(5)^3, Z(5)^2 ]
+##  gap> RowOfMatrix( Unpack( M ), 2 );
+##  [ Z(5)^3, Z(5)^2 ]
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
+#F  VerticalJoin( <M1>, <M2>, ... )
+#F  VerticalJoin( <list> )
+#F  HorizontalJoin( <M1>, <M2>, ... )
+#F  HorizontalJoin( <list> )
+##
+##  <#GAPDoc Label="VerticalJoin">
+##  <ManSection>
+##  <Heading>VerticalJoin</Heading>
+##  <Func Name="VerticalJoin" Arg='M1, M2, ...'
+##   Label="for several matrices"/>
+##  <Func Name="VerticalJoin" Arg='list'
+##   Label="for a list of matrices"/>
+##
+##  <Returns>a matrix</Returns>
+##
+##  <Description>
+##  For matrices <A>M1</A>, <A>M2</A>, <M>\ldots</M>, or a nonempty list
+##  <A>list</A> of matrices, with the same number of columns,
+##  <Ref Func="VerticalJoin" Label="for several matrices"/> returns a new
+##  mutable matrix whose rows are those of <A>M1</A>, followed by those of
+##  <A>M2</A>, and so on.
+##  The matrices must be of one kind,
+##  and matrix objects must have the same representation and equal base
+##  domains;
+##  the result has the kind, the representation and the base domain of
+##  the arguments.
+##  <P/>
+##  Adding the rows of a matrix <C>B</C> to <C>A</C> is
+##  <C>A:= VerticalJoin( A, B )</C>,
+##  and adding one vector <C>v</C> as a row is
+##  <C>A:= VerticalJoin( A, Matrix( [ v ], A ) )</C>.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ] ] );;
+##  gap> B:= Matrix( [ [ 3, 4 ], [ 5, 6 ] ], A );;
+##  gap> Unpack( VerticalJoin( A, B ) );
+##  [ [ 1, 2 ], [ 3, 4 ], [ 5, 6 ] ]
+##  gap> VerticalJoin( Unpack( A ), Unpack( B ) );
+##  [ [ 1, 2 ], [ 3, 4 ], [ 5, 6 ] ]
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+##  <#GAPDoc Label="HorizontalJoin">
+##  <ManSection>
+##  <Heading>HorizontalJoin</Heading>
+##  <Func Name="HorizontalJoin" Arg='M1, M2, ...'
+##   Label="for several matrices"/>
+##  <Func Name="HorizontalJoin" Arg='list'
+##   Label="for a list of matrices"/>
+##
+##  <Returns>a matrix</Returns>
+##
+##  <Description>
+##  For matrices <A>M1</A>, <A>M2</A>, <M>\ldots</M>, or a nonempty list
+##  <A>list</A> of matrices, with the same number of rows,
+##  <Ref Func="HorizontalJoin" Label="for several matrices"/> returns a new
+##  mutable matrix whose columns are those of <A>M1</A>, followed by those
+##  of <A>M2</A>, and so on.
+##  The same conditions as for
+##  <Ref Func="VerticalJoin" Label="for several matrices"/> hold.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1 ], [ 2 ] ] );;
+##  gap> B:= IdentityMatrix( 2, A );;
+##  gap> Unpack( HorizontalJoin( A, B ) );
+##  [ [ 1, 1, 0 ], [ 2, 0, 1 ] ]
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
 
 
 #############################################################################
@@ -1942,6 +2141,13 @@ DeclareOperation( "[]:=", [ IsMatrixOrMatrixObj, IsPosInt, IsPosInt, IsObject ] 
 ##  <Ref Oper="MultMatrixRow"/> is a synonym of <Ref Oper="MultMatrixRowLeft"/>. This was chosen
 ##  because linear combinations of rows of matrices are usually written as
 ##  <M> v \cdot A = [v_1, ... ,v_n] \cdot A</M> which multiplies scalars from the left.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> MultMatrixRow( M, 2, 1/3 );  Unpack( M );
+##  [ [ 1, 2 ], [ 1, 4/3 ] ]
+##  gap> MultMatrixColumn( M, 1, -1 );  Unpack( M );
+##  [ [ -1, 2 ], [ -1, 4/3 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -2026,6 +2232,13 @@ DeclareOperation( "MultMatrixColumnLeft", [ IsMatrixOrMatrixObj and IsMutable, I
 ##  <Ref Oper="AddMatrixRows"/> is a synonym of <Ref Oper="AddMatrixRowsLeft"/>. This was chosen
 ##  because linear combinations of rows of matrices are usually written as
 ##  <M> v \cdot A = [v_1, ... ,v_n] \cdot A</M> which multiplies scalars from the left.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> AddMatrixRows( M, 2, 1, -3 );  Unpack( M );
+##  [ [ 1, 2 ], [ 0, -2 ] ]
+##  gap> AddMatrixColumns( M, 2, 1, -2 );  Unpack( M );
+##  [ [ 1, 0 ], [ 0, -2 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -2107,6 +2320,14 @@ DeclareOperation( "AddMatrixColumnsLeft", [ IsMatrixOrMatrixObj and IsMutable, I
 ##  the matrix <A>M</A>, or <C>NrCols( M ) + 1</C> if the row is zero.
 ##  If the optional argument <A>from</A> is given, the search starts after
 ##  position <A>from</A>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 0, 2, 3 ], [ 0, 0, 0 ] ] );;
+##  gap> PositionNonZeroInRow( M, 1 );  PositionNonZeroInRow( M, 1, 2 );
+##  2
+##  3
+##  gap> PositionNonZeroInRow( M, 2 );
+##  4
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -2125,6 +2346,13 @@ DeclareOperation( "PositionNonZeroInRow", [ IsMatrixOrMatrixObj, IsPosInt, IsInt
 ##  <Description>
 ##  <P/>
 ##  Swaps the <A>i</A>-th row and <A>j</A>-th row of a mutable matrix <A>M</A>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> SwapMatrixRows( M, 1, 2 );  Unpack( M );
+##  [ [ 3, 4 ], [ 1, 2 ] ]
+##  gap> SwapMatrixColumns( M, 1, 2 );  Unpack( M );
+##  [ [ 4, 3 ], [ 2, 1 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

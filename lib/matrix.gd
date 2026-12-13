@@ -1228,8 +1228,16 @@ DeclareOperation( "InverseMatMod", [ IsMatrixOrMatrixObj, IsObject ] );
 ##  The Kronecker product of two matrices is the matrix obtained when
 ##  replacing each entry <A>a</A> of <A>mat1</A> by the product <C><A>a</A>*<A>mat2</A></C> in one
 ##  matrix.
+##  The matrices must be of one kind,
+##  and matrix objects must have the same representation and equal base
+##  domains;
+##  the result has the kind, the representation and the base domain of
+##  the arguments.
 ##  <Example><![CDATA[
 ##  gap> KroneckerProduct([[1,2]],[[5,7],[9,2]]);
+##  [ [ 5, 7, 10, 14 ], [ 9, 2, 18, 4 ] ]
+##  gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ] ] );;
+##  gap> Unpack( KroneckerProduct( A, Matrix( [ [ 5, 7 ], [ 9, 2 ] ], A ) ) );
 ##  [ [ 5, 7, 10, 14 ], [ 9, 2, 18, 4 ] ]
 ##  ]]></Example>
 ##  </Description>
@@ -2220,14 +2228,42 @@ DeclareGlobalFunction( "FlatBlockMat" );
 
 #############################################################################
 ##
-#F  DirectSumMat( <matlist> ) . . . . . . . . . . . create block diagonal mat
+#F  DirectSumMat( <M1>, <M2>, ... ) . . . . . . . . create block diagonal mat
+#F  DirectSumMat( <matlist> )
 ##
+##  <#GAPDoc Label="DirectSumMat">
 ##  <ManSection>
-##  <Func Name="DirectSumMat" Arg='matlist'/>
+##  <Heading>DirectSumMat</Heading>
+##  <Func Name="DirectSumMat" Arg='M1, M2, ...'
+##   Label="for several matrices"/>
+##  <Func Name="DirectSumMat" Arg='matlist'
+##   Label="for a list of matrices"/>
+##
+##  <Returns>a matrix</Returns>
 ##
 ##  <Description>
+##  returns the block diagonal matrix whose diagonal blocks are the
+##  matrices <A>M1</A>, <A>M2</A>, <M>\ldots</M>,
+##  or the matrices in the list <A>matlist</A>, in this order,
+##  and whose other entries are zero.
+##  The matrices must be of one kind,
+##  and matrix objects must have the same representation and equal base
+##  domains;
+##  the result is mutable and has the kind, the representation and the
+##  base domain of the arguments.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> DirectSumMat( [ [ 1, 2 ] ], [ [ 3 ], [ 4 ] ] );
+##  [ [ 1, 2, 0 ], [ 0, 0, 3 ], [ 0, 0, 4 ] ]
+##  gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ] ] );;
+##  gap> D:= DirectSumMat( A, Matrix( [ [ 3 ], [ 4 ] ], A ) );
+##  <3x3 generic matrix over Rationals>
+##  gap> Unpack( D );
+##  [ [ 1, 2, 0 ], [ 0, 0, 3 ], [ 0, 0, 4 ] ]
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
+##  <#/GAPDoc>
 ##
 DeclareGlobalFunction( "DirectSumMat" );
 

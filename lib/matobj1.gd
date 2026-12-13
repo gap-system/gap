@@ -36,56 +36,58 @@ DeclareCategory( "IsVecOrMatObj", IsObject );
 ##  <Filt Name="IsVectorObj" Arg='obj' Type="Category"/>
 ##
 ##  <Description>
-##  The idea behind <E>vector objects</E> is that one wants to deal with
-##  objects like coefficient lists of fixed length over a given domain
-##  <M>R</M>, say, which can be added and can be multiplied from the left
-##  with elements from <M>R</M>.
-##  A vector object <M>v</M>, say, is always a copyable object
-##  (see <Ref Filt="IsCopyable"/>) in <Ref Filt="IsVector"/>,
-##  which knows the values of
-##  <Ref Attr="BaseDomain" Label="for a vector object"/>
-##  (with value <M>R</M>) and
-##  <Ref Attr="Length"/>,
-##  where <M>R</M> is a domain (see Chapter <Ref Chap="Domains"/>)
-##  that has methods for
+##  A <E>vector object</E> <M>v</M> is a vector of fixed length over a fixed
+##  domain <M>R</M>, its <E>base domain</E>, which is not a list in the sense
+##  of <Ref Filt="IsList"/>.
+##  It knows its
+##  <Ref Attr="BaseDomain" Label="for a vector object"/> value <M>R</M>,
+##  its <Ref Attr="ConstructingFilter" Label="for a vector object"/> value,
+##  which describes its representation,
+##  and its <Ref Attr="Length" Label="for a vector object"/>.
+##  The entries <M>v[i]</M>, for
+##  <M>1 \leq i \leq</M><C> Length</C><M>( v )</M>, lie in <M>R</M>.
+##  A vector object is copyable (see <Ref Filt="IsCopyable"/>)
+##  and lies in <Ref Filt="IsVector"/>.
+##  <P/>
+##  <M>R</M> is a domain (see Chapter <Ref Chap="Domains"/>),
+##  typically at least a semiring,
+##  with methods for
 ##  <Ref Attr="Zero"/>,
 ##  <Ref Attr="One"/>,
 ##  <Ref Oper="\in" Label="for a collection"/>,
-##  <Ref Attr="Characteristic"/>,
+##  <Ref Attr="Characteristic"/>, and
 ##  <Ref Prop="IsFinite"/>.
-##  We say that <M>v</M> is defined over <M>R</M>.
-##  Typically, <M>R</M> will be at least a semiring.
 ##  <P/>
-##  For creating new vector objects compatible with <M>v</M>,
-##  <Ref Oper="NewVector"/> requires that also the value of
-##  <Ref Attr="ConstructingFilter" Label="for a vector object"/>
-##  is known for <M>v</M>.
-##  <P/>
-##  Further, entry access <M>v[i]</M> is expected to return a &GAP; object,
-##  for <M>1 \leq i \leq</M><C> Length</C><M>( v )</M>,
-##  and that these entries of <M>v</M> belong to the base domain <M>R</M>.
-##  <P/>
-##  Note that we do <E>not</E> require that <M>v</M> is a list in the sense
-##  of <Ref Filt="IsList"/>,
-##  in particular the rules of list arithmetic
+##  The rules for list arithmetic
 ##  (see the sections <Ref Sect="Additive Arithmetic for Lists"/>
 ##  and <Ref Sect="Multiplicative Arithmetic for Lists"/>)
-##  need <E>not</E> hold.
-##  For example, the sum of two vector objects of different lengths or
-##  defined over different base domains is not defined,
-##  and a plain list of vector objects is not a matrix.
-##  Also unbinding entries of vector objects is not defined.
-##  <P/>
-##  Scalar multiplication from the left is defined only with elements from
+##  do not apply to vector objects.
+##  Sums and comparisons are defined only for vector objects of the same
+##  representation, base domain, and length
+##  (see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>),
+##  a plain list of vector objects is not a matrix,
+##  and entries cannot be unbound.
+##  Scalar multiplication is defined with elements from <M>R</M>;
+##  it is not specified what happens with scalars or entries outside
 ##  <M>R</M>.
 ##  <P/>
 ##  The family of <M>v</M> (see <Ref Func="FamilyObj"/>) is the same as
 ##  the family of its base domain <M>R</M>.
-##  However, it is <E>not</E> required that the entries lie in <M>R</M>
-##  in the sense of <Ref Oper="\in" Label="for a collection"/>,
-##  also values may occur that can be naturally embedded into <M>R</M>.
-##  For example, if <M>R</M> is a polynomial ring then some entries
-##  in <M>v</M> may be elements of the coefficient ring of <M>R</M>.
+##  <P/>
+##  List vectors (see <Ref Filt="IsRowVector"/>),
+##  including the compressed vectors over small finite fields,
+##  are not in <Ref Filt="IsVectorObj"/>.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> v:= Vector( IsPlistVectorRep, GF(5), Z(5)^0 * [ 1, 2, 3 ] );
+##  <plist vector over GF(5) of length 3>
+##  gap> IsVectorObj( v );  IsList( v );
+##  true
+##  false
+##  gap> IsVectorObj( Unpack( v ) );  IsVectorObj( Z(2) * [ 1, 0, 1 ] );
+##  false
+##  false
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -100,23 +102,21 @@ DeclareCategory( "IsVectorObj", IsVector and IsVecOrMatObj and IsRowVectorOrVect
 ##  <Filt Name="IsMatrixOrMatrixObj" Arg='obj' Type="Category"/>
 ##
 ##  <Description>
-##  Several functions are defined for objects in <Ref Filt="IsMatrix"/> and
-##  objects in <Ref Filt="IsMatrixObj"/>.
-##  All these objects lie in the filter <Ref Filt="IsMatrixOrMatrixObj"/>.
-##  It should be used in situations where an object can be either a list of
-##  lists in <Ref Filt="IsMatrix"/> or a <Q>proper</Q> matrix object in
-##  <Ref Filt="IsMatrixObj"/>,
-##  for example as a requirement in the installation of a method for such an
-##  argument.
+##  <Ref Filt="IsMatrixOrMatrixObj"/> is the union of the disjoint filters
+##  <Ref Filt="IsMatrix"/> of list matrices and <Ref Filt="IsMatrixObj"/>
+##  of matrix objects.
+##  The operations in Chapter <Ref Chap="Vector and Matrix Objects"/> are
+##  declared for it;
+##  use it as the requirement of a method that serves both kinds.
 ##  <P/>
 ##  <Example><![CDATA[
-##  gap> m:= IdentityMat( 2, GF(2) );;
-##  gap> IsMatrix( m );  IsMatrixObj( m ); IsMatrixOrMatrixObj( m );
+##  gap> C:= IdentityMatrix( GF(2), 2 );;
+##  gap> IsMatrix( C );  IsMatrixObj( C );  IsMatrixOrMatrixObj( C );
 ##  true
 ##  false
 ##  true
-##  gap> m:= NewIdentityMatrix( IsPlistMatrixRep, GF(2), 2 );;
-##  gap> IsMatrix( m );  IsMatrixObj( m ); IsMatrixOrMatrixObj( m );
+##  gap> M:= IdentityMatrix( IsGenericMatrixRep, GF(2), 2 );;
+##  gap> IsMatrix( M );  IsMatrixObj( M );  IsMatrixOrMatrixObj( M );
 ##  false
 ##  true
 ##  true
@@ -155,77 +155,74 @@ InstallTrueMethod( IsMatrixOrMatrixObj, IsMatrix );
 ##  <Filt Name="IsMatrixObj" Arg='obj' Type="Category"/>
 ##
 ##  <Description>
-##  The idea behind <E>matrix objects</E> is that one wants to deal with
-##  objects like <M>m</M> by <M>n</M> arrays over a given domain
-##  <M>R</M>, say, which can be added and multiplied
-##  and can be multiplied from the left with elements from <M>R</M>.
-##  A matrix object <M>M</M>, say, is always a copyable object
-##  (see <Ref Filt="IsCopyable"/>) in <Ref Filt="IsVector"/> and
-##  <Ref Filt="IsScalar"/>,
-##  which knows the values of
-##  <Ref Attr="BaseDomain" Label="for a matrix object"/>
-##  (with value <M>R</M>),
-##  <Ref Attr="NumberRows" Label="for a matrix object"/>
-##  (with value <M>m</M>),
-##  <Ref Attr="NumberColumns" Label="for a matrix object"/>
-##  (with value <M>n</M>),
-##  where <M>R</M> is a domain (see Chapter <Ref Chap="Domains"/>)
-##  that has methods for
+##  A <E>matrix object</E> <M>M</M> is an <M>m</M> by <M>n</M> array over a
+##  fixed domain <M>R</M>, its <E>base domain</E>,
+##  which is not a list in the sense of <Ref Filt="IsList"/>.
+##  It knows its
+##  <Ref Attr="BaseDomain" Label="for a matrix object"/> value <M>R</M>,
+##  its <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value,
+##  which describes its representation,
+##  <Ref Attr="NumberRows" Label="for a matrix object"/> (with value
+##  <M>m</M>), and
+##  <Ref Attr="NumberColumns" Label="for a matrix object"/> (with value
+##  <M>n</M>);
+##  all of them are fixed when <M>M</M> is created.
+##  The entries <M>M[i,j]</M>, for <M>1 \leq i \leq m</M> and
+##  <M>1 \leq j \leq n</M>, lie in <M>R</M>.
+##  A matrix object is copyable (see <Ref Filt="IsCopyable"/>)
+##  and lies in <Ref Filt="IsVector"/> and <Ref Filt="IsScalar"/>.
+##  <P/>
+##  <M>R</M> is a domain (see Chapter <Ref Chap="Domains"/>),
+##  typically at least a semiring,
+##  with methods for
 ##  <Ref Attr="Zero"/>,
 ##  <Ref Attr="One"/>,
 ##  <Ref Oper="\in" Label="for a collection"/>,
-##  <Ref Attr="Characteristic"/>,
+##  <Ref Attr="Characteristic"/>, and
 ##  <Ref Prop="IsFinite"/>.
-##  We say that <M>M</M> is defined over <M>R</M>.
-##  Typically, <M>R</M> will be at least a semiring.
 ##  <P/>
-##  For creating new matrix objects compatible with <M>M</M>,
-##  <Ref Oper="NewMatrix"/> requires that also the value of
-##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
-##  is known for <M>M</M>.
-##  <P/>
-##  Further, entry access <M>M[i,j]</M> is expected to return a &GAP; object,
-##  for <M>1 \leq i \leq m</M> and <M>1 \leq j \leq n</M>,
-##  and that these entries of <M>M</M> belong to the base domain <M>R</M>.
-##  <P/>
-##  Note that we do <E>not</E> require that <M>M</M> is a list in the sense
-##  of <Ref Filt="IsList"/>,
-##  in particular the rules of list arithmetic
+##  The rules for list arithmetic
 ##  (see the sections <Ref Sect="Additive Arithmetic for Lists"/>
 ##  and <Ref Sect="Multiplicative Arithmetic for Lists"/>)
-##  need <E>not</E> hold.
-##  For example, accessing <Q>rows</Q> of <M>M</M> via <Ref Oper="\[\]"/>
-##  is in general not possible, and the sum of two matrix objects with
-##  different numbers of rows or columns is not defined.
-##  Also unbinding entries of matrix objects is not defined.
-##  <P/>
-##  Scalar multiplication from the left is defined only with elements from
+##  do not apply to matrix objects.
+##  Rows are accessible as <M>M[i]</M> only if <M>M</M> is in
+##  <Ref Filt="IsRowListMatrix"/>,
+##  sums and comparisons are defined only for matrix objects of the same
+##  representation, base domain, and dimensions
+##  (see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>),
+##  and entries cannot be unbound.
+##  Scalar multiplication is defined with elements from <M>R</M>;
+##  it is not specified what happens with scalars or entries outside
 ##  <M>R</M>.
 ##  <P/>
-##  It is not assumed that the multiplication in <M>R</M> is associative,
-##  and we do not define what the <M>k</M>-th power of a matrix object is
-##  in this case, for positive integers <M>k</M>.
-##  (However, a default powering method is available.)
-##  <P/>
-##  The filter <Ref Filt="IsMatrixObj"/> alone does <E>not</E> imply that the
-##  multiplication is the usual matrix multiplication.
-##  This multiplication can be defined via the filter
-##  <Ref Filt="IsOrdinaryMatrix"/>;
-##  this filter together with the associativity of the base domain
-##  also implies the associativity of matrix multiplication.
+##  The multiplication in <M>R</M> need not be associative,
+##  and then the <M>k</M>-th power of a matrix object is not defined,
+##  for positive integers <M>k</M>
+##  (although a default powering method is available).
+##  <Ref Filt="IsMatrixObj"/> alone does <E>not</E> imply that the
+##  multiplication is the usual matrix multiplication;
+##  the filter <Ref Filt="IsOrdinaryMatrix"/> states this,
+##  and together with the associativity of <M>R</M> it implies
+##  that the multiplication of matrices is associative.
 ##  For example,
 ##  elements of matrix Lie algebras (see <Ref Attr="LieObject"/>)
-##  lie in <Ref Filt="IsMatrixObj"/> but not in
-##  <Ref Filt="IsOrdinaryMatrix"/>.
+##  are not in <Ref Filt="IsOrdinaryMatrix"/>.
 ##  <P/>
 ##  The family of <M>M</M> (see <Ref Func="FamilyObj"/>) is the
-##  collections family (see <Ref Attr="CollectionsFamily"/>) of its
-##  base domain <M>R</M>.
-##  However, it is <E>not</E> required that the entries lie in <M>R</M>
-##  in the sense of <Ref Oper="\in" Label="for a collection"/>,
-##  also values may occur that can be naturally embedded into <M>R</M>.
-##  For example, if <M>R</M> is a polynomial ring then some entries
-##  in <M>M</M> may be elements of the coefficient ring of <M>R</M>.
+##  collections family (see <Ref Attr="CollectionsFamily"/>) of the family
+##  of its base domain <M>R</M>.
+##  <P/>
+##  List matrices (see <Ref Filt="IsMatrix"/>),
+##  including the compressed matrices over small finite fields,
+##  are not in <Ref Filt="IsMatrixObj"/>.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> IsMatrixObj( M );  IsList( M );  IsRowListMatrix( M );
+##  true
+##  false
+##  false
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -240,22 +237,22 @@ DeclareCategory( "IsMatrixObj", IsMatrixOrMatrixObj );
 ##  <Filt Name="IsRowListMatrix" Arg='obj' Type="Category"/>
 ##
 ##  <Description>
-##  A <E>row list matrix object</E> is a matrix object
-##  (see <Ref Filt="IsMatrixObj"/>) <M>M</M> which admits access to its rows,
-##  that is, list access <M>M[i]</M> (see <Ref Oper="\[\]"/>) yields
+##  A <E>row list matrix</E> is a matrix object
+##  (see <Ref Filt="IsMatrixObj"/>) <M>M</M> that gives access to its rows:
+##  <M>M[i]</M> (see <Ref Oper="\[\]" Label="for a row list matrix"/>) is
 ##  the <M>i</M>-th row of <M>M</M>,
 ##  for <M>1 \leq i \leq</M> <C>NumberRows( </C><M>M</M><C> )</C>.
 ##  <P/>
-##  All rows are <Ref Filt="IsVectorObj"/> objects in the same
-##  representation.
-##  Several rows of a row list matrix object can be identical objects,
+##  All rows are vector objects in the same representation.
+##  Row access returns the row object itself, without copying it;
+##  several rows of a row list matrix can be identical objects,
 ##  and different row list matrices may share rows.
-##  Row access just gives a reference to the row object, without copying
-##  the row.
 ##  <P/>
-##  Matrix objects in <Ref Filt="IsRowListMatrix"/> are <E>not</E>
-##  necessarily in <Ref Filt="IsList"/>,
-##  and then they need not obey the general rules for lists.
+##  Row list matrices are not in <Ref Filt="IsList"/>
+##  and need not obey the rules for lists,
+##  see Section <Ref Sect="Operations for Row List Matrix Objects"/>.
+##  List matrices are lists of rows but not in
+##  <Ref Filt="IsRowListMatrix"/>, which implies <Ref Filt="IsMatrixObj"/>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -278,11 +275,24 @@ DeclareCategory( "IsRowListMatrix", IsMatrixObj );
 ##  The vector object <A>vector</A> or matrix object <A>matrix</A>,
 ##  respectively, is defined over the domain given by its
 ##  <Ref Attr="BaseDomain" Label="for a vector object"/> value.
+##  This value is set when the object is created and does not change;
+##  the entries lie in it,
+##  and results of operations have the same base domain
+##  (see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>).
 ##  <P/>
-##  Note that not all entries of the object necessarily lie in
-##  its base domain with respect to
-##  <Ref Oper="\in" Label="for a collection"/>, see Section
-##  <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>.
+##  For a list vector or list matrix,
+##  the value is computed from the entries,
+##  see <Ref Attr="DefaultFieldOfMatrix"/>;
+##  for a compressed vector or matrix,
+##  it is the field over which it is compressed.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(25), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> BaseDomain( M );
+##  GF(5^2)
+##  gap> BaseDomain( Unpack( M ) );
+##  GF(5)
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -312,11 +322,27 @@ DeclareAttribute( "BaseDomain", IsVecOrMatObj );
 ##  <Ref Attr="NumberRows" Label="for a matrix object"/> and
 ##  <Ref Attr="NumberColumns" Label="for a matrix object"/> store the
 ##  number of rows and columns of <A>M</A>, respectively.
+##  They are set when <A>M</A> is created;
+##  a matrix object may have zero rows or zero columns,
+##  and still knows both numbers.
+##  For a list matrix, they are the length of the list and the length of
+##  its rows.
 ##  <P/>
 ##  <Ref Attr="NrRows" Label="for a matrix object"/> and
 ##  <Ref Attr="NrCols" Label="for a matrix object"/> are synonyms of
 ##  <Ref Attr="NumberRows" Label="for a matrix object"/> and
 ##  <Ref Attr="NumberColumns" Label="for a matrix object"/>, respectively.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2, 3 ] ] );;
+##  gap> NrRows( M );  NrCols( M );
+##  1
+##  3
+##  gap> N:= ZeroMatrix( 0, 3, M );;
+##  gap> NrRows( N );  NrCols( N );
+##  0
+##  3
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -351,16 +377,20 @@ InstallTrueMethod( HasNumberColumns, IsMatrixOrMatrixObj and IsPlistRep );
 ##  of the vector object <A>v</A> or the matrix object <A>M</A>,
 ##  respectively.
 ##  <P/>
-##  If <A>v</A> or <A>M</A>, respectively, is a plain list
-##  (see <Ref Filt="IsPlistRep"/>) then computing its
-##  <Ref Attr="BaseDomain" Label="for a vector object"/> value can be
-##  regarded as expensive,
-##  whereas calling <Ref Attr="OneOfBaseDomain" Label="for a vector object"/>
-##  or <Ref Attr="ZeroOfBaseDomain" Label="for a vector object"/>
-##  can be regarded as cheap.
-##  If <A>v</A> or <A>M</A>, respectively, is not a plain list then
-##  one can also call <Ref Attr="BaseDomain" Label="for a vector object"/>
-##  first, without loss of performance.
+##  For a list vector or list matrix,
+##  computing the <Ref Attr="BaseDomain" Label="for a vector object"/> value
+##  can be expensive,
+##  whereas <Ref Attr="OneOfBaseDomain" Label="for a vector object"/>
+##  and <Ref Attr="ZeroOfBaseDomain" Label="for a vector object"/>
+##  are cheap.
+##  For vector and matrix objects, both are cheap.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> OneOfBaseDomain( M );  ZeroOfBaseDomain( Unpack( M ) );
+##  Z(5)^0
+##  0*Z(5)
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

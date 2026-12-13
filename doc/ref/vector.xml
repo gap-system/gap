@@ -16,7 +16,13 @@ supports appropriate addition and scalar multiplication operations
 (see Chapter&nbsp;<Ref Chap="Vector Spaces"/>).
 As in mathematics, an especially important class of vectors are those
 represented by a list of coefficients with respect to some basis.
-These correspond roughly to the &GAP; concept of <E>row vectors</E>.
+These correspond roughly to the &GAP; concept of <E>row vectors</E>,
+which are lists;
+this chapter describes these <E>list vectors</E>.
+The other kind of vectors are <E>vector objects</E>, which are not lists.
+Chapter <Ref Chap="Vector and Matrix Objects"/> describes both kinds,
+the rules for combining them,
+and the interface that serves both.
 
 <!-- %%  The basic design of the row vector support in &GAP; 4 is due to -->
 <!-- %%  Martin Schönert. Frank Celler added the special support for -->
@@ -176,6 +182,10 @@ avoid errors and/or loss of performance, when one vector from some
 collection happens to have all of its entries over a smaller field
 than the <Q>natural</Q> field of the problem.
 
+Compressed vectors are list vectors, not vector objects.
+
+<#Include Label="IsGF2VectorRep">
+<#Include Label="Is8BitVectorRep">
 <#Include Label="ConvertToVectorRep">
 <#Include Label="ImmutableVector">
 <#Include Label="NumberFFVector">
