@@ -44,6 +44,22 @@
 #include <windows.h>    // for VirtualAlloc
 #endif
 
+#ifdef HAVE_ASM_HWPROBE_H
+#ifdef HAVE_SYS_SYSCALL_H
+#ifndef _BSD_SOURCE
+/* Sometimes defined already in <assert.h> */
+#define _BSD_SOURCE
+#endif
+/* These two are used for the SV39 MMU probe */
+#include <asm/hwprobe.h>
+#include <sys/syscall.h>
+#ifdef __NR_riscv_hwprobe
+/* The syscall may not exist on older systems. If it does, combine all
+ * three ifdefs into one for later convenience. */
+#define MIGHT_HAVE_SV39_MMU
+#endif
+#endif
+#endif
 
 Int SyStorMax;
 SyStorEnum SyStorOverrun;
@@ -359,22 +375,61 @@ void SyMAdviseFree(void)
 #endif
 }
 
+
+/* Does the machine have an SV39 (RISC-V) MMU?
+ *
+ * Many 64-bit RISC-V machines have an MMU that supports only 39 bits
+ * of addressable virtual memory that, on Linux, is limited to 38
+ * bits:
+ *
+ *  https://docs.kernel.org/arch/riscv/vm-layout.html
+ *
+ * GASMAN needs to know if we have one of these MMUs because the hint
+ * supplied to mmap() needs to be much smaller than the default 16TB.
+ * We check for this at runtime in case (for example) the build system
+ * has an SV39 MMU but the host system does not. This could be the
+ * case on a binary distribution like Debian.
+ */
+#ifdef MIGHT_HAVE_SV39_MMU
+static BOOL HaveSv39Mmu(void) {
+    struct riscv_hwprobe p = {
+      .key = RISCV_HWPROBE_KEY_HIGHEST_VIRT_ADDRESS,
+    };
+    if ((syscall(__NR_riscv_hwprobe, &p, 1, 0, NULL, 0) == 0)
+        && (p.key != -1)
+        && ((void*)p.value == (void*)0x4000000000)) {
+        return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
 static void * SyAnonMMap(size_t size)
 {
     void *result;
+    void *hint = NULL; /* mmap offset hint, platform-dependent */
     size = SyRoundUpToPagesize(size);
 #ifdef SYS_IS_64_BIT
-    // The following is at 16 Terabyte:
-    result = mmap((void *) (16L*1024*1024*1024*1024), size,
-                  PROT_READ|PROT_WRITE, GAP_MMAP_FLAGS, -1, 0);
-    if (result == MAP_FAILED) {
+    /* The following is at 16TiB. On 64-bit systems, we try first with
+     * a hint, and only afterwards without one. */
+    hint = (void *) (16L*1024*1024*1024*1024);
+#ifdef MIGHT_HAVE_SV39_MMU
+    if (HaveSv39Mmu()) {
+      /* On a Milk-V Pioneer, trial and error shows 96GiB to work
+       * better than the 16TiB we would otherwise use. */
+      hint = (void *) (96L*1024*1024*1024);
+    }
+#endif
+#endif
+    result = mmap(hint, size,
+                PROT_READ|PROT_WRITE, GAP_MMAP_FLAGS, -1, 0);
+
+    if (result == MAP_FAILED && hint != NULL) {
+      /* If mmap with a hint failed, try without the hint. */
         result = mmap(NULL, size, PROT_READ|PROT_WRITE,
             GAP_MMAP_FLAGS, -1, 0);
     }
-#else
-    result = mmap(NULL, size, PROT_READ|PROT_WRITE,
-        GAP_MMAP_FLAGS, -1, 0);
-#endif
+
     if (result == MAP_FAILED)
         result = NULL;
     SyMMapStart = result;
