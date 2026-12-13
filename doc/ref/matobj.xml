@@ -707,9 +707,8 @@ a representation may override them for speed.
   <Ref Attr="NumberColumns" Label="for a matrix object"/>;
 </Item>
 <Item>
-  <Ref Attr="BaseDomain" Label="for a matrix object"/>,
-  <Ref Attr="ConstructingFilter" Label="for a matrix object"/>, and
-  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>;
+  <Ref Attr="BaseDomain" Label="for a matrix object"/> and
+  <Ref Attr="ConstructingFilter" Label="for a matrix object"/>;
 </Item>
 <Item>
   <Ref Oper="Unpack" Label="for a matrix object"/>;
@@ -720,9 +719,8 @@ a representation may override them for speed.
   default methods based on it;
 </Item>
 <Item>
-  arithmetic: <C>+</C>, <C>-</C>, <C>*</C> with scalars, matrix objects of
-  the same representation, and vector objects of its
-  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>.
+  arithmetic: <C>+</C>, <C>-</C>, <C>*</C> with scalars and with matrix
+  objects of the same representation.
 </Item>
 </List>
 
@@ -751,7 +749,11 @@ a representation may override them for speed.
 </Item>
 </List>
 
+<Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> has a
+default method that returns <Ref Filt="IsPlistVectorRep"/>;
+a representation with its own vectors overrides it.
 Generic methods cover comparison with <C>=</C> and <C>&lt;</C>,
+products of matrix objects with vector objects,
 the constructors with example objects,
 the unary arithmetic operations,
 <Ref Oper="ExtractSubMatrix"/>, <Ref Oper="CopySubMatrix"/>,

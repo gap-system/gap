@@ -109,6 +109,11 @@ DeclareAttribute( "ConstructingFilter", IsVecOrMatObj );
 ##  <C>RowOfMatrix( </C><A>M</A><C>, i )</C>,
 ##  return vectors in this representation.
 ##  <P/>
+##  The value is never <K>fail</K>:
+##  a default method returns <Ref Filt="IsPlistVectorRep"/> for matrix
+##  objects and <Ref Filt="IsPlistRep"/> for list matrices,
+##  and a representation with its own vectors overrides it.
+##  <P/>
 ##  <Example><![CDATA[
 ##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
 ##  gap> CompatibleVectorFilter( M );
