@@ -1,4 +1,5 @@
-# MaximalSubgroupClassReps ran into an error if AtlasGroup returned fail
+# TomDataMaxesAlmostSimple, and hence MaximalSubgroupClassReps, ran into an
+# error if AtlasGroup returned fail
 gap> START_TEST("2026-12-10-AtlasGroupFail.tst");
 gap> if TestPackageAvailability("atlasrep") <> fail and
 >       LoadPackage("atlasrep", false) <> fail then
@@ -6,10 +7,12 @@ gap> if TestPackageAvailability("atlasrep") <> fail and
 >      MakeReadWriteGlobal("AtlasGroup");
 >      AtlasGroup:= x -> fail;
 >      G:= Image(RegularActionHomomorphism(AlternatingGroup(5)));
->      if SortedList(List(MaximalSubgroupClassReps(G), Size)) <> [ 6, 10, 12 ] then
->        Print("wrong maximal subgroups\n");
+>      # bypass the table of marks, so that the AtlasRep branch is reached
+>      SetTomDataAlmostSimpleRecognition(G, fail);
+>      if TomDataMaxesAlmostSimple(G) <> fail then
+>        Print("unexpected result\n");
 >      fi;
 >      AtlasGroup:= oldAtlasGroup;
 >      MakeReadOnlyGlobal("AtlasGroup");
 >    fi;
-gap> STOP_TEST("2026-12-10-AtlasGroupFail.tst"); 
+gap> STOP_TEST("2026-12-10-AtlasGroupFail.tst");
