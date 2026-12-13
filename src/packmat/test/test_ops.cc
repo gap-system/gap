@@ -2471,6 +2471,12 @@ static void test_sparse_vec_muls()
                 test_sparse_vec_mul(F.f, k, n);
         test_sparse_vec_mul(F.f, 200, x.kind == PACKMAT_M64 ? 20 : 200);
     }
+    // GF3 at every width whose rows share units, r = 64 / n to a unit: v
+    // of r + 2 units and a part, so that a unit of v starts at every row
+    // of a unit of b
+    Field F3(PACKMAT_GF3, 3, 0);
+    for (uint32_t n = 1; n <= 32; n++)
+        test_sparse_vec_mul(F3.f, 64 * (64 / n + 2) + 21, n);
 }
 
 // v = 1 in its first w entries times a k x n M without zero entries: the
