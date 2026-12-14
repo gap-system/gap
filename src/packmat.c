@@ -644,7 +644,8 @@ static BOOL OtherFFEResidue(Obj tdata, FF ff, Obj x, uint64_t * r)
         return FALSE;
     const UInt      lq = l / cx * ((SIZE_FF(ff) - 1) / (sub - 1));
     packmat_field * f = FIELD(tdata);
-    *r = f->ranked ? INVERSE(f)[lq + 1] : lq + 1;
+    *r = f->ranked ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[lq + 1]
+                   : lq + 1;
     return TRUE;
 }
 
@@ -659,8 +660,11 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
             packmat_field * f = FIELD(tdata);
             const FF        ff = EntryFF(tdata, one, f);
             if (FLD_FFE(x) == ff) {
+                // not INVERSE: packmat_field_size factors q for EXT
                 const FFV v = VAL_FFE(x);
-                return f->ranked ? INVERSE(f)[v] : v;
+                return f->ranked ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD),
+                                                f->n)[v]
+                                 : v;
             }
             uint64_t r;
             if (!OtherFFEResidue(tdata, ff, x, &r))
