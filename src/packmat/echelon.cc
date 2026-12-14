@@ -7,12 +7,13 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  Gaussian elimination over prime n: the functions of packmat.h, which
+**  Gaussian elimination over fields: the functions of packmat.h, which
 **  call the elimination entries of the kind's Ops table, and the generic
-**  entries, row by row on the row kernels of ops.h.
+**  entries, row by row on the row kernels of ops.h, for GF(p) and for
+**  EXT.
 */
 
-#include "ops.h"
+#include "ext.h"
 
 using namespace packmat;
 
@@ -149,6 +150,20 @@ int packmat::generic_echelon(packmat_mat   m,
                                      data);
 }
 
+int packmat::ext_echelon(packmat_mat   m,
+                         packmat_mat * t,
+                         unsigned      flags,
+                         uint32_t *    pivots,
+                         uint32_t *    rank,
+                         uint64_t *    det,
+                         void *,
+                         packmat_poll poll,
+                         void *       data)
+{
+    return row_echelon<ExtScalars>(m, t, flags, pivots, rank, det, poll,
+                                   data);
+}
+
 size_t packmat::generic_invert_scratch(const packmat_field *, uint32_t)
 {
     return 0;
@@ -203,6 +218,12 @@ int packmat::generic_invert(
     packmat_mat m, uint32_t * perm, void *, packmat_poll poll, void * data)
 {
     return row_invert<PrimeScalars>(m, perm, poll, data);
+}
+
+int packmat::ext_invert(
+    packmat_mat m, uint32_t * perm, void *, packmat_poll poll, void * data)
+{
+    return row_invert<ExtScalars>(m, perm, poll, data);
 }
 
 static size_t

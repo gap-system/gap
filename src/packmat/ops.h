@@ -244,6 +244,7 @@ extern const Ops m16_ops;
 extern const Ops m32_ops;
 extern const Ops pk_ops;
 extern const Ops gf3_ops;
+extern const Ops ext_ops;
 
 extern const Ops * const OPS_TABLE[PACKMAT_NUM_KINDS];
 
@@ -272,11 +273,11 @@ inline size_t words_bytes(uint64_t words)
                : (size_t)words * sizeof(uint64_t);
 }
 
-// num_words for the kinds whose units are words, all but GF3, without its
-// test of the kind
+// num_words for the kinds whose units are words, all but GF3 and EXT,
+// without their test of the kind
 inline size_t plain_words(packmat_mat m)
 {
-    PACKMAT_ASSERT(m.f->kind != PACKMAT_GF3);
+    PACKMAT_ASSERT(m.f->kind != PACKMAT_GF3 && m.f->kind != PACKMAT_EXT);
     return (size_t)layout_units(m.f->cpw, m.nrows, m.ncols);
 }
 

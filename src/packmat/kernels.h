@@ -45,10 +45,11 @@ inline uint64_t layout_units(uint32_t cpw, uint32_t nrows, uint32_t ncols)
     return (uint64_t)nrows * layout_stride(cpw, ncols);
 }
 
-// Words per unit: GF3's units are pairs of plane words
+// Words per unit: GF3's units are pairs of plane words, EXT's are those of
+// e planes; bits * cpw is 64 for the other kinds
 inline uint32_t unit_words(const packmat_field * f)
 {
-    return f->kind == PACKMAT_GF3 ? 2 : 1;
+    return f->kind >= PACKMAT_GF3 ? f->bits * f->cpw / 64 : 1;
 }
 
 inline uint64_t
@@ -132,6 +133,12 @@ extern const Kernels m16_kernels;
 extern const Kernels m32_kernels;
 extern const Kernels pk_kernels;
 extern const Kernels gf3_kernels;
+extern const Kernels ext_kernels;
+
+// EXT's entries (ext.cc): its planes follow from the dimensions, which the
+// entries of the table do not take
+uint64_t ext_mat_get(packmat_mat m, uint32_t i, uint32_t j);
+void     ext_mat_set(packmat_mat m, uint32_t i, uint32_t j, uint64_t x);
 
 /****************************************************************************
 **

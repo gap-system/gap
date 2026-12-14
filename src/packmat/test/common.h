@@ -268,6 +268,47 @@ inline void fill(const packmat_field * f, Buf & b, const ref::Mat & m)
             packmat_mat_set(v, i, j, m.at(i, j));
 }
 
+/****************************************************************************
+**
+**  The hash of matrix.cc on (dimensions, words), written out again
+*/
+
+// The 128-bit product of a and b, by 32-bit halves, halves xored
+inline uint64_t hash_mix(uint64_t a, uint64_t b)
+{
+    const uint64_t a0 = a & 0xffffffff, a1 = a >> 32;
+    const uint64_t b0 = b & 0xffffffff, b1 = b >> 32;
+    const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0;
+    const uint64_t mid =
+        (p00 >> 32) + (p01 & 0xffffffff) + (p10 & 0xffffffff);
+    const uint64_t lo = (p00 & 0xffffffff) | mid << 32;
+    const uint64_t hi = a1 * b1 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return hi ^ lo ^ a ^ b;
+}
+
+inline uint64_t
+ref_hash(uint32_t nrows, uint32_t ncols, const uint64_t * w, size_t k)
+{
+    const uint64_t S[4] = { 0x2d358dccaa6c78a5ull, 0x8bb84b93962eacc9ull,
+                            0x4b33a62ed433d4a3ull, 0x4d5a2da51de1aa47ull };
+    const uint64_t SEED = 0x9e3779b97f4a7c15ull;
+    uint64_t       h =
+        hash_mix((((uint64_t)nrows << 32) | ncols) ^ S[0], SEED ^ S[1]);
+    if (k >= 8) {
+        uint64_t l[4] = { h, h, h, h };
+        for (; k >= 8; k -= 8, w += 8)
+            for (int j = 0; j < 4; j++)
+                l[j] = hash_mix(w[2 * j] ^ S[j], w[2 * j + 1] ^ l[j]);
+        h = hash_mix(l[0] ^ S[0], l[1] ^ S[1]) ^
+            hash_mix(l[2] ^ S[2], l[3] ^ S[3]);
+    }
+    for (; k >= 2; k -= 2, w += 2)
+        h = hash_mix(w[0] ^ S[0], w[1] ^ h);
+    if (k)
+        h = hash_mix(w[0] ^ S[0], h ^ S[1]);
+    return hash_mix(h ^ S[2], S[3]);
+}
+
 // Defined in test_ops.cc
 void test_ops();
 
@@ -285,5 +326,8 @@ void test_pk();
 
 // Defined in test_gf3.cc
 void test_gf3();
+
+// Defined in test_ext.cc
+void test_ext();
 
 #endif    // PACKMAT_TEST_COMMON_H

@@ -7,9 +7,10 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  C API of the packed matrix core: dense matrices and vectors over GF(2)
-**  and Z/nZ (2 <= n < 2^64). The core includes no GAP headers, allocates
-**  no memory and keeps no global state. test/example.c shows its use in C.
+**  C API of the packed matrix core: dense matrices and vectors over GF(2),
+**  Z/nZ (2 <= n < 2^64) and GF(q) (q = p^e <= 2^16). The core includes no
+**  GAP headers, allocates no memory and keeps no global state.
+**  test/example.c shows its use in C.
 **
 **  Contexts. A packmat_field describes the base ring: kind, n and
 **  precomputed constants. The caller provides packmat_field_size() bytes
@@ -70,8 +71,15 @@
 **    because an addition reads both, and so that a prefix of the words is
 **    a prefix of the cells, as for the other kinds (vectors of different
 **    lengths compare as views of the shorter one).
+**  - EXT stores GF(q), q = p^e, e >= 2, as e planes, each a matrix of the
+**    kind of GF(p) (GF2, GF3, PK or M8) with the dimensions of the whole,
+**    one after the other. Plane k holds the coefficients of x^k, with x a
+**    root of the defining polynomial (packmat_field_init_ext); a cell is
+**    exchanged as its index sum c_k p^k < q. Bits and cpw of the context
+**    are those of a cell across all planes and of a plane's unit.
 **  - Unused cells and bits are zero, and every cell holds a residue in
-**    0..n-1 (for GF3: no cell (1,1)). Functions expect and preserve this.
+**    0..n-1 (for GF3: no cell (1,1); for EXT: every plane as its kind).
+**    Functions expect and preserve this.
 */
 
 #ifndef PACKMAT_PACKMAT_H
@@ -87,7 +95,8 @@ extern "C" {
 // Kinds: the storage and arithmetic variants. GF2: n = 2, 1 bit per cell.
 // Mb: one residue mod n per cell of b bits, any 2 <= n <= 2^b (M64: n <
 // 2^64). PK: n = 5 or 7, cells of 4 bits whose top bit is zero. GF3: n =
-// 3, a bit in each of two planes.
+// 3, a bit in each of two planes. EXT: n = p^e <= 2^16, e >= 2, planes of
+// the kind of GF(p).
 enum {
     PACKMAT_NO_KIND = -1,
     PACKMAT_GF2 = 0,
@@ -97,6 +106,7 @@ enum {
     PACKMAT_M32 = 4,
     PACKMAT_PK = 5,
     PACKMAT_GF3 = 6,
+    PACKMAT_EXT = 7,
     PACKMAT_NUM_KINDS
 };
 
@@ -112,17 +122,18 @@ enum {
 
 // Field context: plain data, so that it can live in a GAP bag and survive
 // workspaces. Per-kind code is found through `kind`. If `ranked` is 1, a
-// rank table of n uint16_t follows the struct (see packmat_field_rank).
+// rank table of n uint16_t follows the struct (see packmat_field_rank);
+// EXT's planes, polynomial and tables follow that.
 typedef struct packmat_field {
     uint32_t kind;      // PACKMAT_GF2, PACKMAT_M8, ...
-    uint32_t degree;    // 1 (prime fields and Z/nZ)
+    uint32_t degree;    // 1 (prime fields and Z/nZ), e for EXT
     uint32_t bits;      // bits per cell (GF3: 2, one per plane)
     uint32_t cpw;       // cells per unit (GF3: 64)
-    uint64_t n;         // modulus
+    uint64_t n;         // modulus; for EXT the order q
     uint64_t ninv;      // Moeller-Granlund preinverse of n << norm
     uint32_t norm;      // leading zero bits of n
     uint32_t ranked;    // 1 if a rank table follows
-    uint32_t prime;     // 1 if n is prime, else 0
+    uint32_t prime;     // 1 if n is prime or the kind EXT, else 0
     uint32_t unused;    // 0
 } packmat_field;
 
@@ -133,17 +144,29 @@ typedef struct packmat_field {
 
 // Kind for Z/nZ (degree 1) or GF(n^degree), or PACKMAT_NO_KIND: GF2 for
 // n = 2, GF3 for n = 3, PK for n = 5 and 7, else the narrowest of M8, M16,
-// M32 and M64 that holds n.
+// M32 and M64 that holds n; EXT for prime n, degree >= 2 and n^degree <=
+// 2^16.
 int packmat_choose_kind(uint64_t n, uint32_t degree);
 
 // Bytes needed for a context, including the rank table if `ranked`;
-// 0 if the combination is invalid. Rank tables need n <= 2^16.
+// 0 if the combination is invalid. Rank tables need n <= 2^16. EXT takes
+// n = q and is always ranked.
 size_t packmat_field_size(int kind, uint64_t n, int ranked);
 
 // Initialise a context in packmat_field_size bytes at f. Returns
 // PACKMAT_OK or PACKMAT_INVALID. A rank table starts as the identity, so
-// packmat_compare uses residue order until the caller fills it.
+// packmat_compare uses residue order until the caller fills it. EXT needs
+// packmat_field_init_ext.
 int packmat_field_init(packmat_field * f, int kind, uint64_t n, int ranked);
+
+// Initialise an EXT context for GF(q), q = p^e, in packmat_field_size(
+// PACKMAT_EXT, q, 1) bytes at f. x is a root of X^e + sum conway[k] X^k,
+// k < e, residues mod p; PACKMAT_INVALID unless x generates GF(q)^*. The
+// rank table starts in the order of discrete logarithms: x^l has rank
+// l + 1.
+int packmat_field_init_ext(packmat_field * f,
+                           uint64_t        q,
+                           const uint8_t * conway);
 
 // Rank table: rank[x] orders residue x for packmat_compare; NULL if none.
 // The caller may overwrite it with any permutation of 0..n-1 that keeps
@@ -152,6 +175,13 @@ uint16_t * packmat_field_rank(packmat_field * f);
 
 // 1 if f is a consistent context: constants, and a rank table as above.
 int packmat_field_check(const packmat_field * f);
+
+// Characteristic of the base ring: n, or p for EXT.
+uint64_t packmat_field_characteristic(const packmat_field * f);
+
+// For EXT the coefficients conway[k], k < e, of packmat_field_init_ext,
+// and e; 0 for other kinds.
+uint32_t packmat_field_conway(const packmat_field * f, uint8_t * conway);
 
 /****************************************************************************
 **
@@ -163,7 +193,7 @@ int packmat_field_check(const packmat_field * f);
 uint32_t packmat_rows_per_word(const packmat_field * f, uint32_t ncols);
 
 // Words per row: those of ceil(ncols/cpw) units if rows_per_word is 1,
-// else 0.
+// else 0. For EXT those of all planes; a row of a plane has 1/e of them.
 uint32_t packmat_stride(const packmat_field * f, uint32_t ncols);
 
 // Words of an nrows x ncols matrix, and of a vector of length len.
@@ -405,8 +435,9 @@ void packmat_transpose(packmat_mat dst, packmat_mat src);
 // PACKMAT_INTERRUPTED with some valid object in dst.
 
 // Bytes of scratch for packmat_mul of an m x k by a k x n matrix, and for
-// packmat_vec_mul_mat with m = 1. At most 256 KiB; 0 if the product needs
-// none (small or thin shapes), and then scratch may be NULL.
+// packmat_vec_mul_mat with m = 1. At most 256 KiB, for EXT plus two planes
+// of the result; 0 if the product needs none (small or thin shapes), and
+// then scratch may be NULL.
 size_t packmat_mul_scratch(const packmat_field * f,
                            uint32_t              m,
                            uint32_t              k,
@@ -448,7 +479,7 @@ int packmat_kronecker(packmat_mat  dst,
 
 /****************************************************************************
 **
-**  Elimination over prime n only: the caller checks f->prime, and debug
+**  Elimination over fields only: the caller checks f->prime, and debug
 **  builds assert it. The routines poll as the products do and return
 **  PACKMAT_INTERRUPTED if asked to stop. Scratch, of the size the queries
 **  give: for packmat_echelon at most 256 KiB; for packmat_rank and
@@ -525,7 +556,8 @@ int    packmat_inverse(packmat_mat  dst,
 
 /****************************************************************************
 **
-**  Residue arithmetic mod n, for any context
+**  Residue arithmetic mod n, for any context; for EXT mod q, which is not
+**  the field's arithmetic
 **
 **  Arguments are residues below n unless stated otherwise.
 */

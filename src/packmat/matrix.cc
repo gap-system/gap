@@ -20,7 +20,7 @@ using namespace packmat;
 
 static const Kernels * const KERNEL_TABLE[PACKMAT_NUM_KINDS] = {
     &gf2_kernels, &m64_kernels, &m8_kernels,  &m16_kernels,
-    &m32_kernels, &pk_kernels,  &gf3_kernels,
+    &m32_kernels, &pk_kernels,  &gf3_kernels, &ext_kernels,
 };
 
 static inline const Kernels & kernels(const packmat_field * f)
@@ -62,24 +62,36 @@ extern "C" {
 uint64_t packmat_mat_get(packmat_mat m, uint32_t i, uint32_t j)
 {
     PACKMAT_ASSERT(i < m.nrows && j < m.ncols);
+    if (m.f->kind == PACKMAT_EXT)
+        return ext_mat_get(m, i, j);
     return kernels(m.f).mat_get(m.f, m.w, m.ncols, i, j);
 }
 
 void packmat_mat_set(packmat_mat m, uint32_t i, uint32_t j, uint64_t x)
 {
     PACKMAT_ASSERT(i < m.nrows && j < m.ncols);
+    if (m.f->kind == PACKMAT_EXT) {
+        ext_mat_set(m, i, j, x);
+        return;
+    }
     kernels(m.f).mat_set(m.f, m.w, m.ncols, i, j, x);
 }
 
 uint64_t packmat_vec_get(packmat_mat v, uint32_t i)
 {
     PACKMAT_ASSERT(v.nrows == 1 && i < v.ncols);
+    if (v.f->kind == PACKMAT_EXT)
+        return ext_mat_get(v, 0, i);
     return kernels(v.f).vec_get(v.f, v.w, i);
 }
 
 void packmat_vec_set(packmat_mat v, uint32_t i, uint64_t x)
 {
     PACKMAT_ASSERT(v.nrows == 1 && i < v.ncols);
+    if (v.f->kind == PACKMAT_EXT) {
+        ext_mat_set(v, 0, i, x);
+        return;
+    }
     kernels(v.f).vec_set(v.f, v.w, i, x);
 }
 

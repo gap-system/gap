@@ -117,14 +117,14 @@ static void test_contexts()
     snprintf(where, sizeof(where), "contexts");
     CHECK(packmat_choose_kind(2, 1) == PACKMAT_GF2);
     CHECK(packmat_choose_kind(3, 1) == PACKMAT_GF3);
-    CHECK(packmat_choose_kind(3, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(3, 2) == PACKMAT_EXT);
     CHECK(packmat_choose_kind(4, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(5, 1) == PACKMAT_PK);
     CHECK(packmat_choose_kind(6, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(7, 1) == PACKMAT_PK);
     CHECK(packmat_choose_kind(9, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(11, 1) == PACKMAT_M8);
-    CHECK(packmat_choose_kind(5, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(5, 2) == PACKMAT_EXT);
     CHECK(packmat_choose_kind(256, 1) == PACKMAT_M8);
     CHECK(packmat_choose_kind(257, 1) == PACKMAT_M16);
     CHECK(packmat_choose_kind(65536, 1) == PACKMAT_M16);
@@ -134,7 +134,7 @@ static void test_contexts()
     CHECK(packmat_choose_kind(~0ull, 1) == PACKMAT_M64);
     CHECK(packmat_choose_kind(1, 1) == PACKMAT_NO_KIND);
     CHECK(packmat_choose_kind(0, 1) == PACKMAT_NO_KIND);
-    CHECK(packmat_choose_kind(2, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(6, 2) == PACKMAT_NO_KIND);
 
     CHECK(packmat_field_size(PACKMAT_GF2, 2, 0) == sizeof(packmat_field));
     CHECK(packmat_field_size(PACKMAT_GF2, 3, 0) == 0);
@@ -849,6 +849,7 @@ int main()
     test_wide();
     test_pk();
     test_gf3();
+    test_ext();
 
     printf("packmat: %lu checks, %lu failures\n", checks, failures);
     return failures ? 1 : 0;

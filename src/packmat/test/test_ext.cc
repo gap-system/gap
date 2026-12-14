@@ -1,0 +1,973 @@
+/****************************************************************************
+**
+**  This file is part of GAP, a system for computational discrete algebra.
+**
+**  Copyright of GAP belongs to its developers, whose names are too numerous
+**  to list here. Please refer to the COPYRIGHT file for details.
+**
+**  SPDX-License-Identifier: GPL-2.0-or-later
+**
+**  Unit tests of the kind EXT (ext.h, ext.cc): contexts; every operation
+**  of packmat.h against a reference that computes cell by cell in GF(q),
+**  with its own polynomial arithmetic and log tables, over fields whose
+**  planes take each plane kind; the words against the planes of the
+**  reference's coefficients; exact scratch; a stop at every poll.
+*/
+
+#include "common.h"
+
+using std::vector;
+
+namespace {
+
+/****************************************************************************
+**
+**  GF(q) by polynomials over GF(p) modulo the Conway polynomial
+*/
+
+struct Conway {
+    uint32_t p, e;
+    uint8_t  c[16];    // X^e + sum c[k] X^k
+};
+
+// GAP's Conway polynomials (src/finfield_conway.h); the planes take GF2,
+// GF3, PK and M8
+// clang-format off
+const Conway FIELDS[] = {
+    { 2, 2, { 1, 1 } },
+    { 2, 3, { 1, 1 } },
+    { 3, 2, { 2, 2 } },
+    { 2, 4, { 1, 1 } },
+    { 5, 2, { 2, 4 } },
+    { 3, 3, { 1, 2 } },
+    { 7, 2, { 3, 6 } },
+    { 11, 2, { 2, 7 } },
+    { 2, 8, { 1, 0, 1, 1, 1 } },
+    { 3, 10, { 2, 1, 0, 0, 2, 2, 2 } },
+    { 5, 6, { 2, 0, 1, 4, 1 } },
+    { 7, 5, { 4, 1 } },
+    { 251, 2, { 6, 242 } },
+    { 2, 16, { 1, 0, 1, 1, 0, 1 } },
+};
+// clang-format on
+const size_t NUM_FIELDS = sizeof(FIELDS) / sizeof(FIELDS[0]);
+
+struct RefGF {
+    uint32_t         p, e, q;
+    uint32_t         c[16];
+    vector<uint32_t> lg, ex;
+
+    explicit RefGF(const Conway & cw) : p(cw.p), e(cw.e), q(1)
+    {
+        for (uint32_t k = 0; k < 16; k++)
+            c[k] = k < e ? cw.c[k] : 0;
+        for (uint32_t k = 0; k < e; k++)
+            q *= p;
+        lg.assign(q, 0);
+        ex.assign(q, 0);
+        uint64_t x = 1;
+        for (uint32_t l = 0; l + 1 < q; l++) {
+            ex[l] = (uint32_t)x;
+            lg[x] = l;
+            x = pmul(x, p);    // index p is x
+        }
+        ex[q - 1] = 1;
+    }
+
+    void dig(uint64_t a, uint32_t * d) const
+    {
+        for (uint32_t k = 0; k < e; k++, a /= p)
+            d[k] = (uint32_t)(a % p);
+    }
+
+    uint32_t dig(uint64_t a, uint32_t k) const
+    {
+        uint32_t d[16];
+        dig(a, d);
+        return d[k];
+    }
+
+    uint64_t idx(const uint32_t * d) const
+    {
+        uint64_t a = 0;
+        for (uint32_t k = e; k-- > 0;)
+            a = a * p + d[k];
+        return a;
+    }
+
+    uint64_t add(uint64_t a, uint64_t b) const
+    {
+        uint32_t x[16], y[16];
+        dig(a, x);
+        dig(b, y);
+        for (uint32_t k = 0; k < e; k++)
+            x[k] = (x[k] + y[k]) % p;
+        return idx(x);
+    }
+
+    uint64_t neg(uint64_t a) const
+    {
+        uint32_t x[16];
+        dig(a, x);
+        for (uint32_t k = 0; k < e; k++)
+            x[k] = (p - x[k]) % p;
+        return idx(x);
+    }
+
+    uint64_t sub(uint64_t a, uint64_t b) const
+    {
+        return add(a, neg(b));
+    }
+
+    // schoolbook product of polynomials, then the top coefficients
+    // replaced by -c; builds the log tables
+    uint64_t pmul(uint64_t a, uint64_t b) const
+    {
+        uint32_t x[16], y[16], z[32] = { 0 };
+        dig(a, x);
+        dig(b, y);
+        for (uint32_t i = 0; i < e; i++)
+            for (uint32_t j = 0; j < e; j++)
+                z[i + j] = (z[i + j] + x[i] * y[j]) % p;
+        for (uint32_t t = 2 * e - 1; t-- > e;)
+            for (uint32_t k = 0; k < e; k++)
+                z[t - e + k] = (z[t - e + k] + (p - c[k]) * z[t]) % p;
+        return idx(z);
+    }
+
+    uint64_t mul(uint64_t a, uint64_t b) const
+    {
+        if (a == 0 || b == 0)
+            return 0;
+        return ex[(lg[a] + lg[b]) % (q - 1)];
+    }
+
+    uint64_t inv(uint64_t a) const
+    {
+        return ex[(q - 1 - lg[a]) % (q - 1)];
+    }
+
+    uint64_t rank(uint64_t a) const
+    {
+        return a ? lg[a] + 1 : 0;
+    }
+
+    // random index, often in GF(p) or at the edges
+    uint64_t random() const
+    {
+        switch (rnd() % 8) {
+        case 0:
+            return 0;
+        case 1:
+            return 1;
+        case 2:
+            return q - 1;
+        case 3:
+            return rnd() % p;
+        default:
+            return rnd() % q;
+        }
+    }
+};
+
+struct ExtCtx {
+    RefGF                 R;
+    vector<uint64_t>      mem;
+    packmat_field *       f;
+    const packmat_field * pf;    // a context of the plane kind
+
+    explicit ExtCtx(const Conway & cw)
+        : R(cw), mem(packmat_field_size(PACKMAT_EXT, R.q, 1) / 8 + 1)
+    {
+        f = reinterpret_cast<packmat_field *>(&mem[0]);
+        CHECK(packmat_field_init_ext(f, R.q, cw.c) == PACKMAT_OK);
+        CHECK(packmat_field_check(f));
+        pf = 0;
+    }
+};
+
+/****************************************************************************
+**
+**  Reference matrices over GF(q)
+*/
+
+ref::Mat rmat(const RefGF & R, uint32_t nr, uint32_t nc)
+{
+    ref::Mat m(nr, nc);
+    for (size_t k = 0; k < m.e.size(); k++)
+        m.e[k] = R.random();
+    return m;
+}
+
+ref::Mat rsum(const RefGF & R, const ref::Mat & a, const ref::Mat & b)
+{
+    ref::Mat d = a;
+    for (size_t k = 0; k < d.e.size(); k++)
+        d.e[k] = R.add(a.e[k], b.e[k]);
+    return d;
+}
+
+ref::Mat rscale(const RefGF & R, const ref::Mat & a, uint64_t s)
+{
+    ref::Mat d = a;
+    for (size_t k = 0; k < d.e.size(); k++)
+        d.e[k] = R.mul(a.e[k], s);
+    return d;
+}
+
+ref::Mat rprod(const RefGF & R, const ref::Mat & a, const ref::Mat & b)
+{
+    ref::Mat d(a.nrows, b.ncols);
+    for (uint32_t i = 0; i < a.nrows; i++)
+        for (uint32_t j = 0; j < b.ncols; j++) {
+            uint64_t x = 0;
+            for (uint32_t k = 0; k < a.ncols; k++)
+                x = R.add(x, R.mul(a.at(i, k), b.at(k, j)));
+            d.at(i, j) = x;
+        }
+    return d;
+}
+
+ref::Mat rkron(const RefGF & R, const ref::Mat & a, const ref::Mat & b)
+{
+    ref::Mat d(a.nrows * b.nrows, a.ncols * b.ncols);
+    for (uint32_t i = 0; i < a.nrows; i++)
+        for (uint32_t j = 0; j < a.ncols; j++)
+            for (uint32_t k = 0; k < b.nrows; k++)
+                for (uint32_t l = 0; l < b.ncols; l++)
+                    d.at(i * b.nrows + k, j * b.ncols + l) =
+                        R.mul(a.at(i, j), b.at(k, l));
+    return d;
+}
+
+// echelon.cc's rule: the first row with a nonzero entry is the pivot row,
+// normed, then the column cleared below it (and above, if reduced)
+struct REchelon {
+    ref::Mat         m, t;
+    vector<uint32_t> piv;
+    uint64_t         det;
+};
+
+REchelon recholon(const RefGF & R, const ref::Mat & a, bool reduced)
+{
+    REchelon r = { a, ref::identity(a.nrows, a.nrows), {}, 1 };
+    bool     odd = false;
+    uint32_t rk = 0;
+    for (uint32_t c = 0; c < a.ncols && rk < a.nrows; c++) {
+        uint32_t i = rk;
+        while (i < a.nrows && r.m.at(i, c) == 0)
+            i++;
+        if (i == a.nrows)
+            continue;
+        if (i != rk) {
+            ref::swap_rows(r.m, i, rk);
+            ref::swap_rows(r.t, i, rk);
+            odd = !odd;
+        }
+        const uint64_t x = r.m.at(rk, c), inv = R.inv(x);
+        r.det = R.mul(r.det, x);
+        for (uint32_t j = 0; j < a.ncols; j++)
+            r.m.at(rk, j) = R.mul(r.m.at(rk, j), inv);
+        for (uint32_t j = 0; j < a.nrows; j++)
+            r.t.at(rk, j) = R.mul(r.t.at(rk, j), inv);
+        for (uint32_t k = reduced ? 0 : rk + 1; k < a.nrows; k++) {
+            const uint64_t y = r.m.at(k, c);
+            if (k == rk || y == 0)
+                continue;
+            const uint64_t s = R.neg(y);
+            for (uint32_t j = 0; j < a.ncols; j++)
+                r.m.at(k, j) = R.add(r.m.at(k, j), R.mul(s, r.m.at(rk, j)));
+            for (uint32_t j = 0; j < a.nrows; j++)
+                r.t.at(k, j) = R.add(r.t.at(k, j), R.mul(s, r.t.at(rk, j)));
+        }
+        r.piv.push_back(c);
+        rk++;
+    }
+    if (a.nrows != a.ncols || rk < a.nrows)
+        r.det = 0;
+    else if (odd)
+        r.det = R.neg(r.det);
+    return r;
+}
+
+/****************************************************************************
+**
+**  Words: plane k holds the coefficients of x^k, in the plane kind's layout
+*/
+
+vector<uint64_t> ext_pack(const ExtCtx & X, const ref::Mat & m)
+{
+    vector<uint64_t> w;
+    vector<uint32_t> digits(m.e.size() * X.R.e);
+    for (size_t t = 0; t < m.e.size(); t++)
+        X.R.dig(m.e[t], &digits[t * X.R.e]);
+    for (uint32_t k = 0; k < X.R.e; k++) {
+        ref::Mat d(m.nrows, m.ncols);
+        for (size_t t = 0; t < m.e.size(); t++)
+            d.e[t] = digits[t * X.R.e + k];
+        const vector<uint64_t> pw = X.R.p == 3
+                                        ? ref::pack_planes(d)
+                                        : ref::pack(d, X.f->bits / X.R.e);
+        w.insert(w.end(), pw.begin(), pw.end());
+    }
+    return w;
+}
+
+ref::Mat entries(packmat_mat v)
+{
+    ref::Mat e(v.nrows, v.ncols);
+    for (uint32_t i = 0; i < v.nrows; i++)
+        for (uint32_t j = 0; j < v.ncols; j++)
+            e.at(i, j) = packmat_mat_get(v, i, j);
+    return e;
+}
+
+struct Obj {
+    Buf         b;
+    packmat_mat v;
+
+    Obj(const ExtCtx & X, const ref::Mat & m)
+        : b((size_t)packmat_matrix_words(X.f, m.nrows, m.ncols))
+    {
+        v = b.view(X.f, m.nrows, m.ncols);
+        for (size_t t = 0; t < b.words; t++)
+            b.data()[t] = rnd();
+        packmat_zero(v);
+        for (uint32_t i = 0; i < m.nrows; i++)
+            for (uint32_t j = 0; j < m.ncols; j++)
+                packmat_mat_set(v, i, j, m.at(i, j));
+    }
+
+    // garbage
+    Obj(const ExtCtx & X, uint32_t nr, uint32_t nc)
+        : b((size_t)packmat_matrix_words(X.f, nr, nc))
+    {
+        v = b.view(X.f, nr, nc);
+        for (size_t t = 0; t < b.words; t++)
+            b.data()[t] = rnd();
+    }
+
+    // exactly m, in the layout of planes
+    bool holds(const ExtCtx & X, const ref::Mat & m)
+    {
+        return b.same(ext_pack(X, m)) && b.guards_ok() &&
+               packmat_check_invariants(v) && entries(v).e == m.e;
+    }
+
+  private:
+    Obj(const Obj &);
+    Obj & operator=(const Obj &);
+};
+
+/****************************************************************************
+**
+**  Contexts
+*/
+
+void test_contexts()
+{
+    snprintf(where, sizeof(where), "EXT contexts");
+    CHECK(packmat_choose_kind(2, 2) == PACKMAT_EXT);
+    CHECK(packmat_choose_kind(2, 16) == PACKMAT_EXT);
+    CHECK(packmat_choose_kind(2, 17) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(3, 10) == PACKMAT_EXT);
+    CHECK(packmat_choose_kind(3, 11) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(251, 2) == PACKMAT_EXT);
+    CHECK(packmat_choose_kind(257, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(4, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(256, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(1, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(0, 2) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(2, 0xffffffffu) == PACKMAT_NO_KIND);
+    CHECK(packmat_choose_kind(4, 1) == PACKMAT_M8);
+
+    const uint64_t qs[] = { 4, 8, 9, 65536, 63001, 59049 };
+    for (uint64_t q : qs) {
+        CHECK(packmat_field_size(PACKMAT_EXT, q, 1) ==
+              sizeof(packmat_field) + 80 + 3 * ((2 * q + 7) / 8 * 8));
+        CHECK(packmat_field_size(PACKMAT_EXT, q, 0) == 0);
+    }
+    const uint64_t bad[] = { 0,  1,   2,     3,      5,     6,    7,
+                             12, 257, 65537, 131072, 65521, 66049 };
+    for (uint64_t q : bad)
+        CHECK(packmat_field_size(PACKMAT_EXT, q, 1) == 0);
+
+    // the generic init does not make EXT; polynomials that are not
+    // primitive, or coefficients beyond p, fail
+    vector<uint64_t> mem(packmat_field_size(PACKMAT_EXT, 16, 1) / 8 + 1);
+    packmat_field *  f = reinterpret_cast<packmat_field *>(&mem[0]);
+    CHECK(packmat_field_init(f, PACKMAT_EXT, 16, 1) == PACKMAT_INVALID);
+    const uint8_t not_irred[] = { 1, 0 };         // X^2 + 1 over GF(2)
+    const uint8_t not_prim[] = { 1, 1, 1, 1 };    // order 5
+    const uint8_t too_big[] = { 1, 2 };           // over GF(2)
+    const uint8_t prim16[] = { 1, 1, 0, 0 };
+    CHECK(packmat_field_init_ext(f, 4, not_irred) == PACKMAT_INVALID);
+    CHECK(packmat_field_init_ext(f, 16, not_prim) == PACKMAT_INVALID);
+    CHECK(packmat_field_init_ext(f, 4, too_big) == PACKMAT_INVALID);
+    CHECK(packmat_field_init_ext(f, 6, prim16) == PACKMAT_INVALID);
+    CHECK(packmat_field_init_ext(f, 16, prim16) == PACKMAT_OK);
+    CHECK(packmat_field_check(f));
+    CHECK(f->kind == PACKMAT_EXT && f->degree == 4 && f->n == 16 &&
+          f->prime == 1 && f->bits == 4 && f->cpw == 64 && f->ranked == 1);
+
+    // every corruption fails the check
+    const size_t     bytes = packmat_field_size(PACKMAT_EXT, 16, 1);
+    vector<uint64_t> good(mem);
+    for (size_t b = 0; b < bytes; b++) {
+        snprintf(where, sizeof(where), "EXT context, byte %zu", b);
+        mem = good;
+        f = reinterpret_cast<packmat_field *>(&mem[0]);
+        reinterpret_cast<unsigned char *>(f)[b] ^= 0x10;
+        // padding: the struct has none; the tables are padded to words
+        CHECK(!packmat_field_check(f));
+    }
+
+    // each field of the tests: tables, rank order, plane kinds
+    for (size_t t = 0; t < NUM_FIELDS; t++) {
+        snprintf(where, sizeof(where), "EXT context GF(%u^%u)", FIELDS[t].p,
+                 FIELDS[t].e);
+        ExtCtx           X(FIELDS[t]);
+        const uint16_t * rank = packmat_field_rank(X.f);
+        for (uint64_t c = 0; c < X.R.q; c++)
+            CHECK(rank[c] == X.R.rank(c));
+        for (int k = 0; k < 1000; k++) {
+            const uint64_t a = rnd() % X.R.q, b = rnd() % X.R.q;
+            CHECK(X.R.mul(a, b) == X.R.pmul(a, b));
+        }
+        const uint32_t p = FIELDS[t].p;
+        const int      want = p == 2   ? PACKMAT_GF2
+                              : p == 3 ? PACKMAT_GF3
+                              : p < 11 ? PACKMAT_PK
+                                       : PACKMAT_M8;
+        CHECK(X.f->cpw == (want == PACKMAT_PK   ? 16u
+                           : want == PACKMAT_M8 ? 8u
+                                                : 64u));
+        CHECK(packmat_choose_kind(p, FIELDS[t].e) == PACKMAT_EXT);
+        CHECK(packmat_field_characteristic(X.f) == p);
+        uint8_t cw[16];
+        CHECK(packmat_field_conway(X.f, cw) == FIELDS[t].e &&
+              memcmp(cw, FIELDS[t].c, FIELDS[t].e) == 0);
+    }
+    vector<uint64_t> m6(packmat_field_size(PACKMAT_M8, 6, 0) / 8 + 1);
+    packmat_field *  z6 = reinterpret_cast<packmat_field *>(&m6[0]);
+    packmat_field_init(z6, PACKMAT_M8, 6, 0);
+    CHECK(packmat_field_characteristic(z6) == 6);
+    uint8_t cw[16];
+    CHECK(packmat_field_conway(z6, cw) == 0);
+}
+
+/****************************************************************************
+**
+**  Every operation on one shape
+*/
+
+uint64_t pick_scalar(const RefGF & R, int k)
+{
+    switch (k) {
+    case 0:
+        return 0;
+    case 1:
+        return 1;
+    case 2:
+        return R.p - 1;
+    case 3:
+        return R.p;    // x
+    case 4:
+        return R.q - 1;
+    case 5:
+        return rnd() % R.p;
+    default:
+        return R.random();
+    }
+}
+
+const int NUM_SCALARS = 8;
+
+void ext_shape(const ExtCtx & X, uint32_t nr, uint32_t nc)
+{
+    snprintf(where, sizeof(where), "EXT GF(%u^%u): %u x %u", X.R.p, X.R.e, nr,
+             nc);
+    const RefGF &  R = X.R;
+    const ref::Mat A = rmat(R, nr, nc), B = rmat(R, nr, nc);
+
+    // entries and whole objects
+    {
+        Obj a(X, A), b(X, B);
+        CHECK(a.holds(X, A) && b.holds(X, B));
+        Obj d(X, nr, nc);
+        packmat_add(d.v, a.v, b.v);
+        CHECK(d.holds(X, rsum(R, A, B)));
+        packmat_sub(d.v, a.v, b.v);
+        ref::Mat AmB = A;
+        for (size_t k = 0; k < A.e.size(); k++)
+            AmB.e[k] = R.sub(A.e[k], B.e[k]);
+        CHECK(d.holds(X, AmB));
+        packmat_neg(d.v, a.v);
+        CHECK(d.holds(X, rscale(R, A, R.neg(1))));
+        for (int k = 0; k < NUM_SCALARS; k++) {
+            const uint64_t s = pick_scalar(R, k);
+            packmat_scale(d.v, a.v, s);
+            CHECK(d.holds(X, rscale(R, A, s)));
+            Obj c(X, B);
+            packmat_addmul(c.v, a.v, s);
+            CHECK(c.holds(X, rsum(R, B, rscale(R, A, s))));
+            packmat_addmul(c.v, c.v, s);    // c += s c
+            CHECK(c.holds(
+                X, rscale(R, rsum(R, B, rscale(R, A, s)), R.add(1, s))));
+            Obj e(X, A);
+            packmat_scale(e.v, e.v, s);
+            CHECK(e.holds(X, rscale(R, A, s)));
+        }
+        packmat_add(a.v, a.v, a.v);
+        CHECK(a.holds(X, rsum(R, A, A)));
+        packmat_sub(a.v, a.v, a.v);
+        CHECK(packmat_is_zero(a.v) && a.holds(X, ref::Mat(nr, nc)));
+
+        Obj c(X, A);
+        CHECK(packmat_weight(c.v) == ref::weight(A));
+        CHECK(packmat_distance(c.v, b.v) == ref::distance(A, B));
+        CHECK(packmat_equal(c.v, b.v) == (A.e == B.e));
+        CHECK(packmat_is_zero(c.v) == (ref::weight(A) == 0));
+        vector<uint16_t> rk(R.q);
+        for (uint64_t x = 0; x < R.q; x++)
+            rk[x] = (uint16_t)R.rank(x);
+        CHECK(packmat_compare(c.v, b.v) == ref::compare(A, B, &rk[0]));
+        CHECK(packmat_compare(b.v, c.v) == ref::compare(B, A, &rk[0]));
+        CHECK(packmat_compare(c.v, c.v) == 0);
+        if (nr > 0 && nc > 0) {
+            // one cell apart
+            ref::Mat       A2 = A;
+            const uint32_t i = (uint32_t)(rnd() % nr),
+                           j = (uint32_t)(rnd() % nc);
+            A2.at(i, j) = R.random();
+            Obj c2(X, A2);
+            CHECK(packmat_compare(c.v, c2.v) == ref::compare(A, A2, &rk[0]));
+        }
+        CHECK(packmat_hash(c.v) == ref_hash(nr, nc, c.b.data(), c.b.words));
+        packmat_identity(d.v);
+        CHECK(d.holds(X, ref::identity(nr, nc)));
+        CHECK(packmat_is_identity(d.v) == (nr == nc));
+        if (nr == nc && nr > 0) {
+            ref::Mat I = ref::identity(nr, nc);
+            I.at(0, nc - 1) = nc > 1 ? R.p : R.p + 1;
+            Obj g(X, I);
+            CHECK(!packmat_is_identity(g.v));
+        }
+    }
+
+    // rows, columns, copies
+    if (nr > 0 && nc > 0) {
+        Obj            a(X, A);
+        ref::Mat       W = A;
+        const uint32_t i = (uint32_t)(rnd() % nr), j = (uint32_t)(rnd() % nr);
+        const uint32_t c = (uint32_t)(rnd() % nc), e = (uint32_t)(rnd() % nc);
+        for (int k = 0; k < NUM_SCALARS; k++) {
+            const uint64_t s = pick_scalar(R, k);
+            packmat_add_rows(a.v, i, j, s);
+            for (uint32_t t = 0; t < nc; t++)
+                W.at(i, t) = R.add(W.at(i, t), R.mul(s, W.at(j, t)));
+            CHECK(a.holds(X, W));
+            packmat_add_rows(a.v, j, j, s);
+            for (uint32_t t = 0; t < nc; t++)
+                W.at(j, t) = R.mul(W.at(j, t), R.add(1, s));
+            CHECK(a.holds(X, W));
+            packmat_add_cols(a.v, c, e, s);
+            for (uint32_t t = 0; t < nr; t++)
+                W.at(t, c) = R.add(W.at(t, c), R.mul(s, W.at(t, e)));
+            CHECK(a.holds(X, W));
+            packmat_add_cols(a.v, e, e, s);
+            for (uint32_t t = 0; t < nr; t++)
+                W.at(t, e) = R.mul(W.at(t, e), R.add(1, s));
+            CHECK(a.holds(X, W));
+            packmat_mult_row(a.v, j, s);
+            for (uint32_t t = 0; t < nc; t++)
+                W.at(j, t) = R.mul(W.at(j, t), s);
+            CHECK(a.holds(X, W));
+            packmat_mult_col(a.v, e, s);
+            for (uint32_t t = 0; t < nr; t++)
+                W.at(t, e) = R.mul(W.at(t, e), s);
+            CHECK(a.holds(X, W));
+            if (k == 3) {
+                // refill, so that the scalars do not zero everything
+                for (size_t t = 0; t < W.e.size(); t++)
+                    W.e[t] = R.random();
+                for (uint32_t r = 0; r < nr; r++)
+                    for (uint32_t t = 0; t < nc; t++)
+                        packmat_mat_set(a.v, r, t, W.at(r, t));
+            }
+        }
+        packmat_swap_rows(a.v, i, j);
+        ref::swap_rows(W, i, j);
+        CHECK(a.holds(X, W));
+        packmat_swap_cols(a.v, c, e);
+        ref::swap_cols(W, c, e);
+        CHECK(a.holds(X, W));
+        CHECK(packmat_position_nonzero_in_row(a.v, i, c) ==
+              ref::position_nonzero(W, i, c));
+
+        Obj t(X, nc, nr);
+        packmat_transpose(t.v, a.v);
+        CHECK(t.holds(X, ref::transpose(W)));
+
+        const uint32_t   sr = 1 + (uint32_t)(rnd() % nr);
+        const uint32_t   sc = 1 + (uint32_t)(rnd() % nc);
+        vector<uint32_t> ri(sr), ci(sc);
+        for (uint32_t q = 0; q < sr; q++)
+            ri[q] = (uint32_t)(rnd() % nr);
+        for (uint32_t q = 0; q < sc; q++)
+            ci[q] = (uint32_t)(rnd() % nc);
+        Obj x(X, sr, sc);
+        packmat_extract_submatrix(x.v, a.v, packmat_indices(&ri[0], sr),
+                                  packmat_indices(&ci[0], sc));
+        CHECK(x.holds(X, ref::submatrix(W, ri, ci)));
+        Obj            b(X, B);
+        ref::Mat       V = B;
+        const uint32_t off = (uint32_t)(rnd() % (nc - sc + 1));
+        packmat_copy_submatrix(b.v, x.v, packmat_range(0, sr),
+                               packmat_range(0, sr), packmat_range(off, sc),
+                               packmat_range(0, sc));
+        for (uint32_t r = 0; r < sr; r++)
+            for (uint32_t q = 0; q < sc; q++)
+                V.at(r, off + q) = W.at(ri[r], ci[q]);
+        CHECK(b.holds(X, V));
+
+        // vectors
+        ref::Mat Wi(1, nc);
+        for (uint32_t q = 0; q < nc; q++)
+            Wi.at(0, q) = W.at(i, q);
+        Obj v(X, 1, nc);
+        packmat_copy_row_to_vector(v.v, a.v, i);
+        CHECK(v.holds(X, Wi));
+        ref::Mat       U = rmat(R, 1, nc);
+        Obj            w(X, U);
+        const uint32_t lo = c < e ? c : e, hi = c < e ? e : c;
+        for (int k = 0; k < NUM_SCALARS; k++) {
+            const uint64_t s = pick_scalar(R, k);
+            packmat_vec_addmul(w.v, v.v, s, lo, hi);
+            for (uint32_t q = lo; q < hi; q++)
+                U.at(0, q) = R.add(U.at(0, q), R.mul(s, Wi.at(0, q)));
+            CHECK(w.holds(X, U));
+            packmat_vec_addmul(w.v, w.v, s, c, nc);
+            for (uint32_t q = c; q < nc; q++)
+                U.at(0, q) = R.mul(U.at(0, q), R.add(1, s));
+            CHECK(w.holds(X, U));
+            if (k == 2)
+                for (uint32_t q = 0; q < nc; q++)
+                    packmat_vec_set(w.v, q, U.at(0, q) = R.random());
+        }
+        const uint64_t s = pick_scalar(R, 6);
+        packmat_vec_scale(w.v, s, c, nc);
+        for (uint32_t q = c; q < nc; q++)
+            U.at(0, q) = R.mul(U.at(0, q), s);
+        CHECK(w.holds(X, U));
+        uint64_t dot = 0;
+        for (uint32_t q = 0; q < nc; q++)
+            dot = R.add(dot, R.mul(Wi.at(0, q), U.at(0, q)));
+        CHECK(packmat_vec_dot(v.v, w.v) == dot);
+        CHECK(packmat_vec_position_nonzero(w.v, c) ==
+              ref::position_nonzero(U, 0, c));
+        CHECK(packmat_vec_position_last_nonzero(w.v) ==
+              ref::position_last_nonzero(U, 0));
+        const uint32_t pos = ref::position_nonzero(U, 0, 0);
+        const int      st = packmat_vec_normalize(w.v);
+        if (pos == nc) {
+            CHECK(st == PACKMAT_ZERO);
+        }
+        else {
+            CHECK(st == PACKMAT_OK);
+            const uint64_t inv = R.inv(U.at(0, pos));
+            for (uint32_t q = pos; q < nc; q++)
+                U.at(0, q) = R.mul(U.at(0, q), inv);
+        }
+        CHECK(w.holds(X, U));
+        if (i > 0) {
+            packmat_copy_vector_to_row(a.v, i, w.v);
+            for (uint32_t q = 0; q < nc; q++)
+                W.at(i, q) = U.at(0, q);
+            CHECK(a.holds(X, W));
+        }
+    }
+
+    // products: A B^T, v A, A v; Kronecker of small ones
+    {
+        Obj      a(X, A);
+        ref::Mat Bt = ref::transpose(B);
+        Obj      bt(X, Bt);
+        Obj      d(X, nr, nr);
+        CHECK(mul_checked(d.v, a.v, bt.v, 0, 0) == PACKMAT_OK);
+        CHECK(d.holds(X, rprod(R, A, Bt)));
+        const ref::Mat V = rmat(R, 1, nr);
+        Obj            v(X, V), x(X, 1, nc);
+        CHECK(vec_mul_mat_checked(x.v, v.v, a.v, 0, 0) == PACKMAT_OK);
+        CHECK(x.holds(X, rprod(R, V, A)));
+        const ref::Mat U = rmat(R, 1, nc);
+        Obj            w(X, U), y(X, 1, nr);
+        CHECK(packmat_mat_mul_vec(y.v, a.v, w.v, 0, 0) == PACKMAT_OK);
+        CHECK(y.holds(X, ref::transpose(rprod(R, A, ref::transpose(U)))));
+        if (nr <= 5 && nc <= 9) {
+            Obj b(X, B), k(X, nr * nr, nc * nc);
+            CHECK(packmat_kronecker(k.v, a.v, b.v, 0, 0) == PACKMAT_OK);
+            CHECK(k.holds(X, rkron(R, A, B)));
+        }
+    }
+
+    // elimination, with exact scratch
+    {
+        const bool       red = rnd() % 2;
+        const REchelon   E = recholon(R, A, red);
+        const uint32_t   dmin = nr < nc ? nr : nc;
+        Obj              a(X, A), t(X, ref::identity(nr, nr));
+        vector<uint32_t> piv(dmin + 1, ~0u);
+        uint32_t         rank = ~0u;
+        {
+            Scratch sc(packmat_echelon_scratch(X.f, nr, nc));
+            CHECK(packmat_echelon(a.v, &t.v,
+                                  red ? PACKMAT_ECHELON_REDUCED : 0, &piv[0],
+                                  &rank, 0, sc.data(), 0, 0) == PACKMAT_OK &&
+                  sc.ok());
+        }
+        CHECK(rank == E.piv.size());
+        piv.resize(rank <= dmin ? rank : 0);
+        CHECK(piv == E.piv);
+        CHECK(a.holds(X, E.m));
+        CHECK(t.holds(X, E.t));
+
+        Obj c(X, A);
+        {
+            Scratch  sc(packmat_rank_scratch(X.f, nr, nc));
+            uint32_t q = ~0u;
+            CHECK(packmat_rank(c.v, &q, sc.data(), 0, 0) == PACKMAT_OK &&
+                  q == rank && sc.ok());
+        }
+        CHECK(c.holds(X, A));
+        if (nr != nc)
+            return;
+        {
+            Scratch  sc(packmat_determinant_scratch(X.f, nr));
+            uint64_t det = ~0ull;
+            CHECK(packmat_determinant(c.v, &det, sc.data(), 0, 0) ==
+                      PACKMAT_OK &&
+                  sc.ok() && det == E.det);
+        }
+        Obj d(X, nr, nr);
+        {
+            Scratch   sc(packmat_inverse_scratch(X.f, nr));
+            const int st = packmat_inverse(d.v, c.v, sc.data(), 0, 0);
+            CHECK(sc.ok());
+            CHECK(st == (E.det ? PACKMAT_OK : PACKMAT_SINGULAR));
+            CHECK(packmat_check_invariants(d.v));
+            if (st == PACKMAT_OK)
+                CHECK(d.holds(X, recholon(R, A, true).t));
+        }
+        CHECK(c.holds(X, A));
+    }
+}
+
+/****************************************************************************
+**
+**  Interrupts: a stop at every poll leaves valid outputs
+*/
+
+struct Poller {
+    unsigned calls, stop;
+};
+
+int count_poll(void * data)
+{
+    Poller * p = static_cast<Poller *>(data);
+    p->calls++;
+    return p->stop && p->calls >= p->stop;
+}
+
+// op(poll data) returns a status, `done` when it runs to the end; ok()
+// checks the outputs. Every stop from the first to the last poll; at least
+// `min` polls.
+template <class Op, class Ok>
+void stops(const char * name, Op op, Ok ok, unsigned min, int done = 0)
+{
+    Poller p = { 0, 0 };
+    CHECK(op(&p) == done);
+    CHECK(ok());
+    const unsigned n = p.calls;
+    if (n < min)
+        fprintf(stderr, "%s: %s: %u polls, expected %u\n", where, name, n,
+                min);
+    CHECK(n >= min);
+    const unsigned step = n > 60 ? n / 30 : 1;
+    for (unsigned k = 1; k <= n; k += step) {
+        Poller q = { 0, k };
+        CHECK(op(&q) == PACKMAT_INTERRUPTED);
+        CHECK(q.calls == k);
+        CHECK(ok());
+    }
+    Poller r = { 0, 0 };
+    CHECK(op(&r) == done && r.calls == n);
+}
+
+// T * S = M, for the echelon form M of S with transformation T
+bool transforms(const RefGF &    R,
+                packmat_mat      t,
+                const ref::Mat & S,
+                packmat_mat      m)
+{
+    return rprod(R, entries(t), S).e == entries(m).e;
+}
+
+// n x n products and elimination, and v * M, M * v on a big x big M; a
+// Kronecker product of 4 x 4 and kb x kb
+void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
+{
+    snprintf(where, sizeof(where), "EXT polls GF(%u^%u): %u, %u, %u", X.R.p,
+             X.R.e, n, big, kb);
+    const RefGF &  R = X.R;
+    const ref::Mat A = rmat(R, n, n), B = rmat(R, n, n);
+    Obj            a(X, A), b(X, B), d(X, n, n);
+    Scratch        sm(packmat_mul_scratch(X.f, n, n, n));
+    stops(
+        "mul",
+        [&](Poller * p) {
+            return packmat_mul(d.v, a.v, b.v, sm.data(), count_poll, p);
+        },
+        [&]() { return packmat_check_invariants(d.v) && sm.ok(); }, 1);
+    CHECK(d.holds(X, rprod(R, A, B)));
+
+    const ref::Mat M = rmat(R, big, big), V = rmat(R, 1, big);
+    Obj            m(X, M), v(X, V), w(X, 1, big);
+    Scratch        sv(packmat_mul_scratch(X.f, 1, big, big));
+    stops(
+        "v * M",
+        [&](Poller * p) {
+            return packmat_vec_mul_mat(w.v, v.v, m.v, sv.data(), count_poll,
+                                       p);
+        },
+        [&]() { return packmat_check_invariants(w.v) && sv.ok(); }, 1);
+    CHECK(w.holds(X, rprod(R, V, M)));
+    stops(
+        "M * v",
+        [&](Poller * p) {
+            return packmat_mat_mul_vec(w.v, m.v, v.v, count_poll, p);
+        },
+        [&]() { return packmat_check_invariants(w.v); }, 1);
+    CHECK(w.holds(X, ref::transpose(rprod(R, M, ref::transpose(V)))));
+
+    Obj      inv(X, n, n);
+    Scratch  sr(packmat_rank_scratch(X.f, n, n));
+    uint32_t rank;
+    stops(
+        "rank",
+        [&](Poller * p) {
+            return packmat_rank(a.v, &rank, sr.data(), count_poll, p);
+        },
+        [&]() { return sr.ok(); }, 1);
+    Scratch        si(packmat_inverse_scratch(X.f, n));
+    const REchelon E = recholon(R, A, true);
+    stops(
+        "inverse",
+        [&](Poller * p) {
+            return packmat_inverse(inv.v, a.v, si.data(), count_poll, p);
+        },
+        [&]() { return packmat_check_invariants(inv.v) && si.ok(); }, 1,
+        E.det ? PACKMAT_OK : PACKMAT_SINGULAR);
+    CHECK(a.holds(X, A));
+    if (E.det)
+        CHECK(inv.holds(X, E.t));
+
+    // after a stop, T * A = the matrix, checked at the first stops
+    Obj      t(X, n, n);
+    Scratch  se(packmat_echelon_scratch(X.f, n, n));
+    unsigned checked = 0;
+    stops(
+        "echelon",
+        [&](Poller * p) {
+            Obj e(X, A);
+            packmat_identity(t.v);
+            uint32_t  r;
+            const int st = packmat_echelon(e.v, &t.v, 0, 0, &r, 0, se.data(),
+                                           count_poll, p);
+            if (st == PACKMAT_INTERRUPTED && checked++ < 3)
+                CHECK(transforms(R, t.v, A, e.v));
+            return st;
+        },
+        [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 1);
+
+    const ref::Mat C = rmat(R, 4, 4), D = rmat(R, kb, kb);
+    Obj            c(X, C), dd(X, D), kr(X, 4 * kb, 4 * kb);
+    stops(
+        "kronecker",
+        [&](Poller * p) {
+            return packmat_kronecker(kr.v, c.v, dd.v, count_poll, p);
+        },
+        [&]() { return packmat_check_invariants(kr.v); }, 1);
+    CHECK(kr.holds(X, rkron(R, C, D)));
+}
+
+// packmat_compare by a random rank table that keeps zero first
+void test_rank_order(const Conway & cw)
+{
+    ExtCtx X(cw);
+    snprintf(where, sizeof(where), "EXT rank order GF(%u^%u)", X.R.p, X.R.e);
+    uint16_t *       rank = packmat_field_rank(X.f);
+    vector<uint16_t> perm(X.R.q);
+    for (uint32_t c = 0; c < X.R.q; c++)
+        perm[c] = (uint16_t)c;
+    for (uint32_t c = X.R.q - 1; c > 1; c--) {
+        const uint32_t k = 1 + (uint32_t)(rnd() % c);
+        const uint16_t t = perm[c];
+        perm[c] = perm[k];
+        perm[k] = t;
+    }
+    for (uint32_t c = 0; c < X.R.q; c++)
+        rank[c] = perm[c];
+    CHECK(packmat_field_check(X.f));
+    for (int k = 0; k < 300; k++) {
+        const uint32_t nr = 1 + (uint32_t)(rnd() % 4);
+        const uint32_t nc = 1 + (uint32_t)(rnd() % 70);
+        const ref::Mat A = rmat(X.R, nr, nc);
+        ref::Mat       B = A;
+        B.at((uint32_t)(rnd() % nr), (uint32_t)(rnd() % nc)) = X.R.random();
+        Obj a(X, A), b(X, B);
+        CHECK(packmat_compare(a.v, b.v) == ref::compare(A, B, &perm[0]));
+    }
+    rank[1] = rank[0];
+    CHECK(!packmat_field_check(X.f));
+}
+
+}    // namespace
+
+void test_ext()
+{
+    test_contexts();
+    for (size_t t = 0; t < NUM_FIELDS; t++) {
+        const ExtCtx     X(FIELDS[t]);
+        const uint32_t   cpw = X.f->cpw;
+        vector<uint32_t> cols;
+        for (uint32_t c = 0; c <= 9; c++)
+            cols.push_back(c);
+        const uint32_t edges[] = { cpw / 2 - 1, cpw / 2, cpw / 2 + 1, cpw - 1,
+                                   cpw,         cpw + 1, 2 * cpw + 3 };
+        for (uint32_t c : edges)
+            if (c > 9)
+                cols.push_back(c);
+        const uint32_t rows[] = { 0, 1, 2, 3, 7, 9 };
+        for (uint32_t r : rows)
+            for (uint32_t c : cols)
+                ext_shape(X, r, c);
+        ext_shape(X, cpw + 1, cpw / 2);
+        ext_shape(X, 33, 33);
+        if (X.R.q <= 256) {
+            ext_shape(X, 70, 40);
+            ext_shape(X, 64, 64);
+        }
+    }
+    // another order of the entries: rank tables belong to the caller
+    for (size_t t : { (size_t)2, (size_t)7, (size_t)9 })
+        test_rank_order(FIELDS[t]);
+
+    // polls, on shapes with work enough for at least one; GF(4), GF(9),
+    // GF(25), GF(121), GF(2^16)
+    test_polls(ExtCtx(FIELDS[0]), 300, 2400, 500);
+    test_polls(ExtCtx(FIELDS[2]), 200, 1500, 400);
+    test_polls(ExtCtx(FIELDS[4]), 150, 900, 250);
+    test_polls(ExtCtx(FIELDS[7]), 120, 700, 200);
+    test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
+}
