@@ -419,6 +419,12 @@ static inline FF BaseFF(Obj tdata)
     return FLD_FFE(ELM_PLIST(tdata, TDATA_ENTRY));
 }
 
+// BaseFF over f, from One( R ) for GF(p), which spares a load
+static inline FF EntryFF(Obj tdata, Obj one, const packmat_field * f)
+{
+    return f->kind == PACKMAT_EXT ? BaseFF(tdata) : FLD_FFE(one);
+}
+
 // 1 if tdata has the shape of packed type data; CheckField does the rest
 static BOOL IsTypeData(Obj tdata)
 {
@@ -558,11 +564,16 @@ static Obj EntryObj(Obj tdata, uint64_t r)
 {
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
     if (IS_FFE(one)) {
-        const packmat_field * f = FIELD(tdata);
-        return NEW_FFE(
-            BaseFF(tdata),
-            f->ranked ? ValuesOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[r]
-                      : (FFV)r);
+        // over GF(p), GAP's order of FFEs is that of their values, so the
+        // rank table holds the values too
+        packmat_field *  f = FIELD(tdata);
+        const uint16_t * rank = packmat_field_rank(f);
+        FFV              v = (FFV)r;
+        if (rank)
+            v = f->kind != PACKMAT_EXT
+                    ? rank[r]
+                    : ValuesOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[r];
+        return NEW_FFE(EntryFF(tdata, one, f), v);
     }
     Obj res = ObjInt_UInt8(r);
     Obj x = NewBag(T_POSOBJ, 2 * sizeof(Obj));
@@ -645,10 +656,10 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
     if (IS_FFE(one)) {
         if (IS_FFE(x)) {
-            const FF ff = BaseFF(tdata);
+            packmat_field * f = FIELD(tdata);
+            const FF        ff = EntryFF(tdata, one, f);
             if (FLD_FFE(x) == ff) {
-                packmat_field * f = FIELD(tdata);
-                const FFV       v = VAL_FFE(x);
+                const FFV v = VAL_FFE(x);
                 return f->ranked ? INVERSE(f)[v] : v;
             }
             uint64_t r;
@@ -1657,9 +1668,9 @@ static Obj FuncPACKMAT_LT_MAT(Obj self, Obj a, Obj b)
     RequirePackedMat(SELF_NAME, b);
     if (TDATA(a) != TDATA(b))
         ErrorMayQuit("\\<: <a> and <b> must have the same base domain", 0, 0);
-    if (FIELD(TDATA(a))->kind == PACKMAT_EXT)
-        return LtMatExt(a, b);
     packmat_mat ma = MAT_VIEW(a);
+    if (ma.f->kind == PACKMAT_EXT)
+        return LtMatExt(a, b);
     packmat_mat mb =
         packmat_mat_view(ma.f, CELLS(b), CONST_DIMS(b)[0], CONST_DIMS(b)[1]);
     if (ma.nrows == 0 || mb.nrows == 0)

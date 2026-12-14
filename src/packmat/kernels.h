@@ -46,10 +46,12 @@ inline uint64_t layout_units(uint32_t cpw, uint32_t nrows, uint32_t ncols)
 }
 
 // Words per unit: GF3's units are pairs of plane words, EXT's are those of
-// e planes; bits * cpw is 64 for the other kinds
+// e planes
 inline uint32_t unit_words(const packmat_field * f)
 {
-    return f->kind >= PACKMAT_GF3 ? f->bits * f->cpw / 64 : 1;
+    if (f->kind < PACKMAT_GF3)
+        return 1;
+    return f->kind == PACKMAT_GF3 ? 2 : f->bits * f->cpw / 64;
 }
 
 inline uint64_t
