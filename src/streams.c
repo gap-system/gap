@@ -55,7 +55,14 @@
 #include <windows.h>                    // for GetFinalPathNameByHandleA
 #endif
 
-#ifndef HAVE_MKDTEMP
+#ifdef HAVE_FLOCK
+#include <fcntl.h>
+#include <sys/file.h>
+#endif
+
+#ifdef HAVE_MKDTEMP
+#define syMkdtemp mkdtemp
+#else
 // substitute for mkdtemp: _mktemp proposes an unused name and mkdir creates
 // it atomically, so if another process got there first, we try again
 static char * syMkdtemp(char * tmpl)
@@ -1260,48 +1267,84 @@ static Obj FuncTmpName(Obj self)
 /****************************************************************************
 **
 *F  FuncTmpDirectory( <self> )  . . . . . . . .  return a temporary directory
+**
+**  The temporary directories of a GAP process lie in one directory,
+**  'TmpRoot', on which GAP holds a flock(2) lock. systemd-tmpfiles skips a
+**  locked directory and everything below it; otherwise it deletes a
+**  directory unused for 10 days (Debian 13) or 30 days (Ubuntu 24.04) while
+**  GAP still needs it. One lock for all directories costs one file
+**  descriptor.
 */
+static char  TmpRoot[GAP_PATH_MAX];    // empty until the first call
+static pid_t TmpRootOwner;             // 0 until the first call
+#ifdef HAVE_FLOCK
+static int TmpRootFd = -1;
+#endif
+
+// runs at exit; fails unless the GAP library has removed the directories
+// inside; a forked child leaves TmpRoot to its parent
+static void syRemoveTmpRoot(void)
+{
+    if (getpid() == TmpRootOwner)
+        SyRmdir(TmpRoot);
+}
+
+static const char * syTmpBase(void)
+{
+    const char * env_tmpdir = getenv("TMPDIR");
+    if (env_tmpdir != NULL)
+        return env_tmpdir;
+#ifdef SYS_IS_WINDOWS
+#ifdef SYS_IS_MINGW
+    const char * wintmp = syWinTempDir();
+    if (wintmp)
+        return wintmp;
+#endif
+    // If /tmp is missing, write into Window's temp directory
+    DIR * dir = opendir("/tmp");
+    if (!dir)
+        return "C:/WINDOWS/Temp/";
+    closedir(dir);
+#endif
+    return "/tmp";
+}
+
+static BOOL syMakeTmpRoot(void)
+{
+    gap_strlcpy(TmpRoot, syTmpBase(), sizeof(TmpRoot));
+    gap_strlcat(TmpRoot, "/gaptempdirXXXXXX", sizeof(TmpRoot));
+    if (syMkdtemp(TmpRoot) == NULL) {
+        TmpRoot[0] = '\0';
+        return FALSE;
+    }
+    if (TmpRootOwner == 0)
+        atexit(syRemoveTmpRoot);
+    TmpRootOwner = getpid();
+
+#ifdef HAVE_FLOCK
+    // without the lock, GAP works as before, so ignore failure
+    if (TmpRootFd >= 0)
+        close(TmpRootFd);
+    TmpRootFd = open(TmpRoot, O_RDONLY | O_CLOEXEC);
+    if (TmpRootFd >= 0)
+        flock(TmpRootFd, LOCK_SH | LOCK_NB);
+#endif
+    return TRUE;
+}
+
 static Obj FuncTmpDirectory(Obj self)
 {
-    Obj name = 0;
-    char * env_tmpdir = getenv("TMPDIR");
-    if (env_tmpdir != NULL) {
-        name = MakeString(env_tmpdir);
+    // create TmpRoot anew if a cleaner which ignores the lock removed it
+    if (TmpRoot[0] == '\0' || access(TmpRoot, F_OK) != 0) {
+        if (!syMakeTmpRoot())
+            return Fail;
     }
-    else {
-#ifdef SYS_IS_WINDOWS
-        const char * wintmp = NULL;
-#ifdef SYS_IS_MINGW
-        wintmp = syWinTempDir();
-#endif
-        if (wintmp) {
-            name = MakeString(wintmp);
-        }
-        else {
-            // If /tmp is missing, write into Window's temp directory
-            DIR* dir = opendir("/tmp");
-            if(dir) {
-                closedir(dir);
-                name = MakeString("/tmp");
-            }
-            else {
-                name = MakeString("C:/WINDOWS/Temp/");
-            }
-        }
-#else
-        name = MakeString("/tmp");
-#endif
-    }
-    const char * extra = "/gaptempdirXXXXXX";
-    AppendCStr(name, extra, strlen(extra));
 
-#ifdef HAVE_MKDTEMP
-    if (mkdtemp(CSTR_STRING(name)) == 0)
-        return Fail;
-#else
+    Obj          name = MakeString(TmpRoot);
+    const char * extra = "/dirXXXXXX";
+    AppendCStr(name, extra, strlen(extra));
     if (syMkdtemp(CSTR_STRING(name)) == NULL)
         return Fail;
-#endif
     return name;
 }
 

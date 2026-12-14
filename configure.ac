@@ -1051,6 +1051,9 @@ AC_CHECK_FUNCS([signal sigaction setpgid])
 dnl POSIX functions absent on native Windows (mingw)
 AC_CHECK_FUNCS([realpath readlink mkdtemp lstat ttyname])
 
+dnl BSD, absent on native Windows (mingw)
+AC_CHECK_FUNCS([flock])
+
 
 dnl
 dnl check for dynamic loading of modules
