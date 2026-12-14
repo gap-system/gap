@@ -901,6 +901,22 @@ void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
     CHECK(kr.holds(X, rkron(R, C, D)));
 }
 
+// M * v over several chunks of rows (32 units of the result each), for
+// rows that share units and rows of whole units
+void test_chunks(const Conway & cw)
+{
+    const ExtCtx   X(cw);
+    const uint32_t cpw = X.f->cpw, nr = 64 * cpw + 7;
+    for (uint32_t nc : { 1u, 3u, cpw / 2, cpw + 1 }) {
+        snprintf(where, sizeof(where), "EXT chunks GF(%u^%u): %u x %u", X.R.p,
+                 X.R.e, nr, nc);
+        const ref::Mat A = rmat(X.R, nr, nc), V = rmat(X.R, 1, nc);
+        Obj            a(X, A), v(X, V), w(X, 1, nr);
+        CHECK(packmat_mat_mul_vec(w.v, a.v, v.v, 0, 0) == PACKMAT_OK);
+        CHECK(w.holds(X, ref::transpose(rprod(X.R, A, ref::transpose(V)))));
+    }
+}
+
 // packmat_compare by a random rank table that keeps zero first
 void test_rank_order(const Conway & cw)
 {
@@ -959,6 +975,10 @@ void test_ext()
             ext_shape(X, 64, 64);
         }
     }
+    // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
+    for (size_t t : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 })
+        test_chunks(FIELDS[t]);
+
     // another order of the entries: rank tables belong to the caller
     for (size_t t : { (size_t)2, (size_t)7, (size_t)9 })
         test_rank_order(FIELDS[t]);
