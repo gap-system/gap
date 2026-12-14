@@ -2019,7 +2019,7 @@ end;
 #F  AutomorphismGroupAbelianGroup(<G>)
 ##
 InstallGlobalFunction(AutomorphismGroupAbelianGroup,function(G)
-local i,j,k,l,m,o,nl,nj,max,r,e,au,p,gens,offs;
+local i,j,k,l,m,o,nl,nj,max,r,e,au,p,gens,fgens,offs;
 
   # trivial case
   if Size(G)=1 then
@@ -2107,8 +2107,8 @@ local i,j,k,l,m,o,nl,nj,max,r,e,au,p,gens,offs;
 
   if IsFpGroup(G) and IsWholeFamily(G) then
     # rewrite to standard generators
-    gens:=GeneratorsOfGroup(G);
-    au:=List(au,x->GroupHomomorphismByImagesNC(G,G,gens,List(gens,y->Image(x,y))));
+    fgens:=GeneratorsOfGroup(G);
+    au:=List(au,x->GroupHomomorphismByImagesNC(G,G,fgens,List(fgens,y->Image(x,y))));
   fi;
 
   for i in au do
