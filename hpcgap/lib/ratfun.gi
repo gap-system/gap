@@ -595,9 +595,7 @@ end);
 
 #############################################################################
 ##
-#M  PrintObj( <rat-fun> )
-##
-##  This method is installed for all  rational functions.
+#M  String( <rat-fun> )
 ##
 InstallMethod( String,"rational function", [ IsRationalFunction ],
 function( obj )
@@ -616,23 +614,13 @@ function( obj )
   return ExtRepOfPolynomial_String(FamilyObj(obj),ExtRepPolynomialRatFun(obj));
 end );
 
-# the print methods don't use `String' because we don't want to collect
-# `String' attributes in memory.
+# do not store `String': naming an indeterminate later would make it stale
+InstallMethod( SetString, "rational function",
+    [ IsRationalFunction, IsString ], ReturnNothing );
 
 InstallMethod( PrintObj,"rational function", [ IsRationalFunction ],
-function( obj ) local   fam;
-    fam:= FamilyObj(obj);
-    Print( ExtRepOfPolynomial_String( fam,
-               ExtRepNumeratorRatFun( obj ), true, false ),
-           "/",
-           ExtRepOfPolynomial_String( fam,
-               ExtRepDenominatorRatFun( obj ), true, true ) );
-end );
-
-InstallMethod( PrintObj,"polynomial", [ IsPolynomial ],
 function( obj )
-    Print( ExtRepOfPolynomial_String( FamilyObj( obj ),
-                                      ExtRepPolynomialRatFun( obj ) ) );
+    Print( String( obj ) );
 end );
 
 
