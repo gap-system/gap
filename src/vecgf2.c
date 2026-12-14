@@ -976,6 +976,62 @@ static Obj InversePlistGF2VecsDesstructive(Obj list)
 
 /****************************************************************************
 **
+*F  ResultMatMutable( <mat>, <mut> )  . . . . .  mutability of a result matrix
+*F  ResultRowsMutable( <mat>, <mut> ) . . . . . mutability of its rows
+**
+**  <mut> is 0 for an immutable result, 1 for one with the mutability of
+**  <mat> and its first row, 2 for a mutable one.
+*/
+static BOOL ResultMatMutable(Obj mat, UInt mut)
+{
+    return mut == 2 || (mut == 1 && IS_MUTABLE_OBJ(mat));
+}
+
+static BOOL ResultRowsMutable(Obj mat, UInt mut)
+{
+    return mut == 2 ||
+           (mut == 1 && IS_MUTABLE_OBJ(mat) && LEN_GF2MAT(mat) > 0 &&
+            IS_MUTABLE_OBJ(ELM_GF2MAT(mat, 1)));
+}
+
+
+/****************************************************************************
+**
+*F  ZeroGF2Mat( <nrows>, <ncols>, <mutmat>, <mutrows> ) . . zero GF2 matrix
+*/
+static Obj ZeroGF2Mat(UInt nrows, UInt ncols, BOOL mutmat, BOOL mutrows)
+{
+    Obj mat = NewBag(T_POSOBJ, SIZE_PLEN_GF2MAT(nrows));
+    SET_TYPE_POSOBJ(mat, mutmat ? TYPE_LIST_GF2MAT : TYPE_LIST_GF2MAT_IMM);
+    SET_LEN_GF2MAT(mat, nrows);
+
+    Obj type =
+        mutrows ? TYPE_LIST_GF2VEC_LOCKED : TYPE_LIST_GF2VEC_IMM_LOCKED;
+    for (UInt i = 1; i <= nrows; i++) {
+        Obj row;
+        NEW_GF2VEC(row, type, ncols);
+        SET_ELM_GF2MAT(mat, i, row);
+        CHANGED_BAG(mat);
+    }
+    return mat;
+}
+
+
+/****************************************************************************
+**
+*F  IdentityGF2Mat( <n>, <mutmat>, <mutrows> )  . . . .  identity GF2 matrix
+*/
+static Obj IdentityGF2Mat(UInt n, BOOL mutmat, BOOL mutrows)
+{
+    Obj mat = ZeroGF2Mat(n, n, mutmat, mutrows);
+    for (UInt i = 1; i <= n; i++)
+        BLOCK_ELM_GF2VEC(ELM_GF2MAT(mat, i), i) |= MASK_POS_GF2VEC(i);
+    return mat;
+}
+
+
+/****************************************************************************
+**
 *F  InverseGF2Mat( <mat> )  . . . . . . . . . . . . . . inverse of GF2 matrix
 **
 **  This should be improved to work with mutable GF2 matrices
@@ -2232,6 +2288,77 @@ static Obj FuncINV_GF2MAT_IMMUTABLE(Obj self, Obj mat)
         }
     }
     return InverseGF2Mat(mat, 0);
+}
+
+
+/****************************************************************************
+**
+*F  FuncONE_GF2MAT( <self>, <mat>, <mut> )  . . . . . identity of GF2 matrix
+**
+**  <mut> is as for 'ResultMatMutable'. Returns 'fail' if <mat> is not
+**  square.
+*/
+static Obj FuncONE_GF2MAT(Obj self, Obj mat, Obj mut)
+{
+    RequireGF2MatRep(SELF_NAME, mat);
+    UInt m = GetBoundedInt(SELF_NAME, mut, 0, 2);
+
+    UInt len = LEN_GF2MAT(mat);
+    if (len > 0 && LEN_GF2VEC(ELM_GF2MAT(mat, 1)) != len)
+        return Fail;
+    return IdentityGF2Mat(len, ResultMatMutable(mat, m),
+                          ResultRowsMutable(mat, m));
+}
+
+
+/****************************************************************************
+**
+*F  ProdGF2MatFFE( <mat>, <ffe> ) . . . . . . . <mat> times 0 or 1 in GF(2)
+**
+**  The result has the mutability of <mat>. For <ffe> = 1 each row keeps its
+**  mutability, for <ffe> = 0 all rows get that of the first row. Any other
+**  <ffe> gives 'TRY_NEXT_METHOD'.
+*/
+static Obj ProdGF2MatFFE(Obj mat, Obj ffe)
+{
+    if (!IS_FFE(ffe) || CHAR_FF(FLD_FFE(ffe)) != 2 || VAL_FFE(ffe) > 1)
+        return TRY_NEXT_METHOD;
+
+    UInt len = LEN_GF2MAT(mat);
+    BOOL mutmat = IS_MUTABLE_OBJ(mat);
+    if (VAL_FFE(ffe) == 0) {
+        UInt ncols = len ? LEN_GF2VEC(ELM_GF2MAT(mat, 1)) : 0;
+        return ZeroGF2Mat(len, ncols, mutmat, ResultRowsMutable(mat, 1));
+    }
+
+    // the product is <mat> itself; copy what is mutable
+    if (!mutmat)
+        return mat;
+    Obj res = NewBag(T_POSOBJ, SIZE_PLEN_GF2MAT(len));
+    SET_TYPE_POSOBJ(res, TYPE_LIST_GF2MAT);
+    SET_LEN_GF2MAT(res, len);
+    for (UInt i = 1; i <= len; i++) {
+        Obj row = ELM_GF2MAT(mat, i);
+        if (IS_MUTABLE_OBJ(row)) {
+            row = ShallowCopyVecGF2(row);
+            SetTypeDatObj(row, TYPE_LIST_GF2VEC_LOCKED);
+        }
+        SET_ELM_GF2MAT(res, i, row);
+        CHANGED_BAG(res);
+    }
+    return res;
+}
+
+static Obj FuncPROD_FFE_GF2MAT(Obj self, Obj ffe, Obj mat)
+{
+    RequireGF2MatRep(SELF_NAME, mat);
+    return ProdGF2MatFFE(mat, ffe);
+}
+
+static Obj FuncPROD_GF2MAT_FFE(Obj self, Obj mat, Obj ffe)
+{
+    RequireGF2MatRep(SELF_NAME, mat);
+    return ProdGF2MatFFE(mat, ffe);
 }
 
 
@@ -4250,6 +4377,9 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_1ARGS(INV_GF2MAT_SAME_MUTABILITY, gf2mat),
     GVAR_FUNC_1ARGS(INV_GF2MAT_IMMUTABLE, gf2mat),
     GVAR_FUNC_1ARGS(INV_PLIST_GF2VECS_DESTRUCTIVE, list),
+    GVAR_FUNC_2ARGS(ONE_GF2MAT, gf2mat, mut),
+    GVAR_FUNC_2ARGS(PROD_FFE_GF2MAT, ffe, gf2mat),
+    GVAR_FUNC_2ARGS(PROD_GF2MAT_FFE, gf2mat, ffe),
     GVAR_FUNC_2ARGS(SUM_GF2VEC_GF2VEC, gf2vec, gf2vec),
     GVAR_FUNC_2ARGS(PROD_GF2VEC_GF2VEC, gf2vec, gf2vec),
     GVAR_FUNC_2ARGS(PROD_GF2VEC_GF2MAT, gf2vec, gf2mat),

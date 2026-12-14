@@ -1,5 +1,5 @@
 #@local F,F9,TestReadMatEntry,dim,m,v,w,checkShift,testlens,types,vecs,i,j
-#@local v1,v2,G,lev,sig,mi
+#@local v1,v2,G,lev,sig,mi,mut,mm,mx,r,ok
 gap> START_TEST("vecmat.tst");
 
 #
@@ -528,6 +528,35 @@ gap> sig(mi ^ 0);
 [ true, true, [ false, false ], true, true ]
 gap> sig(Immutable(m) ^ 0);
 [ true, false, [ false, false ], true, true ]
+
+# scalar multiples keep the mutability of the matrix and its rows
+gap> mut := function(o)
+>   Assert(0, IsGF2MatrixRep(o) and ForAll(o, IsLockedRepresentationVector));
+>   return Concatenation([IsMutable(o)], List(o, IsMutable));
+> end;;
+gap> m := ImmutableMatrix(GF(2), [[1, 1], [0, 1]] * Z(2));;
+gap> mm := MutableCopyMatrix(m);; mx := MutableCopyMatrix(m);;
+gap> mx[1] := Immutable(mx[1]);;
+gap> List([m, mm, mx], x -> mut(Z(2) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(x * Z(2)));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(0 * Z(2) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
+gap> List([m, mm, mx], x -> Z(2) * x = x and IsZero(x * 0 * Z(2)));
+[ true, true, true ]
+gap> r := Z(4) * mm;; [IsPlistRep(r), r = List(mm, v -> Z(4) * v)];
+[ true, true ]
+gap> r := Z(2^20) * m;; [r = m * Z(2^20), r[1][1] = Z(2^20)];
+[ true, true ]
+
+# rows of new matrices do not inherit a stored IsZero
+gap> m := ImmutableMatrix(GF(2), [[0, 0], [1, 0]] * Z(2));;
+gap> IsZero(m[1]) and HasIsZero(m[1]);
+true
+gap> ok := x -> ForAll(x, v -> IsZero(v) = ForAll(v, IsZero));;
+gap> ForAll([One(m), m ^ 0, OneMutable(m), Z(2) * MutableCopyMatrix(m)], ok);
+true
 
 #
 gap> STOP_TEST("vecmat.tst");

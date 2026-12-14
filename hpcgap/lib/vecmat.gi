@@ -891,49 +891,12 @@ end );
 ##
 #M  OneOp( <gf2mat> ) . . . . . . . . . . . . . . mutable identity GF2 matrix
 ##
-##  A fully mutable GF2 matrix cannot be in the special compressed rep.
-##  so return it as a plain list
-##
-
-BindGlobal("GF2IdentityMatrix", function(n, imm)
-    local i,id,line,o,rtype;
-    o := Z(2);
-    if imm > 0 then
-        rtype := TYPE_LIST_GF2VEC_IMM_LOCKED;
-    else
-        rtype := TYPE_LIST_GF2VEC_LOCKED;
-    fi;
-    id := [n];
-    for i in [1..n] do
-        line := ZERO_GF2VEC_2(n);
-        line[i] := o;
-        SET_TYPE_DATOBJ(line, rtype);
-        Add(id, line);
-    od;
-    if imm > 1 then
-        Objectify(TYPE_LIST_GF2MAT_IMM, id);
-    else
-        Objectify(TYPE_LIST_GF2MAT, id);
-    fi;
-    return id;
-end);
-
-
-
-
 InstallMethod( OneOp,
     "for GF2 Matrix",
     true,
     [ IsOrdinaryMatrix and IsGF2MatrixRep and IsMultiplicativeElementWithOne],
         0,
-        function(mat)
-    local len;
-    len := NrRows(mat);
-    if len <> NrCols(mat) then
-        return fail;
-    fi;
-    return GF2IdentityMatrix(len, 0);
-end);
+        mat -> ONE_GF2MAT(mat, 2));
 
 
 #############################################################################
@@ -945,14 +908,7 @@ InstallMethod( One,
     true,
     [ IsOrdinaryMatrix and IsGF2MatrixRep and IsMultiplicativeElementWithOne],
     0,
-        function(mat)
-    local len;
-    len := NrRows(mat);
-    if len <> NrCols(mat) then
-        return fail;
-    fi;
-    return GF2IdentityMatrix(len, 2);
-end );
+        mat -> ONE_GF2MAT(mat, 0));
 
 
 #############################################################################
@@ -964,21 +920,7 @@ InstallMethod( OneSameMutability,
     true,
     [ IsOrdinaryMatrix and IsGF2MatrixRep and IsMultiplicativeElementWithOne],
     0,
-        function(mat)
-    local len,row1;
-    len := NrRows(mat);
-    if len <> NrCols(mat) then
-        return fail;
-    fi;
-    row1 := mat[1];
-    if not IsMutable(mat) then
-        return GF2IdentityMatrix(len, 2);
-    elif IsMutable(mat) and not IsMutable(row1) then
-        return GF2IdentityMatrix(len, 1);
-    else
-        return GF2IdentityMatrix(len, 0);
-    fi;
-end );
+        mat -> ONE_GF2MAT(mat, 1));
 
 
 #############################################################################
@@ -1191,15 +1133,7 @@ InstallMethod( \*,
     [ IsFFE,
       IsMatrix and IsListDefault and IsGF2MatrixRep ],
     0,
-        function(s,m)
-    if s = Z(2) then
-        return AdditiveInverseSameMutability(m);
-    elif IsZero(s) then
-        return ZeroSameMutability(m);
-    else
-        TryNextMethod();
-    fi;
-end);
+    PROD_FFE_GF2MAT );
 
 #############################################################################
 ##
@@ -1211,15 +1145,7 @@ InstallMethod( \*,
         [       IsMatrix and IsListDefault and IsGF2MatrixRep,
                 IsFFE ],
     0,
-        function(m,s)
-    if s = Z(2) then
-        return AdditiveInverseSameMutability(m);
-    elif IsZero(s) then
-        return ZeroSameMutability(m);
-    else
-        TryNextMethod();
-    fi;
-end);
+    PROD_GF2MAT_FFE );
 
 #############################################################################
 ##

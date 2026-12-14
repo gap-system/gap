@@ -572,29 +572,7 @@ InstallMethod( \*, "internal FFE * 8 bit matrix", IsElmsCollColls,
         [           IsFFE and IsInternalRep,
                 Is8BitMatrixRep and IsMatrix
           ], 0,
-        function(s,m)
-    local q,i,l,r,pv,tm,ti;
-    q := Q_VEC8BIT(m![2]);
-    # same characteristic by the family predicate
-    if DEGREE_FFE_DEFAULT(Z(q)) mod DEGREE_FFE_DEFAULT(s) <> 0 then
-        TryNextMethod();
-    fi;
-    tm := TYPE_VEC8BIT_LOCKED(q, true);
-    ti := TYPE_VEC8BIT_LOCKED(q, false);
-    l := m![1];
-    r := [l];
-    for i in [2..l+1] do
-        pv := s*m![i];
-        if IsMutable(pv) then
-            SET_TYPE_DATOBJ(pv, tm);
-        else
-            SET_TYPE_DATOBJ(pv, ti);
-        fi;
-        r[i] := pv;
-    od;
-    Objectify(TYPE_MAT8BIT(q, IsMutable(m)),r);
-    return r;
-end);
+        PROD_FFE_MAT8BIT );
 
 InstallMethod( \*, "FFE * 8 bit matrix", IsElmsCollColls,
     [ IsFFE, Is8BitMatrixRep and IsMatrix ],
@@ -623,29 +601,7 @@ InstallMethod( \*, "8 bit matrix * internal FFE", IsCollCollsElms,
                 Is8BitMatrixRep and IsMatrix,
                 IsFFE and IsInternalRep
           ], 0,
-        function(m,s)
-    local q,i,l,r,pv,tm,ti;
-    q := Q_VEC8BIT(m![2]);
-    # same characteristic by the family predicate
-    if DEGREE_FFE_DEFAULT(Z(q)) mod DEGREE_FFE_DEFAULT(s) <> 0 then
-        TryNextMethod();
-    fi;
-    tm := TYPE_VEC8BIT_LOCKED(q, true);
-    ti := TYPE_VEC8BIT_LOCKED(q, false);
-    l := m![1];
-    r := [l];
-    for i in [2..l+1] do
-        pv := m![i]*s;
-        if IsMutable(pv) then
-            SET_TYPE_DATOBJ(pv, tm);
-        else
-            SET_TYPE_DATOBJ(pv, ti);
-        fi;
-        r[i] := pv;
-    od;
-    Objectify(TYPE_MAT8BIT(q, IsMutable(m)),r);
-    return r;
-end);
+        PROD_MAT8BIT_FFE );
 
 InstallMethod( \*, "8 bit matrix * FFE", IsCollCollsElms,
     [ Is8BitMatrixRep and IsMatrix, IsFFE ],
@@ -822,24 +778,6 @@ InstallMethod( InverseSameMutability, "8 bit matrix", true,
 #M One
 ##
 
-# identity matrix shaped like <m>, rows created with their final type
-BindGlobal( "MAT8BIT_IDENTITY", function( m, mutmat, mutrows )
-    local   q,  v,  one,  rtype,  o,  i,  w;
-    q := Q_VEC8BIT(m![2]);
-    v := ZeroOp(m![2]);
-    one := Z(q)^0;
-    rtype := TYPE_VEC8BIT_LOCKED(q, mutrows);
-    o := [m![1]];
-    for i in [1..m![1]] do
-        w := ShallowCopy(v);
-        w[i] := one;
-        SET_TYPE_DATOBJ(w, rtype);
-        o[i+1] := w;
-    od;
-    Objectify(TYPE_MAT8BIT(q, mutmat), o);
-    return o;
-end );
-
 InstallMethod( OneSameMutability, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsMultiplicativeElementWithInverse
         # the following are banalities, but they are required to get the
@@ -848,7 +786,7 @@ InstallMethod( OneSameMutability, "8 bit matrix", true,
         IsCommutativeElementCollColl and IsRingElementTable and IsFFECollColl
         ],
         0,
-        m -> MAT8BIT_IDENTITY(m, IsMutable(m), IsMutable(m![2])));
+        m -> ONE_MAT8BIT(m, 1));
 
 InstallMethod( OneMutable, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsMultiplicativeElementWithInverse
@@ -858,7 +796,7 @@ InstallMethod( OneMutable, "8 bit matrix", true,
         IsCommutativeElementCollColl and IsRingElementTable and IsFFECollColl
         ],
         0,
-        m -> MAT8BIT_IDENTITY(m, true, true));
+        m -> ONE_MAT8BIT(m, 2));
 
 InstallMethod(OneImmutable, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsMultiplicativeElementWithInverse
@@ -868,7 +806,7 @@ InstallMethod(OneImmutable, "8 bit matrix", true,
         IsCommutativeElementCollColl and IsRingElementTable and IsFFECollColl
         ],
         0,
-        m -> MAT8BIT_IDENTITY(m, false, false));
+        m -> ONE_MAT8BIT(m, 0));
 
 #############################################################################
 ##
