@@ -842,6 +842,9 @@ InstallMethod( InverseSameMutability,
     0,
         INV_GF2MAT_SAME_MUTABILITY );
 
+InstallMethod( InverseImmutable, "for GF2 matrix", [ IsGF2MatrixRep ],
+    INV_GF2MAT_IMMUTABLE );
+
 
 #############################################################################
 ##
@@ -893,16 +896,18 @@ end );
 ##
 
 BindGlobal("GF2IdentityMatrix", function(n, imm)
-    local i,id,line,o;
+    local i,id,line,o,rtype;
     o := Z(2);
+    if imm > 0 then
+        rtype := TYPE_LIST_GF2VEC_IMM_LOCKED;
+    else
+        rtype := TYPE_LIST_GF2VEC_LOCKED;
+    fi;
     id := [n];
     for i in [1..n] do
         line := ZERO_GF2VEC_2(n);
         line[i] := o;
-        SetFilterObj(line,IsLockedRepresentationVector);
-        if imm > 0 then
-            MakeImmutable(line);
-        fi;
+        SET_TYPE_DATOBJ(line, rtype);
         Add(id, line);
     od;
     if imm > 1 then
@@ -2506,7 +2511,7 @@ InstallOtherMethod( MutableCopyMatrix, "for a gf2 matrix",
   function( m )
     local mm;
     mm := List(m,ShallowCopy);
-    ConvertToMatrixRep(mm,2);
+    CONV_GF2MAT(mm);
     return mm;
   end );
 
@@ -2542,7 +2547,7 @@ InstallMethod( ExtractSubMatrix, "for a gf2 matrix, and two lists",
     for r in rows do
         Add(mm, m![r+1]{cols});
     od;
-    ConvertToMatrixRepNC(mm,2);
+    CONV_GF2MAT(mm);
     return mm;
   end );
 

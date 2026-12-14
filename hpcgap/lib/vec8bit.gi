@@ -1035,7 +1035,9 @@ InstallOtherMethod( MutableCopyMatrix, "for an 8bit matrix",
   function( m )
     local mm;
     mm := List(m,ShallowCopy);
-    ConvertToMatrixRep(mm,Q_VEC8BIT(m[1]));
+    if Length(mm) > 0 and Length(mm[1]) > 0 then
+        CONV_MAT8BIT(mm, Q_VEC8BIT(m![2]));
+    fi;
     return mm;
   end );
 InstallMethod( MatElm, "for an 8bit matrix and two integers",
@@ -1067,7 +1069,9 @@ InstallMethod( ExtractSubMatrix, "for an 8bit matrix, and two lists",
   function( m, rows, cols )
     local mm;
     mm := m{rows}{cols};
-    ConvertToMatrixRep(mm,Q_VEC8BIT(m[1]));
+    if Length(mm) > 0 and Length(cols) > 0 then
+        CONV_MAT8BIT(mm, Q_VEC8BIT(m![2]));
+    fi;
     # FIXME: this does not work for empty matrices
     return mm;
   end );

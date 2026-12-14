@@ -1,5 +1,5 @@
 #@local F,F9,TestReadMatEntry,dim,m,v,w,checkShift,testlens,types,vecs,i,j
-#@local v1,v2,G,lev
+#@local v1,v2,G,lev,sig,mi
 gap> START_TEST("vecmat.tst");
 
 #
@@ -512,6 +512,22 @@ gap> CopyToVectorRep( [], 6 );
 Error, CopyToVectorRep: Vector cannot be written over GF(6)
 gap> IsGF2VectorRep( CopyToVectorRepNC( [], 2 ) );
 true
+
+# identity matrices of each mutability for IsGF2MatrixRep
+gap> m := MutableCopyMatrix(ImmutableMatrix(GF(2), [[1, 1], [0, 1]] * Z(2)));;
+gap> sig := o -> [IsGF2MatrixRep(o), IsMutable(o), List(o, IsMutable),
+>   ForAll(o, IsLockedRepresentationVector), IsOne(o)];;
+gap> sig(OneMutable(m));
+[ true, true, [ true, true ], true, true ]
+gap> sig(m ^ 0);
+[ true, true, [ true, true ], true, true ]
+gap> sig(One(m));
+[ true, false, [ false, false ], true, true ]
+gap> mi := MutableCopyMatrix(m);; mi[1] := Immutable(mi[1]);;
+gap> sig(mi ^ 0);
+[ true, true, [ false, false ], true, true ]
+gap> sig(Immutable(m) ^ 0);
+[ true, false, [ false, false ], true, true ]
 
 #
 gap> STOP_TEST("vecmat.tst");
