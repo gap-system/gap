@@ -196,7 +196,9 @@ static inline uint16_t * VALUES(packmat_field * f)
     return INVERSE(f) + TableSize(f->n) / sizeof(uint16_t);
 }
 
-static void CheckField(Obj tdata);
+// out of line: inlined into FIELD, its arrays and spills (a stack canary,
+// six register pairs) cost every call of FIELD on the checked path
+static NOINLINE void CheckField(Obj tdata);
 
 // The field context of a type's data, checked once per session
 static inline packmat_field * FIELD(Obj tdata)
@@ -419,12 +421,6 @@ static inline FF BaseFF(Obj tdata)
     return FLD_FFE(ELM_PLIST(tdata, TDATA_ENTRY));
 }
 
-// BaseFF over f, from One( R ) for GF(p), which spares a load
-static inline FF EntryFF(Obj tdata, Obj one, const packmat_field * f)
-{
-    return f->kind == PACKMAT_EXT ? BaseFF(tdata) : FLD_FFE(one);
-}
-
 // 1 if tdata has the shape of packed type data; CheckField does the rest
 static BOOL IsTypeData(Obj tdata)
 {
@@ -562,22 +558,16 @@ static Obj CopyAs(Obj obj, Obj type)
 // GAP object for residue r; may allocate
 static Obj EntryObj(Obj tdata, uint64_t r)
 {
-    Obj one = ELM_PLIST(tdata, TDATA_ONE);
-    if (IS_FFE(one)) {
-        // over GF(p), GAP's order of FFEs is that of their values, so the
-        // rank table holds the values too
-        packmat_field *  f = FIELD(tdata);
-        const uint16_t * rank = packmat_field_rank(f);
-        FFV              v = (FFV)r;
-        if (rank)
-            v = f->kind != PACKMAT_EXT
-                    ? rank[r]
-                    : ValuesOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[r];
-        return NEW_FFE(EntryFF(tdata, one, f), v);
+    Obj entry = ELM_PLIST(tdata, TDATA_ENTRY);
+    if (IS_FFE(entry)) {
+        const packmat_field * f = FIELD(tdata);
+        Obj                   bag = ELM_PLIST(tdata, TDATA_FIELD);
+        const FFV v = f->ranked ? ValuesOfBag(bag, f->n)[r] : (FFV)r;
+        return NEW_FFE(FLD_FFE(entry), v);
     }
     Obj res = ObjInt_UInt8(r);
     Obj x = NewBag(T_POSOBJ, 2 * sizeof(Obj));
-    SET_TYPE_POSOBJ(x, ELM_PLIST(tdata, TDATA_ENTRY));
+    SET_TYPE_POSOBJ(x, entry);
     ADDR_OBJ(x)[1] = res;
     CHANGED_BAG(x);
 #ifdef HPCGAP
@@ -654,14 +644,14 @@ static BOOL OtherFFEResidue(Obj tdata, FF ff, Obj x, uint64_t * r)
 // PACKMAT_EntryResidue, which may run any GAP code.
 static uint64_t EntryResidue(Obj tdata, Obj x)
 {
-    Obj one = ELM_PLIST(tdata, TDATA_ONE);
-    if (IS_FFE(one)) {
+    Obj entry = ELM_PLIST(tdata, TDATA_ENTRY);
+    if (IS_FFE(entry)) {
         if (IS_FFE(x)) {
-            packmat_field * f = FIELD(tdata);
-            const FF        ff = EntryFF(tdata, one, f);
+            const FF ff = FLD_FFE(entry);
             if (FLD_FFE(x) == ff) {
                 // not INVERSE: packmat_field_size factors q for EXT
-                const FFV v = VAL_FFE(x);
+                const packmat_field * f = FIELD(tdata);
+                const FFV             v = VAL_FFE(x);
                 return f->ranked ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD),
                                                 f->n)[v]
                                  : v;
@@ -679,7 +669,7 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
                        ELM_PLIST(tdata, TDATA_BASEDOMAIN), x);
     if (r == Fail)
         ErrorMayQuit("<x> must lie in the base domain", 0, 0);
-    if (IS_FFE(r) && IS_FFE(one))
+    if (IS_FFE(r) && IS_FFE(entry))
         return EntryResidue(tdata, r);
     return ResidueOfInt(tdata, r);
 }
@@ -980,7 +970,7 @@ static Obj FuncPACKMAT_SET_SIBLINGS(Obj self, Obj type)
 **  One( base domain ), then stamp it; an error if it fails. Allocates
 **  nothing, so callers may hold views.
 */
-static void CheckField(Obj tdata)
+static NOINLINE void CheckField(Obj tdata)
 {
     Obj             bag = ELM_PLIST(tdata, TDATA_FIELD);
     Obj             one = ELM_PLIST(tdata, TDATA_ONE);
