@@ -308,6 +308,42 @@ static Obj FiltIS_MUTABLE_OBJ(Obj self, Obj obj)
     return (IS_MUTABLE_OBJ( obj ) ? True : False);
 }
 
+
+/****************************************************************************
+**
+*F  ResetMutableFilter( <obj> ) . . . . . . . . . reset 'IsMutable' for <obj>
+**
+**  Same as 'ResetFilterObj( <obj>, IsMutable )' for a posobj, comobj or
+**  datobj. The new type depends only on the old one, so the old type caches
+**  it: the library call costs about 300 ns. This assumes that the data and
+**  extra positions of a type do not change once objects of it exist.
+*/
+static void ResetMutableFilter(Obj obj)
+{
+    Obj  type = TYPE_OBJ(obj);
+    BOOL cacheable = CAPACITY_PLIST(type) >= POS_IMMUTABLE_TYPE;
+
+    Obj immType = cacheable ? ELM_PLIST(type, POS_IMMUTABLE_TYPE) : 0;
+    if (immType) {
+#ifdef HPCGAP
+        MEMBAR_READ();
+#endif
+        SET_TYPE_OBJ(obj, immType);
+        return;
+    }
+
+    CALL_2ARGS(RESET_FILTER_OBJ, obj, IsMutableObjFilt);
+    if (!cacheable)
+        return;
+
+#ifdef HPCGAP
+    MEMBAR_WRITE();
+#endif
+    // threads may race here; each stores an equivalent type
+    SET_ELM_PLIST(type, POS_IMMUTABLE_TYPE, TYPE_OBJ(obj));
+    CHANGED_BAG(type);
+}
+
 /****************************************************************************
 **
 *F  FiltIS_INTERNALLY_MUTABLE_OBJ(<self>, <obj>)
@@ -648,7 +684,7 @@ static Obj CopyObjPosObj(Obj obj, Int mut)
     copy = NewBag( TNUM_OBJ(obj), SIZE_OBJ(obj) );
     ADDR_OBJ(copy)[0] = CONST_ADDR_OBJ(obj)[0];
     if ( !mut ) {
-        CALL_2ARGS( RESET_FILTER_OBJ, copy, IsMutableObjFilt );
+        ResetMutableFilter(copy);
     }
 
     // leave a forwarding pointer
@@ -706,7 +742,7 @@ static Obj CopyObjComObj(Obj obj, Int mut)
     copy = NewBag( TNUM_OBJ(obj), SIZE_OBJ(obj) );
     memcpy(ADDR_OBJ(copy), CONST_ADDR_OBJ(obj), SIZE_OBJ(obj));
     if ( !mut ) {
-        CALL_2ARGS( RESET_FILTER_OBJ, copy, IsMutableObjFilt );
+        ResetMutableFilter(copy);
     }
 
     // leave a forwarding pointer
@@ -764,7 +800,7 @@ static Obj CopyObjDatObj(Obj obj, Int mut)
     copy = NewBag( TNUM_OBJ(obj), SIZE_OBJ(obj) );
     memcpy(ADDR_OBJ(copy), CONST_ADDR_OBJ(obj), SIZE_OBJ(obj));
     if ( !mut ) {
-        CALL_2ARGS( RESET_FILTER_OBJ, copy, IsMutableObjFilt );
+        ResetMutableFilter(copy);
     }
 
     // leave a forwarding pointer
@@ -844,14 +880,14 @@ static void MakeImmutableError(Obj obj)
 
 static void MakeImmutableComObj(Obj obj)
 {
-  CALL_2ARGS( RESET_FILTER_OBJ, obj, IsMutableObjFilt );
-  CALL_1ARGS( PostMakeImmutableOp, obj);
+    ResetMutableFilter(obj);
+    CALL_1ARGS(PostMakeImmutableOp, obj);
 }
 
 static void MakeImmutablePosObj(Obj obj)
 {
-  CALL_2ARGS( RESET_FILTER_OBJ, obj, IsMutableObjFilt );
-  CALL_1ARGS( PostMakeImmutableOp, obj);
+    ResetMutableFilter(obj);
+    CALL_1ARGS(PostMakeImmutableOp, obj);
 
 }
 
@@ -872,14 +908,14 @@ static int ReadOnlyDatObjs = 0;
 
 static void MakeImmutableDatObj(Obj obj)
 {
-  CALL_2ARGS( RESET_FILTER_OBJ, obj, IsMutableObjFilt );
+    ResetMutableFilter(obj);
 #ifdef HPCGAP
-  if (!IsInternallyMutableObj(obj)) {
-    if (ReadOnlyDatObjs)
-      MakeBagReadOnly(obj);
-    else
-      MakeBagPublic(obj);
-  }
+    if (!IsInternallyMutableObj(obj)) {
+        if (ReadOnlyDatObjs)
+            MakeBagReadOnly(obj);
+        else
+            MakeBagPublic(obj);
+    }
 #endif
 }
 
