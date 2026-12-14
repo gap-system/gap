@@ -173,6 +173,11 @@ static int ext_tables(packmat_field * f, bool fill)
     return log[0] == 0 && exp[q1] == 1;
 }
 
+static uint32_t ext_mu(uint32_t p)
+{
+    return (uint32_t)((((uint64_t)1 << 32) + p - 1) / p);
+}
+
 // The context without its rank table
 static int ext_check(const packmat_field * f)
 {
@@ -186,7 +191,7 @@ static int ext_check(const packmat_field * f)
     packmat_field_init(&plane, packmat_choose_kind(p, 1), p, 0);
     if (memcmp(&plane, &x.plane, sizeof plane) != 0 ||
         f->bits != e * plane.bits || f->cpw != plane.cpw || x.p != p ||
-        x.e != e || x.q != f->n || x.unused != 0)
+        x.e != e || x.q != f->n || x.mu != ext_mu(p))
         return 0;
     for (uint32_t k = 0; k < EXT_MAX_DEGREE; k++)
         if (k < e ? x.conway[k] >= p : x.conway[k] != 0)
@@ -280,7 +285,7 @@ int packmat_field_init_ext(packmat_field * f,
     x.p = p;
     x.e = e;
     x.q = (uint32_t)q;
-    x.unused = 0;
+    x.mu = ext_mu(p);
     memset(x.conway, 0, sizeof x.conway);
     memcpy(x.conway, conway, e);
     return ext_tables(f, true) ? PACKMAT_OK : PACKMAT_INVALID;

@@ -28,7 +28,8 @@ static const uint32_t EXT_MAX_DEGREE = 16;
 
 struct ExtInfo {
     packmat_field plane;    // GF(p) in the kind of the planes, unranked
-    uint32_t      p, e, q, unused;
+    uint32_t      p, e, q;
+    uint32_t      mu;    // ceil(2^32 / p): c / p is c * mu >> 32 for c < 2^29
     uint8_t       conway[EXT_MAX_DEGREE];    // X^e + sum conway[k] X^k
 };
 
@@ -68,11 +69,11 @@ inline const uint16_t * ext_exp(const packmat_field * f)
 struct ExtArith {
     const uint16_t * log;
     const uint16_t * exp;
-    uint32_t         p, e, q1;
+    uint32_t         p, e, q1, mu;
 
     explicit ExtArith(const packmat_field * f)
         : log(ext_log(f)), exp(ext_exp(f)), p(ext_info(f).p),
-          e(ext_info(f).e), q1((uint32_t)f->n - 1)
+          e(ext_info(f).e), q1((uint32_t)f->n - 1), mu(ext_info(f).mu)
     {
     }
 
@@ -91,20 +92,23 @@ struct ExtArith {
         return exp[log[a] ? q1 - log[a] : 0];
     }
 
-    // x^l * a
+    // x^l * a, l < q - 1
     uint64_t mul_pow(uint64_t a, uint32_t l) const
     {
+        PACKMAT_ASSERT(l < q1);
         if (a == 0)
             return 0;
-        return exp[((uint64_t)log[a] + l) % q1];
+        const uint32_t k = log[a] + l;
+        return exp[k >= q1 ? k - q1 : k];
     }
 
-    // Coefficients of c, c_k for k < e
+    // Coefficients of c, c_k for k < e; c < 2^16, so without division
     void digits(uint64_t c, uint32_t * d) const
     {
         for (uint32_t k = 0; k < e; k++) {
-            d[k] = (uint32_t)(c % p);
-            c /= p;
+            const uint64_t t = (c * mu) >> 32;
+            d[k] = (uint32_t)(c - t * p);
+            c = t;
         }
     }
 
