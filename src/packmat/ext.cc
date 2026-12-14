@@ -1158,6 +1158,9 @@ int kronecker(packmat_mat  d,
               void *       data)
 {
     packmat_zero(d);
+    // the row operations below need a nonempty range of columns
+    if (b.nrows == 0 || b.ncols == 0)
+        return PACKMAT_OK;
     const Planes D(d), B(b);
     const Ops &  op = ops(D.pf);
     Poll         pl(poll, data);

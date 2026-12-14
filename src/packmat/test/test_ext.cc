@@ -948,6 +948,24 @@ void test_rank_order(const Conway & cw)
     CHECK(!packmat_field_check(X.f));
 }
 
+// Kronecker products with a factor without rows or columns, where a has
+// an entry outside GF(p)
+void test_kron_empty(const Conway & cw)
+{
+    const ExtCtx X(cw);
+    snprintf(where, sizeof(where), "EXT empty Kronecker GF(%u^%u)", X.R.p,
+             X.R.e);
+    ref::Mat A = rmat(X.R, 2, 3);
+    A.at(0, 0) = X.R.p;    // x
+    for (uint32_t r : { 0u, 2u })
+        for (uint32_t c : { 0u, 2u }) {
+            const ref::Mat B = rmat(X.R, r, c);
+            Obj            a(X, A), b(X, B), k(X, 2 * r, 3 * c);
+            CHECK(packmat_kronecker(k.v, a.v, b.v, 0, 0) == PACKMAT_OK);
+            CHECK(k.holds(X, rkron(X.R, A, B)));
+        }
+}
+
 }    // namespace
 
 void test_ext()
@@ -978,6 +996,9 @@ void test_ext()
     // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
     for (size_t t : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 })
         test_chunks(FIELDS[t]);
+
+    for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_kron_empty(FIELDS[t]);
 
     // another order of the entries: rank tables belong to the caller
     for (size_t t : { (size_t)2, (size_t)7, (size_t)9 })
