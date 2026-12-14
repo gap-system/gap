@@ -2403,12 +2403,12 @@ static CVar CompListTildeExpr(Expr expr)
     CVar                list;           // list value, result
     CVar                tilde;          // old value of tilde
 
+    // create the list value before 'tilde', which is freed first
+    list = CompListExpr1(expr);
+
     // remember the old value of '~'
     tilde = CVAR_TEMP( NewTemp( "tilde" ) );
     Emit( "%c = STATE(Tilde);\n", tilde );
-
-    // create the list value
-    list = CompListExpr1( expr );
 
     // assign the list to '~'
     Emit( "STATE(Tilde) = %c;\n", list );
@@ -2607,12 +2607,12 @@ static CVar CompRecTildeExpr(Expr expr)
     CVar                rec;            // record value, result
     CVar                tilde;          // old value of tilde
 
+    // create the record value before 'tilde', which is freed first
+    rec = CompRecExpr1(expr);
+
     // remember the old value of '~'
     tilde = CVAR_TEMP( NewTemp( "tilde" ) );
     Emit( "%c = STATE(Tilde);\n", tilde );
-
-    // create the record value
-    rec = CompRecExpr1( expr );
 
     // assign the record value to the variable '~'
     Emit( "STATE(Tilde) = %c;\n", rec );
