@@ -147,6 +147,8 @@ gap> IsMutable( mm );
 false
 gap> Is8BitMatrixRep( StripMemory( mm ) );
 true
+gap> IsIdenticalObj( StripMemory( m ), m );
+true
 
 # free group element methods
 gap> G:= FreeGroup( 2 );;
