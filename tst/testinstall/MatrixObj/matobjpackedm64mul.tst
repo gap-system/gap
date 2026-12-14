@@ -168,6 +168,19 @@ gap> s = 2 * 4 * 81 * 2 * 8 + 8 and Collected( List( [ 1 .. 3 ], i ->
 >      GcInside( QuoInt( s + SIZE_OBJ( want ), 2 ), s, want ) ) ) =
 >    [ [ [ true, 1, true ], 3 ] ];
 true
+
+# GF(p^e): two planes of the result and the scratch of a product of planes
+gap> ForAll( [ GF(8), GF(27), GF(125), GF(1331), GF(65536) ], function( R )
+>      P := RandomMatrix( IsPackedMatrixRep, R, 3000, 20 );
+>      Q := RandomMatrix( IsPackedMatrixRep, R, 20, 124 );
+>      want := P * Q;
+>      s := MulAlloc( P, Q );
+>      return s < SIZE_OBJ( want ) and
+>             Collected( List( [ 1 .. 3 ], i -> GcInside(
+>               QuoInt( s + SIZE_OBJ( want ), 2 ), s, want ) ) ) =
+>             [ [ [ true, 1, true ], 3 ] ];
+>    end );
+true
 #@fi
 
 #

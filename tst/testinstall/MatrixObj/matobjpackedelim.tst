@@ -106,6 +106,10 @@ gap> ForAll( [ GF(2), GF(3), GF(5), GF(7), GF(257), GF(65521), GF(NextPrimeInt(2
 true
 gap> CheckRing( GF(7), 2 : uniform ) and CheckRing( GF(2), 2 );
 true
+gap> ForAll( [ GF(4), GF(8), GF(9), GF(25), GF(49), GF(256), GF(1024),
+>              GF(2187), GF(15625), GF(63001), GF(65536) ],
+>        R -> CheckRing( R, 1 ) );
+true
 
 # GF(2) at the rows-per-word boundaries, square
 gap> rs := RandomSource( IsMersenneTwister, 3 );;
@@ -228,7 +232,8 @@ gap> GcInside := function( f, n, F )
 >      return [ gcs > 0, Number( l ), res ];
 >    end;;
 gap> want := [ [ true, 1, 300 ], [ true, 1, true ], [ true, 1, true ] ];;
-gap> for R in [ GF(3), GF(5), GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59) ] do
+gap> for R in [ GF(3), GF(5), GF(7), GF(2^31 - 1), GF(2^61 - 1), GF(2^64 - 59),
+>              GF(4), GF(9), GF(25), GF(121), GF(65536) ] do
 >      for i in [ 1 .. 3 ] do
 >        f := [ RankMat, DeterminantMat, InverseMutable ][i];
 >        res := GcInside( f, 300, R );

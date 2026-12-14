@@ -41,13 +41,21 @@ PackedOpsShaped := function( X, P, L )
   return IsPackedVectorRep( X ) and Unpack( X ) = L and PackedOpsClean( X );
 end;
 
-# Scalars: entries of R, and integers including large ones
+# Scalars: entries of R, and integers including large ones; over GF(p^e)
+# also FFEs of a proper subfield and the root of the Conway polynomial
 PackedOpsScalars := function( rs, R )
-  local n;
+  local n, p, res;
   n := Size( R );
-  return [ Zero( R ), One( R ), -One( R ), PackedTestEntry( rs, R ),
+  p := Characteristic( R );
+  res := [ Zero( R ), One( R ), -One( R ), PackedTestEntry( rs, R ),
            PackedTestEntry( rs, R : uniform ), 0, 1, -1, 2, n, -n - 1,
            2^70 + 5, -2^70 - 3 ];
+  if n > p then
+    Append( res, [ Z( n ), Z( p ),
+                   Z( p^Maximum( Filtered( DivisorsInt( LogInt( n, p ) ),
+                                           d -> p^d < n ) ) ) ] );
+  fi;
+  return res;
 end;
 
 # Index lists for positions 1..n: ranges with step 1 or other steps, lists,
@@ -449,26 +457,28 @@ PackedOpsVectors := function( rs, R, len )
   return true;
 end;
 
+# Units of the kind of GF(p), also for the planes of GF(p^e)
 PackedOpsDims := function( R )
-  local dims;
+  local dims, p;
   dims := [ [ 0, 0 ], [ 0, 3 ], [ 3, 0 ], [ 1, 1 ], [ 2, 3 ], [ 3, 3 ],
             [ 4, 5 ] ];
-  if Size( R ) = 2 then
+  p := Characteristic( R );
+  if p = 2 then
     # rows per word: 64/ncols up to 32 columns, one row from 33 on
     Append( dims, [ [ 5, 21 ], [ 3, 32 ], [ 3, 33 ], [ 2, 63 ], [ 2, 64 ],
                     [ 3, 65 ] ] );
   else
     Add( dims, [ 6, 11 ] );
   fi;
-  if 2 < Size( R ) and Size( R ) <= 2^32 then
+  if 2 < p and p <= 2^32 then
     # rows share words up to 4, 2 or 1 columns
     Append( dims, [ [ 9, 1 ], [ 9, 2 ], [ 9, 3 ], [ 5, 4 ], [ 3, 9 ] ] );
   fi;
-  if Size( R ) in [ 5, 7 ] then
+  if p in [ 5, 7 ] then
     # cells of 4 bits: rows share words up to 8 columns
     Append( dims, [ [ 5, 8 ], [ 2, 16 ], [ 2, 17 ], [ 2, 33 ] ] );
   fi;
-  if Size( R ) = 3 then
+  if p = 3 then
     # units of 64 cells: 3 rows a unit up to 21 columns, 2 up to 32
     Append( dims, [ [ 7, 21 ], [ 5, 22 ], [ 3, 32 ], [ 3, 33 ], [ 2, 64 ],
                     [ 3, 65 ] ] );
@@ -478,10 +488,10 @@ end;
 
 # Numbers of columns of the right factor of products
 PackedOpsProductCols := function( R )
-  if Size( R ) = 2 then
+  if Characteristic( R ) = 2 then
     # one row of the product per word, or rows of 2 or 3 words
     return [ 0, 1, 3, 33, 64, 65, 130 ];
-  elif Size( R ) in [ 5, 7 ] then
+  elif Characteristic( R ) in [ 5, 7 ] then
     return [ 0, 1, 2, 3, 4, 8, 9, 16, 17 ];
   fi;
   return [ 0, 1, 2, 3, 4, 9 ];

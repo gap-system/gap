@@ -25,25 +25,30 @@
 **  The four types of a base domain (mutable and immutable, matrix and
 **  vector) share their data, the immutable plain list
 **
-**      [ base domain, field bag, One( base domain ), Zero( base domain ) ]
+**      [ base domain, field bag, One( base domain ), Zero( base domain ),
+**        entry ]
 **
 **  so that two objects have the same base domain object iff their types
 **  have identical data. The field bag is a kernel buffer: a stamp at offset
 **  8, the core's packmat_field at offset 16, then, if the field is ranked,
-**  the inverse of its rank table. The stamp says the bag was checked in
-**  this session; bags start unchecked, and every workspace load starts a
-**  new session, so a bag is checked once before its first use.
+**  the tables FFE value -> residue and residue -> FFE value. The stamp says
+**  the bag was checked in this session; bags start unchecked, and every
+**  workspace load starts a new session, so a bag is checked once before
+**  its first use.
 **
 **  The type of the field bag has as data the immutable list of the four
 **  types, [ matrix, immutable matrix, vector, immutable vector ], made after
 **  them (HPC-GAP makes type data read-only), so that C finds the type of any
 **  result.
 **
-**  Entries are internal FFEs if One( base domain ) is one; then the rank
-**  table maps residues to FFE values (VAL_FFE), and the inverse table maps
-**  FFE values back, so that GAP's order of FFEs is the core's rank order.
-**  GF(2) needs no tables. Otherwise entries are ZmodnZObj: positional
-**  objects [ residue ] with the type of One( base domain ).
+**  Entries are internal FFEs if One( base domain ) is one; then entry is
+**  Z(q), whose field is the base field (One( base domain ) lies in the
+**  prime field), two tables map residues (for GF(p^e) the core's indices)
+**  to FFE values (VAL_FFE) and back, and the core's rank table holds GAP's
+**  order of FFEs: zero, then by the smallest field containing them, then
+**  by logarithm, which for GF(p) is the FFE value. GF(2) needs no tables.
+**  Otherwise entries are ZmodnZObj: positional objects [ residue ] with the
+**  type of One( base domain ), which entry is.
 **
 **  Every pointer into a bag, including the packmat_field, is fetched again
 **  after anything that may allocate or run GAP code.
@@ -81,15 +86,15 @@ enum {
     FIELD_OFFSET = 16,
 };
 
-// Positions in the type data. TDATA_ENTRYTYPE is the type of new entries
-// that are positional objects, fail for FFEs; the type of One( R ) may
+// Positions in the type data. TDATA_ENTRY is Z(q) for FFEs, else the type
+// of new entries, which are positional objects; the type of One( R ) may
 // carry properties of that element, such as IsOne.
 enum {
     TDATA_BASEDOMAIN = 1,
     TDATA_FIELD = 2,
     TDATA_ONE = 3,
     TDATA_ZERO = 4,
-    TDATA_ENTRYTYPE = 5,
+    TDATA_ENTRY = 5,
     TDATA_LEN = 5,
 };
 
@@ -167,15 +172,28 @@ static inline uint64_t * STAMP_OF_BAG(Obj bag)
     return (uint64_t *)((char *)ADDR_OBJ(bag) + STAMP_OFFSET);
 }
 
-// Inverse of the rank table: FFE value -> residue
+// Bytes of a table of n uint16_t, in whole words
+static size_t TableSize(uint64_t n)
+{
+    return ((size_t)n * sizeof(uint16_t) + 7) & ~(size_t)7;
+}
+
+// Bytes of the tables after a context
+static size_t InverseSize(uint64_t n, int ranked)
+{
+    return ranked ? 2 * TableSize(n) : 0;
+}
+
+// FFE value -> residue, after the context
 static inline uint16_t * INVERSE(packmat_field * f)
 {
     return (uint16_t *)((char *)f + packmat_field_size(f->kind, f->n, 1));
 }
 
-static size_t InverseSize(uint64_t n, int ranked)
+// residue -> FFE value, after INVERSE
+static inline uint16_t * VALUES(packmat_field * f)
 {
-    return ranked ? ((size_t)n * sizeof(uint16_t) + 7) & ~(size_t)7 : 0;
+    return INVERSE(f) + TableSize(f->n) / sizeof(uint16_t);
 }
 
 static void CheckField(Obj tdata);
@@ -284,12 +302,18 @@ static inline packmat_mat ViewIn(const packmat_field * f, Obj obj, BOOL mat)
                : packmat_vec_view(f, CELLS(obj), d[0]);
 }
 
-// INVERSE of the context of a field bag that FIELD has checked, from the
-// end of the bag, whose size CheckField checks
+// INVERSE and VALUES of the context of a field bag that FIELD has
+// checked, from the end of the bag, whose size CheckField checks
 static inline const uint16_t * InverseOfBag(Obj bag, uint64_t n)
 {
     return (const uint16_t *)((const char *)CONST_ADDR_OBJ(bag) +
                               SIZE_OBJ(bag) - InverseSize(n, 1));
+}
+
+static inline const uint16_t * ValuesOfBag(Obj bag, uint64_t n)
+{
+    return (const uint16_t *)((const char *)CONST_ADDR_OBJ(bag) +
+                              SIZE_OBJ(bag) - TableSize(n));
 }
 
 static void RequirePackedMat(const char * funcname, Obj M)
@@ -375,16 +399,24 @@ static BOOL RequireCompatible(const char * funcname, Obj a, Obj b)
     return (ba & PK_MAT) != 0;
 }
 
-// 1 if etype is the entry type for one: fail for an FFE, else the type of
-// new elements of one's family. Any other type, such as that of One( R )
-// with IsOne, would give entries properties they lack.
-static BOOL IsEntryType(Obj one, Obj etype)
+// 1 if entry fits one: for an FFE, an FFE of the same characteristic
+// (CheckField checks its field); else the type of new elements of one's
+// family. Any other type, such as that of One( R ) with IsOne, would give
+// entries properties they lack.
+static BOOL IsEntry(Obj one, Obj entry)
 {
     if (IS_FFE(one))
-        return etype == Fail;
+        return IS_FFE(entry) &&
+               CHAR_FF(FLD_FFE(entry)) == CHAR_FF(FLD_FFE(one));
     Obj fam = FAMILY_TYPE(TYPE_POSOBJ(one));
     return IsbComObj(fam, RNamTypeOfZmodnZObj) &&
-           ElmComObj(fam, RNamTypeOfZmodnZObj) == etype;
+           ElmComObj(fam, RNamTypeOfZmodnZObj) == entry;
+}
+
+// The field of the FFE entries of tdata
+static inline FF BaseFF(Obj tdata)
+{
+    return FLD_FFE(ELM_PLIST(tdata, TDATA_ENTRY));
 }
 
 // 1 if tdata has the shape of packed type data; CheckField does the rest
@@ -394,12 +426,12 @@ static BOOL IsTypeData(Obj tdata)
         return FALSE;
     Obj bag = ELM_PLIST(tdata, TDATA_FIELD);
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
-    Obj etype = ELM_PLIST(tdata, TDATA_ENTRYTYPE);
+    Obj entry = ELM_PLIST(tdata, TDATA_ENTRY);
     return bag && TNUM_OBJ(bag) == T_DATOBJ &&
            DoFilter(IsKernelDataObjectRepFilt, bag) == True &&
            SIZE_OBJ(bag) >= FIELD_OFFSET + sizeof(packmat_field) && one &&
-           (IS_FFE(one) || TNUM_OBJ(one) == T_POSOBJ) && etype &&
-           IsEntryType(one, etype) && ELM_PLIST(tdata, TDATA_BASEDOMAIN) &&
+           (IS_FFE(one) || TNUM_OBJ(one) == T_POSOBJ) && entry &&
+           IsEntry(one, entry) && ELM_PLIST(tdata, TDATA_BASEDOMAIN) &&
            ELM_PLIST(tdata, TDATA_ZERO);
 }
 
@@ -526,13 +558,15 @@ static Obj EntryObj(Obj tdata, uint64_t r)
 {
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
     if (IS_FFE(one)) {
-        packmat_field *  f = FIELD(tdata);
-        const uint16_t * rank = packmat_field_rank(f);
-        return NEW_FFE(FLD_FFE(one), rank ? rank[r] : (FFV)r);
+        const packmat_field * f = FIELD(tdata);
+        return NEW_FFE(
+            BaseFF(tdata),
+            f->ranked ? ValuesOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[r]
+                      : (FFV)r);
     }
     Obj res = ObjInt_UInt8(r);
     Obj x = NewBag(T_POSOBJ, 2 * sizeof(Obj));
-    SET_TYPE_POSOBJ(x, ELM_PLIST(tdata, TDATA_ENTRYTYPE));
+    SET_TYPE_POSOBJ(x, ELM_PLIST(tdata, TDATA_ENTRY));
     ADDR_OBJ(x)[1] = res;
     CHANGED_BAG(x);
 #ifdef HPCGAP
@@ -566,21 +600,61 @@ static BOOL IsEntryPosObj(Obj tdata, Obj x)
         !CONST_ADDR_OBJ(x)[1])
         return FALSE;
     Obj type = TYPE_POSOBJ(x);
-    return type == ELM_PLIST(tdata, TDATA_ENTRYTYPE) ||
+    return type == ELM_PLIST(tdata, TDATA_ENTRY) ||
            type == TYPE_POSOBJ(ELM_PLIST(tdata, TDATA_ONE));
 }
 
-// Residue of x, which must lie in the base domain. Fast paths for FFEs of
-// the base field and ZmodnZObj of its types; anything else goes through
+// Residue in *r of the internal FFE x of another field than the base
+// field ff of tdata; FALSE if x does not lie in ff. x of value v in GF(p^d)
+// lies in GF(p^e) iff it lies in GF(p^g), g = gcd(d, e), i.e. iff p^g - 1
+// divides the order of x.
+static BOOL OtherFFEResidue(Obj tdata, FF ff, Obj x, uint64_t * r)
+{
+    const FF fx = FLD_FFE(x);
+    if (CHAR_FF(fx) != CHAR_FF(ff))
+        return FALSE;
+    const FFV v = VAL_FFE(x);
+    if (v == 0) {
+        *r = 0;
+        return TRUE;
+    }
+    UInt d = DEGR_FF(fx), e = DEGR_FF(ff), g = d;
+    for (UInt t = e; t;) {
+        const UInt u = g % t;
+        g = t;
+        t = u;
+    }
+    UInt sub = 1;
+    for (UInt k = 0; k < g; k++)
+        sub *= CHAR_FF(ff);
+    const UInt l = v - 1;
+    const UInt cx = (SIZE_FF(fx) - 1) / (sub - 1);
+    if (l % cx != 0)
+        return FALSE;
+    const UInt      lq = l / cx * ((SIZE_FF(ff) - 1) / (sub - 1));
+    packmat_field * f = FIELD(tdata);
+    *r = f->ranked ? INVERSE(f)[lq + 1] : lq + 1;
+    return TRUE;
+}
+
+// Residue of x, which must lie in the base domain. Fast paths for internal
+// FFEs and ZmodnZObj of its types; anything else goes through
 // PACKMAT_EntryResidue, which may run any GAP code.
 static uint64_t EntryResidue(Obj tdata, Obj x)
 {
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
     if (IS_FFE(one)) {
-        if (IS_FFE(x) && FLD_FFE(x) == FLD_FFE(one)) {
-            packmat_field * f = FIELD(tdata);
-            const FFV       v = VAL_FFE(x);
-            return f->ranked ? INVERSE(f)[v] : v;
+        if (IS_FFE(x)) {
+            const FF ff = BaseFF(tdata);
+            if (FLD_FFE(x) == ff) {
+                packmat_field * f = FIELD(tdata);
+                const FFV       v = VAL_FFE(x);
+                return f->ranked ? INVERSE(f)[v] : v;
+            }
+            uint64_t r;
+            if (!OtherFFEResidue(tdata, ff, x, &r))
+                ErrorMayQuit("<x> must lie in the base domain", 0, 0);
+            return r;
         }
     }
     else if (IsEntryPosObj(tdata, x)) {
@@ -590,14 +664,17 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
                        ELM_PLIST(tdata, TDATA_BASEDOMAIN), x);
     if (r == Fail)
         ErrorMayQuit("<x> must lie in the base domain", 0, 0);
+    if (IS_FFE(r) && IS_FFE(one))
+        return EntryResidue(tdata, r);
     return ResidueOfInt(tdata, r);
 }
 
-// Residue of the scalar s in *r: an integer, taken mod n, or an element of
-// the base domain; FALSE for anything else. May run GAP code.
+// Residue of the scalar s in *r: an integer, taken mod the characteristic
+// n, or an element of the base domain; FALSE for anything else. May run
+// GAP code.
 static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
 {
-    const uint64_t n = FIELD(tdata)->n;
+    const uint64_t n = packmat_field_characteristic(FIELD(tdata));
     if (IS_INTOBJ(s)) {
         const Int x = INT_INTOBJ(s);
         *r = x >= 0 ? (uint64_t)x % n : n - 1 - (uint64_t)(-(x + 1)) % n;
@@ -609,8 +686,14 @@ static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
     }
 
     Obj one = ELM_PLIST(tdata, TDATA_ONE);
-    if (IS_FFE(one) ? IS_FFE(s) && FLD_FFE(s) == FLD_FFE(one)
-                    : IsEntryPosObj(tdata, s)) {
+    if (IS_FFE(one) && IS_FFE(s)) {
+        const FF ff = BaseFF(tdata);
+        if (FLD_FFE(s) != ff)
+            return OtherFFEResidue(tdata, ff, s, r);
+        *r = EntryResidue(tdata, s);
+        return TRUE;
+    }
+    if (!IS_FFE(one) && IsEntryPosObj(tdata, s)) {
         *r = EntryResidue(tdata, s);
         return TRUE;
     }
@@ -618,7 +701,8 @@ static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
                        ELM_PLIST(tdata, TDATA_BASEDOMAIN), s);
     if (x == Fail)
         return FALSE;
-    *r = ResidueOfInt(tdata, x);
+    *r = IS_FFE(x) && IS_FFE(one) ? EntryResidue(tdata, x)
+                                  : ResidueOfInt(tdata, x);
     return TRUE;
 }
 
@@ -627,8 +711,8 @@ static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
 static inline BOOL ScalarResidueFast(Obj tdata, Obj s, uint64_t * r)
 {
     if (IS_FFE(s)) {
-        Obj one = ELM_PLIST(tdata, TDATA_ONE);
-        if (IS_FFE(one) && FLD_FFE(s) == FLD_FFE(one)) {
+        Obj entry = ELM_PLIST(tdata, TDATA_ENTRY);
+        if (IS_FFE(entry) && FLD_FFE(s) == FLD_FFE(entry)) {
             const packmat_field * f = FIELD(tdata);
             const FFV             v = VAL_FFE(s);
             *r = f->ranked
@@ -655,12 +739,90 @@ static inline uint64_t ScalarResidue(const char * funcname, Obj tdata, Obj s)
 *F * * * * * * * * * * * * * *  field contexts  * * * * * * * * * * * * * * *
 */
 
+// Size of the smallest subfield of GF(q) containing the element of FFE
+// value v > 0, as LtFFE finds it
+static UInt MinimalFieldSize(UInt p, UInt q, UInt v)
+{
+    UInt m = p;
+    while ((q - 1) % (m - 1) != 0 || (v - 1) % ((q - 1) / (m - 1)) != 0)
+        m *= p;
+    return m;
+}
+
+/****************************************************************************
+**
+*F  FFEValue( <succ>, <p>, <val>, <c> )
+**
+**  The FFE value of residue c of GF(q), q = p^e, of internal FFEs whose
+**  successor table is succ, from val[c'] for c' < c: residue c of GF(p) is
+**  1 + ... + 1, and for q > p, c = sum c_k p^k is the element sum c_k
+**  Z(q)^k, so c = c_0 + Z(q) * (c div p).
+*/
+static FFV FFEValue(const FFV * succ, UInt p, const uint16_t * val, UInt c)
+{
+    if (c == 0)
+        return 0;
+    if (c < p)
+        return SUM_FFV(val[c - 1], 1, succ);
+    return SUM_FFV(PROD_FFV(2, val[c / p], succ), val[c % p], succ);
+}
+
+/****************************************************************************
+**
+*F  ConwayOf( <ff>, <inv>, <conway> )
+**
+**  The coefficients conway[k], k < e, of the Conway polynomial X^e + sum
+**  conway[k] X^k of GF(p^e), from inv, FFE value -> residue: the residue
+**  sum d_k p^k of Z(q)^e, value e + 1, gives Z(q)^e = sum d_k Z(q)^k.
+*/
+static void ConwayOf(FF ff, const uint16_t * inv, uint8_t * conway)
+{
+    const UInt p = CHAR_FF(ff), e = DEGR_FF(ff);
+    UInt       c = inv[e + 1];
+    for (UInt k = 0; k < e; k++, c /= p)
+        conway[k] = (uint8_t)((p - c % p) % p);
+}
+
+/****************************************************************************
+**
+*F  FFEOrder( <ff>, <inv>, <rank>, <check> )
+**
+**  GAP's order of the FFEs of GF(q) (LtFFE) as ranks of residues: zero,
+**  then by the smallest subfield GF(m) containing them, then by logarithm
+**  in GF(m); for GF(p) the order of the FFE values. inv maps FFE values to
+**  residues. Fills rank, or with check returns whether rank holds it.
+*/
+static BOOL FFEOrder(FF ff, const uint16_t * inv, uint16_t * rank, BOOL check)
+{
+    const UInt p = CHAR_FF(ff), q = SIZE_FF(ff);
+    UInt       next = 0;
+    for (UInt m = p; m <= q; m *= p) {
+        if ((q - 1) % (m - 1) != 0)
+            continue;
+        const UInt step = (q - 1) / (m - 1);
+        for (UInt l = 0; l < m - 1; l++) {
+            const UInt v = l * step + 1;
+            if (MinimalFieldSize(p, q, v) != m)
+                continue;
+            ++next;
+            if (!check)
+                rank[inv[v]] = (uint16_t)next;
+            else if (rank[inv[v]] != next)
+                return FALSE;
+        }
+    }
+    if (!check)
+        rank[inv[0]] = 0;
+    return next == q - 1 && rank[inv[0]] == 0;
+}
+
 /****************************************************************************
 **
 *F  FuncPACKMAT_FIELD_BAG( <self>, <n>, <one> )
 **
-**  Field bag for GF(n) if <one> is an FFE, else for Integers mod n with
-**  elements of the type of <one>; fail if no kind covers n.
+**  Field bag for GF(n) if <one> is an internal FFE of GF(n), such as Z(n),
+**  else for Integers mod n with elements of the type of <one>; fail if no
+**  kind covers n.
 */
 static Obj FuncPACKMAT_FIELD_BAG(Obj self, Obj n, Obj one)
 {
@@ -673,42 +835,62 @@ static Obj FuncPACKMAT_FIELD_BAG(Obj self, Obj n, Obj one)
     else
         return Fail;
 
-    const int kind = packmat_choose_kind(nn, 1);
-    if (kind == PACKMAT_NO_KIND)
-        return Fail;
-
-    // ranked: GF(p), p > 2, with internal FFEs
-    int ranked = 0;
+    // ranked: GF(q), q > 2, with internal FFEs
+    int kind, ranked = 0;
     FF  ff = 0;
     if (IS_FFE(one)) {
         ff = FLD_FFE(one);
-        if (CHAR_FF(ff) != nn || DEGR_FF(ff) != 1)
+        if (SIZE_FF(ff) != nn)
             ErrorMayQuit("PACKMAT_FIELD_BAG: <one> must lie in GF(<n>)", 0,
                          0);
+        kind = packmat_choose_kind(CHAR_FF(ff), DEGR_FF(ff));
         ranked = kind != PACKMAT_GF2;
     }
-    else if (TNUM_OBJ(one) != T_POSOBJ) {
-        RequireArgumentEx(SELF_NAME, one, "<one>",
-                          "must be an FFE or a ZmodnZObj");
+    else {
+        if (TNUM_OBJ(one) != T_POSOBJ)
+            RequireArgumentEx(SELF_NAME, one, "<one>",
+                              "must be an FFE or a ZmodnZObj");
+        kind = packmat_choose_kind(nn, 1);
     }
+    if (kind == PACKMAT_NO_KIND)
+        return Fail;
 
     const size_t fsize = packmat_field_size(kind, nn, ranked);
     Obj bag = NewKernelBuffer(FIELD_OFFSET + fsize + InverseSize(nn, ranked));
 
     packmat_field * f = FIELD_OF_BAG(bag);
-    packmat_field_init(f, kind, nn, ranked);
-    if (ranked) {
-        // residue r + 1 has FFE value SUM_FFV(value of r, 1)
-        uint16_t *  rank = packmat_field_rank(f);
-        uint16_t *  inv = INVERSE(f);
-        const FFV * succ = SUCC_FF(ff);
-        FFV         v = 0;
-        for (uint64_t r = 0; r < nn; r++) {
-            rank[r] = (uint16_t)v;
-            inv[v] = (uint16_t)r;
-            v = SUM_FFV(v, 1, succ);
-        }
+    if (!ranked) {
+        packmat_field_init(f, kind, nn, 0);
+        return bag;
     }
+
+    // the FFE values of the residues, from GAP's tables
+    uint16_t *  inv = (uint16_t *)((char *)f + fsize);
+    uint16_t *  val = inv + TableSize(nn) / sizeof(uint16_t);
+    const FFV * succ = SUCC_FF(ff);
+    const UInt  p = CHAR_FF(ff);
+    for (UInt c = 0; c < nn; c++)
+        val[c] = (uint16_t)FFEValue(succ, p, val, c);
+    for (UInt c = 0; c < nn; c++)
+        inv[val[c]] = (uint16_t)c;
+    if (kind == PACKMAT_EXT) {
+        uint8_t conway[16];
+        ConwayOf(ff, inv, conway);
+        if (packmat_field_init_ext(f, nn, conway) != PACKMAT_OK)
+            ErrorMayQuit("PACKMAT_FIELD_BAG: no context for GF(%d)", (Int)nn,
+                         0);
+        // the core starts its rank table by logarithm
+        const uint16_t * rank = packmat_field_rank(f);
+        for (UInt c = 0; c < nn; c++)
+            if (rank[c] != val[c])
+                ErrorMayQuit("PACKMAT_FIELD_BAG: the core's GF(%d) is not "
+                             "GAP's",
+                             (Int)nn, 0);
+    }
+    else {
+        packmat_field_init(f, kind, nn, 1);
+    }
+    FFEOrder(ff, inv, packmat_field_rank(f), FALSE);
     return bag;
 }
 
@@ -799,19 +981,32 @@ static void CheckField(Obj tdata)
         goto bad;
 
     if (IS_FFE(one)) {
-        const FF ff = FLD_FFE(one);
-        if (CHAR_FF(ff) != f->n || DEGR_FF(ff) != 1 ||
+        const FF ff = BaseFF(tdata);
+        if (SIZE_FF(ff) != f->n ||
+            (f->kind == PACKMAT_EXT) != (DEGR_FF(ff) > 1) ||
             f->ranked != (f->kind != PACKMAT_GF2))
             goto bad;
         if (f->ranked) {
-            const uint16_t * rank = packmat_field_rank(f);
+            // values from GAP's tables, their inverse, GAP's order, and for
+            // GF(p^e) GAP's Conway polynomial
             const uint16_t * inv = INVERSE(f);
+            const uint16_t * val = VALUES(f);
             const FFV *      succ = SUCC_FF(ff);
-            FFV              v = 0;
-            for (uint64_t r = 0; r < f->n; r++) {
-                if (rank[r] != v || inv[v] != r)
+            for (uint64_t c = 0; c < f->n; c++) {
+                const FFV v = FFEValue(succ, CHAR_FF(ff), val, c);
+                if (val[c] != v || inv[v] != c)
                     goto bad;
-                v = SUM_FFV(v, 1, succ);
+            }
+            if (!FFEOrder(ff, inv, packmat_field_rank(f), TRUE))
+                goto bad;
+            uint8_t conway[16], gap[16];
+            if (packmat_field_conway(f, conway) !=
+                (f->degree > 1 ? f->degree : 0))
+                goto bad;
+            if (f->degree > 1) {
+                ConwayOf(ff, inv, gap);
+                if (memcmp(conway, gap, f->degree) != 0)
+                    goto bad;
             }
         }
     }
@@ -957,7 +1152,7 @@ static void SetRowFrom(Obj dst,
         const UInt    e = dec->e;
         const UInt1 * bytes = CONST_BYTES_VEC8BIT(row);
         packmat_mat   m = view(dst);
-        if (packmat_rows_per_word(m.f, nc) > 1) {
+        if (packmat_rows_per_word(m.f, nc) > 1 || m.f->kind == PACKMAT_EXT) {
             for (uint32_t j = 0; j < nc; j++)
                 packmat_mat_set(m, i, j, dec->res[bytes[j / e]][j % e]);
             return;
@@ -1188,9 +1383,34 @@ static Obj FuncPACKMAT_UNPACK(Obj self, Obj obj)
     return list;
 }
 
+/****************************************************************************
+**
+*F  FuncPACKMAT_RESIDUES( <self>, <obj> )
+**
+**  The cells of the packed matrix or vector <obj> as integers, row by row:
+**  residues, for GF(p^e) indices sum c_k p^k with c_k the coefficient of
+**  Z(q)^k. For tests.
+*/
+static Obj FuncPACKMAT_RESIDUES(Obj self, Obj obj)
+{
+    const BOOL     mat = RequirePackedObj(SELF_NAME, obj, "<obj>");
+    const uint32_t nr = mat ? CONST_DIMS(obj)[0] : 1;
+    const uint32_t nc = mat ? CONST_DIMS(obj)[1] : CONST_DIMS(obj)[0];
+    const UInt     len = (UInt)nr * nc;
+    Obj            list = NEW_PLIST(T_PLIST, len);
+    SET_LEN_PLIST(list, len);
+    for (uint32_t i = 0; i < nr; i++)
+        for (uint32_t j = 0; j < nc; j++) {
+            Obj x = ObjInt_UInt8(packmat_mat_get(VIEW(obj, mat), i, j));
+            SET_ELM_PLIST(list, (UInt)i * nc + j + 1, x);
+            CHANGED_BAG(list);
+        }
+    return list;
+}
+
 // Residue r of cell j of row i of m, for rows read in order: rows that
 // start a word are read word by word, cell j at bit j * bits, or for GF3
-// at bit j of its unit's planes
+// at bit j of its unit's planes; EXT cell by cell
 typedef struct {
     packmat_mat      m;
     uint32_t         i;
@@ -1203,7 +1423,8 @@ static void StartRow(RowReader * rd, packmat_mat m, uint32_t i)
 {
     rd->m = m;
     rd->i = i;
-    rd->shared = packmat_rows_per_word(m.f, m.ncols) > 1;
+    rd->shared =
+        packmat_rows_per_word(m.f, m.ncols) > 1 || m.f->kind == PACKMAT_EXT;
     rd->planes = m.f->kind == PACKMAT_GF3;
     rd->w = rd->shared ? 0 : m.w + (size_t)i * packmat_stride(m.f, m.ncols);
     rd->shift = 0;
@@ -1297,15 +1518,14 @@ static Obj FuncPACKMAT_COMPRESSED(Obj self, Obj obj)
     if (!IS_FFE(ELM_PLIST(tdata, TDATA_ONE)) || q > 256)
         return Fail;
 
-    // residue -> number of the 8-bit element; the rank table holds the
-    // FFE value of each residue
+    // residue -> number of the 8-bit element, through its FFE value
     UInt1 enc[256];
     if (q > 2) {
         Obj              info = GetFieldInfo8Bit(q);
         const UInt1 *    felt = FELT_FFE_FIELDINFO_8BIT(info);
-        const uint16_t * rank = packmat_field_rank(FIELD(tdata));
+        const uint16_t * val = VALUES(FIELD(tdata));
         for (UInt r = 0; r < q; r++)
-            enc[r] = felt[rank[r]];
+            enc[r] = felt[val[r]];
     }
     if (!mat)
         return CompressedRow(obj, FALSE, 0, q, enc);
@@ -1378,6 +1598,56 @@ static packmat_mat Row0(packmat_mat m, uint64_t * w)
     return v;
 }
 
+// The first rows x cols cells of the packed matrix (or vector) obj as a
+// new kernel buffer, whose cells start at CELLS_OFFSET
+static Obj Corner(Obj obj, BOOL mat, uint32_t rows, uint32_t cols)
+{
+    const packmat_field * f = FIELD(TDATA(obj));
+    Obj                   buf =
+        NewKernelBuffer(CELLS_OFFSET + packmat_matrix_words(f, rows, cols) *
+                                           sizeof(uint64_t));
+    f = CheckedField(TDATA(obj));
+    packmat_extract_submatrix(packmat_mat_view(f, CELLS(buf), rows, cols),
+                              VIEW(obj, mat), packmat_range(0, rows),
+                              packmat_range(0, cols));
+    return buf;
+}
+
+// The first rows x cols cells of a against those of b: EXT keeps its
+// planes one after the other, so a view of fewer rows or columns is not a
+// prefix of the cells, and the corners are copied
+static int CompareCorners(
+    Obj a, BOOL amat, Obj b, BOOL bmat, uint32_t rows, uint32_t cols)
+{
+    Obj                   ca = Corner(a, amat, rows, cols);
+    Obj                   cb = Corner(b, bmat, rows, cols);
+    const packmat_field * f = CheckedField(TDATA(a));
+    return packmat_compare(packmat_mat_view(f, CELLS(ca), rows, cols),
+                           packmat_mat_view(f, CELLS(cb), rows, cols));
+}
+
+// FuncPACKMAT_LT_MAT for EXT
+static Obj LtMatExt(Obj a, Obj b)
+{
+    const uint32_t * da = CONST_DIMS(a);
+    const uint32_t * db = CONST_DIMS(b);
+    const uint32_t   ra = da[0], rb = db[0], na = da[1], nb = db[1];
+    if (ra == rb && na == nb) {
+        const packmat_mat ma = MAT_VIEW(a);
+        packmat_mat       mb = ma;
+        mb.w = CELLS(b);
+        return packmat_compare(ma, mb) < 0 ? True : False;
+    }
+    if (ra == 0 || rb == 0)
+        return ra < rb ? True : False;
+    const uint32_t rows = na == nb ? (ra < rb ? ra : rb) : 1;
+    const uint32_t cols = na < nb ? na : nb;
+    const int      c = CompareCorners(a, TRUE, b, TRUE, rows, cols);
+    if (c != 0)
+        return c < 0 ? True : False;
+    return (na == nb ? ra < rb : na < nb) ? True : False;
+}
+
 // Unpack( a ) < Unpack( b ): rows compare as lists, and the matrix with
 // fewer rows sorts first if its rows are a prefix. With different numbers
 // of columns, the first rows always differ.
@@ -1387,6 +1657,8 @@ static Obj FuncPACKMAT_LT_MAT(Obj self, Obj a, Obj b)
     RequirePackedMat(SELF_NAME, b);
     if (TDATA(a) != TDATA(b))
         ErrorMayQuit("\\<: <a> and <b> must have the same base domain", 0, 0);
+    if (FIELD(TDATA(a))->kind == PACKMAT_EXT)
+        return LtMatExt(a, b);
     packmat_mat ma = MAT_VIEW(a);
     packmat_mat mb =
         packmat_mat_view(ma.f, CELLS(b), CONST_DIMS(b)[0], CONST_DIMS(b)[1]);
@@ -1411,6 +1683,14 @@ static Obj FuncPACKMAT_LT_VEC(Obj self, Obj a, Obj b)
     RequirePackedVec(SELF_NAME, b);
     if (TDATA(a) != TDATA(b))
         ErrorMayQuit("\\<: <a> and <b> must have the same base domain", 0, 0);
+    const uint32_t la = CONST_DIMS(a)[0], lb = CONST_DIMS(b)[0];
+    if (la != lb && FIELD(TDATA(a))->kind == PACKMAT_EXT) {
+        const int c =
+            CompareCorners(a, FALSE, b, FALSE, 1, la < lb ? la : lb);
+        if (c != 0)
+            return c < 0 ? True : False;
+        return la < lb ? True : False;
+    }
     const packmat_mat va = VEC_VIEW(a);
     const packmat_mat vb = packmat_vec_view(va.f, CELLS(b), CONST_DIMS(b)[0]);
     return CompareVecs(va, vb) < 0 ? True : False;
@@ -2588,6 +2868,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_2ARGS(PACKMAT_VEC_ELM, v, pos),
     GVAR_FUNC_3ARGS(PACKMAT_SET_VEC_ELM, v, pos, x),
     GVAR_FUNC_1ARGS(PACKMAT_UNPACK, obj),
+    GVAR_FUNC_1ARGS(PACKMAT_RESIDUES, obj),
     GVAR_FUNC_1ARGS(PACKMAT_COMPRESSED, obj),
     GVAR_FUNC_2ARGS(PACKMAT_EQ_MAT, a, b),
     GVAR_FUNC_2ARGS(PACKMAT_EQ_VEC, a, b),

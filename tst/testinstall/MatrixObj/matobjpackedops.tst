@@ -43,6 +43,12 @@ gap> PackedOpsRing( Integers mod 65536, 1 );
 true
 gap> PackedOpsRing( Integers mod 2^32, 1 );
 true
+gap> ForAll( [ GF(4), GF(8), GF(9), GF(25), GF(49), GF(256), GF(1024),
+>              GF(2187), GF(15625), GF(63001), GF(65536) ],
+>            R -> PackedOpsRing( R, 1 ) );
+true
+gap> PackedOpsRing( GF(9), 2 : uniform ) and PackedOpsRing( GF(256), 2 : uniform );
+true
 
 #
 # Results are immutable iff all operands are

@@ -11,8 +11,9 @@
 #############################################################################
 #
 # Packed matrix and vector objects: all entries in one bag, for base
-# domains GF(p) and Integers mod n with n < 2^64. The kernel module
-# src/packmat.c implements them on the core in src/packmat/.
+# domains GF(p) and Integers mod n with n < 2^64, and GF(q) with q <= 2^16.
+# The kernel module src/packmat.c implements them on the core in
+# src/packmat/.
 #
 
 #############################################################################
@@ -25,7 +26,8 @@
 ##  An object <A>obj</A> in <Ref Filt="IsPackedMatrixRep"/> describes
 ##  a matrix object (see <Ref Filt="IsMatrixObj"/>) whose base domain
 ##  (see <Ref Attr="BaseDomain" Label="for a matrix object"/>) is a prime
-##  field <C>GF(</C><M>p</M><C>)</C> with <M>p &lt; 2^{64}</M>, or a residue
+##  field <C>GF(</C><M>p</M><C>)</C> with <M>p &lt; 2^{64}</M>, a finite
+##  field <C>GF(</C><M>q</M><C>)</C> with <M>q \leq 2^{16}</M>, or a residue
 ##  class ring <C>Integers mod </C><M>n</M> with <M>2 \leq n &lt; 2^{64}</M>
 ##  (see <Ref Func="ZmodnZ"/>).
 ##  Its dimensions and entries are stored in one data object, row by row.

@@ -9,10 +9,18 @@ end;
 
 # Entries are zero, one, -1 or random, so that equal prefixes are common;
 # with the option uniform, random, so that the order of FFEs by log, not
-# by residue, decides most comparisons
+# by residue, decides most comparisons. Over GF(p^e), one and -1 lie in
+# GF(p), whose FFEs the kernel converts.
 PackedTestEntry := function( rs, R )
   local n;
   n := Size( R );
+  if n > Characteristic( R ) then
+    if ValueOption( "uniform" ) = true then
+      return Random( rs, R );
+    fi;
+    return Random( rs, [ Zero( R ), Zero( R ), One( R ), -One( R ),
+                         Random( rs, R ) ] );
+  fi;
   if ValueOption( "uniform" ) = true then
     return Random( rs, 0, n - 1 ) * One( R );
   fi;
@@ -24,25 +32,27 @@ PackedTestList := function( rs, R, len )
   return List( [ 1 .. len ], j -> PackedTestEntry( rs, R ) );
 end;
 
+# Units of the kind of GF(p), also for the planes of GF(p^e)
 PackedTestDims := function( R )
-  local dims;
+  local dims, p;
   dims := [ [ 0, 0 ], [ 0, 3 ], [ 3, 0 ], [ 1, 1 ], [ 2, 3 ], [ 3, 2 ],
             [ 5, 5 ], [ 4, 7 ] ];
-  if Size( R ) = 2 then
+  p := Characteristic( R );
+  if p = 2 then
     # rows per word: 64/ncols up to 32 columns, one row from 33 on
     Append( dims, [ [ 70, 1 ], [ 9, 21 ], [ 3, 32 ], [ 3, 33 ], [ 2, 63 ],
                     [ 2, 64 ], [ 2, 65 ], [ 2, 130 ] ] );
-  elif Size( R ) <= 2^32 then
+  elif p <= 2^32 then
     # cells of 8, 16 or 32 bits: rows share words up to 4, 2 and 1
     # columns; 3 columns of 8 bits leave two cells of a word unused
     Append( dims, [ [ 9, 1 ], [ 9, 2 ], [ 9, 3 ], [ 5, 4 ], [ 3, 8 ],
                     [ 3, 9 ], [ 2, 17 ] ] );
   fi;
-  if Size( R ) in [ 5, 7 ] then
+  if p in [ 5, 7 ] then
     # cells of 4 bits: rows share words up to 8 columns
     Append( dims, [ [ 9, 5 ], [ 2, 16 ], [ 2, 32 ], [ 2, 33 ] ] );
   fi;
-  if Size( R ) = 3 then
+  if p = 3 then
     # units of 64 cells: 3 rows a unit up to 21 columns, 2 up to 32
     Append( dims, [ [ 9, 20 ], [ 7, 21 ], [ 5, 22 ], [ 5, 32 ], [ 3, 33 ],
                     [ 2, 63 ], [ 2, 64 ], [ 2, 65 ] ] );
@@ -314,7 +324,9 @@ end;
 
 # A base domain equal to R, but not identical
 PackedTestEqualCopy := function( R )
-  if IsField( R ) then
+  if IsField( R ) and Size( R ) > Characteristic( R ) then
+    return Field( Z( Size( R ) ) );
+  elif IsField( R ) then
     return Field( One( R ) );
   fi;
   return RingWithOne( One( R ) );

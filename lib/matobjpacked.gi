@@ -16,14 +16,15 @@
 # the data of the object's type; PackedRepContext holds the types.
 #
 
-# n for GF(n), n prime, or Integers mod n; else fail. A ring with one
-# inside Integers mod n contains every multiple of 1, so it is the whole
-# ring; its Size may be expensive.
+# n for GF(n), n prime or a prime power up to 2^16 (whose elements are
+# internal FFEs), or for Integers mod n; else fail. A ring with one inside
+# Integers mod n contains every multiple of 1, so it is the whole ring; its
+# Size may be expensive.
 BindGlobal( "PACKMAT_Modulus", function( R )
     local n;
     if IsFFECollection( R ) and IsField( R ) then
-      n := Characteristic( R );
-      if Size( R ) = n then
+      n := Size( R );
+      if n = Characteristic( R ) or n <= 2^16 then
         return n;
       fi;
     elif IsZmodnZObjNonprimeCollection( R ) and IsRingWithOne( R ) then
@@ -32,42 +33,52 @@ BindGlobal( "PACKMAT_Modulus", function( R )
     return fail;
   end );
 
-# The kernel's fallback for entries other than FFEs of the base field and
-# ZmodnZObj of its type, such as Z(9)^4 for GF(3)
+# The kernel's fallback for entries other than internal FFEs and ZmodnZObj
+# of the base domain's type: the residue, or over GF(q), q not prime, an
+# internal FFE of GF(q) itself, which the kernel converts
 BindGlobal( "PACKMAT_EntryResidue", function( R, x )
-    if x in R then
-      return Int( x );
+    local q;
+    if not x in R then
+      return fail;
     fi;
-    return fail;
+    q := Size( R );
+    if q = Characteristic( R ) then
+      return Int( x );
+    elif IsZero( x ) then
+      return 0;
+    fi;
+    return Z( q )^LogFFE( x, Z( q ) );
   end );
 
 InstallMethod( PackedRepContext,
   [ IsSemiring ],
   function( R )
-    local n, data, etype, tdata, efam, mfilter, vfilter, mfam, vfam, types;
+    local n, data, entry, tdata, efam, mfilter, vfilter, mfam, vfam, types;
 
     # otherwise every call would make a new context
     if not IsAttributeStoringRep( R ) then
       Error( "<R> must store its attributes" );
     fi;
 
+    # FFEs: Z(n), whose field is the base field (One( R ) lies in GF(p));
+    # else the type of new entries
     n := PACKMAT_Modulus( R );
     if n <> fail then
-      data := PACKMAT_FIELD_BAG( n, One( R ) );
+      if IsFFE( One( R ) ) and IsInternalRep( One( R ) ) then
+        entry := Z( n );
+        data := PACKMAT_FIELD_BAG( n, entry );
+      else
+        entry := FamilyObj( One( R ) )!.typeOfZmodnZObj;
+        data := PACKMAT_FIELD_BAG( n, One( R ) );
+      fi;
     fi;
     if n = fail or data = fail then
-      Error( "packed matrices need GF(p) or Integers mod n with n < 2^64 ",
-             "as base domain, not ", R );
+      Error( "packed matrices need GF(p), Integers mod n with n < 2^64 ",
+             "or GF(q) with q <= 2^16 as base domain, not ", R );
     fi;
 
-    # shared by the four types, see src/packmat.c; last the type of new
-    # entries that are not FFEs
-    if IsFFE( One( R ) ) and IsInternalRep( One( R ) ) then
-      etype := fail;
-    else
-      etype := FamilyObj( One( R ) )!.typeOfZmodnZObj;
-    fi;
-    tdata := MakeImmutable( [ R, data, One( R ), Zero( R ), etype ] );
+    # shared by the four types, see src/packmat.c
+    tdata := MakeImmutable( [ R, data, One( R ), Zero( R ), entry ] );
 
     mfilter := IsPackedMatrixRep;
     vfilter := IsPackedVectorRep;
@@ -451,16 +462,32 @@ InstallOtherMethod( NormedRowVector, [ IsPackedVectorRep ],
 InstallOtherMethod( ProductCoeffs, [ IsPackedVectorRep, IsPackedVectorRep ],
   { v, w } -> PRODUCT_COEFFS_GENERIC_LISTS( v, Length( v ), w, Length( w ) ) );
 
-# entries of GF(p); Integers mod n for composite n has no FFEs
+# The degree of the smallest field containing the entries, 1 over GF(p)
+# and without entries; Integers mod n for composite n has no FFEs
 BindGlobal( "PACKMAT_DegreeFFE", function( obj )
-    if IsZmodnZObjNonprimeCollection( BaseDomain( obj ) ) then
+    local R, l;
+    R := BaseDomain( obj );
+    if IsZmodnZObjNonprimeCollection( R ) then
       TryNextMethod();
+    elif Size( R ) = Characteristic( R ) then
+      return 1;
     fi;
-    return 1;
+    l := Unpack( obj );
+    if IsPackedMatrixRep( obj ) then
+      l := Concatenation( l );
+    fi;
+    if IsEmpty( l ) then
+      return 1;
+    fi;
+    return DegreeFFE( l );
   end );
 
-InstallOtherMethod( DegreeFFE, [ IsPackedVectorRep ], PACKMAT_DegreeFFE );
-InstallOtherMethod( DegreeFFE, [ IsPackedMatrixRep ], PACKMAT_DegreeFFE );
+# rank above the forms package's method for IsMatrixObj and IsFFECollColl,
+# which gives the degree of the base domain
+InstallOtherMethod( DegreeFFE, [ IsPackedVectorRep ],
+  {} -> RankFilter( IsFFECollColl ), PACKMAT_DegreeFFE );
+InstallOtherMethod( DegreeFFE, [ IsPackedMatrixRep ],
+  {} -> RankFilter( IsFFECollColl ), PACKMAT_DegreeFFE );
 
 
 #############################################################################

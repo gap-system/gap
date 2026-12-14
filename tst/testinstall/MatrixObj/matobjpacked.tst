@@ -59,6 +59,14 @@ true
 gap> PackedTestRing( GF(65521), 3 : uniform );
 true
 
+# GF(p^e), q <= 2^16, on e planes of the kind of GF(p); GAP orders FFEs
+# by the smallest field containing them, then by log
+gap> ForAll( [ GF(4), GF(8), GF(9), GF(25), GF(49), GF(256), GF(1024),
+>              GF(2187), GF(15625), GF(63001), GF(65536) ],
+>            R -> PackedTestRing( R, 1 ) and PackedTestRing( R, 3 : uniform )
+>                 and PackedTestGC( R, 2 ) );
+true
+
 # GF(5) and GF(7) take cells of 4 bits (PK), 16 a word: a row of 20
 # entries takes 2 words, one of 16 entries 1. Integers mod 5, a domain
 # equal to GF(5), packs alike.
@@ -318,13 +326,16 @@ Error, Vector Assignment: <pos> must be in [1..Length(<v>)] (not the integer 4\
 )
 
 #
-# Mutability: MakeImmutable switches the type
+# Mutability: MakeImmutable switches the type. GF(3) shares its family with
+# GF(9), whose packed types have the same flags, so GAP's type cache may
+# give a new type with the same data.
 #
 gap> M := NewMatrix( IsPackedMatrixRep, GF(3), 2, [ [ Z(3), Z(3) ] ] );;
 gap> N := ShallowCopy( M );;
 gap> MakeImmutable( N );
 <immutable 1x2 packed matrix over GF(3)>
-gap> IsIdenticalObj( TypeObj( N ), PackedRepContext( GF(3) ).immutableMatrix );
+gap> IsIdenticalObj( DataType( TypeObj( N ) ),
+>        DataType( PackedRepContext( GF(3) ).immutableMatrix ) );
 true
 gap> N = M and N[1,2] = Z(3);
 true
@@ -440,15 +451,15 @@ ect)
 #
 # Unsupported base domains
 #
-gap> NewMatrix( IsPackedMatrixRep, GF(4), 1, [] );
-Error, packed matrices need GF(p) or Integers mod n with n < 2^64 as base doma\
-in, not GF(2^2)
+gap> NewMatrix( IsPackedMatrixRep, GF(3^11), 1, [] );
+Error, packed matrices need GF(p), Integers mod n with n < 2^64 or GF(q) with \
+q <= 2^16 as base domain, not GF(3^11)
 gap> NewVector( IsPackedVectorRep, Integers mod 2^64, [] );
-Error, packed matrices need GF(p) or Integers mod n with n < 2^64 as base doma\
-in, not (Integers mod 18446744073709551616)
+Error, packed matrices need GF(p), Integers mod n with n < 2^64 or GF(q) with \
+q <= 2^16 as base domain, not (Integers mod 18446744073709551616)
 gap> NewZeroVector( IsPackedVectorRep, Integers, 1 );
-Error, packed matrices need GF(p) or Integers mod n with n < 2^64 as base doma\
-in, not Integers
+Error, packed matrices need GF(p), Integers mod n with n < 2^64 or GF(q) with \
+q <= 2^16 as base domain, not Integers
 
 #
 # Compressed GF(2) vectors keep stale bits beyond their length after Unbind;
