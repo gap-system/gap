@@ -578,3 +578,7 @@ DeclareGlobalFunction("SubgroupConditionAbove");
 # returns a list of all inclusion indices [a,b] where l[a] is maximal subgroup
 # of l[b].
 DeclareGlobalFunction("MinimalInclusionsGroups");
+
+# IsPerfectGroupsLibraryAvailable()
+# returns whether the PerfGrp package is loaded together with its data files.
+DeclareGlobalName("IsPerfectGroupsLibraryAvailable");

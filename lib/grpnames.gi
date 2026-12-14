@@ -2087,7 +2087,7 @@ BindGlobal( "StructureDescriptionForFiniteGroups", # for finite groups
       return SD_insertsep([StructureDescription(FrattiniSubgroup(G)),
                            StructureDescription(G/FrattiniSubgroup(G))],
                           " . ","x:.");
-    elif IsPackageMarkedForLoading("perfgrp","")
+    elif IsPerfectGroupsLibraryAvailable()
          and IsPosInt(NrPerfectGroups(Size(G))) then
       id := PerfectIdentification(G);
       return Concatenation("PerfectGroup(",String(id[1]),",",

@@ -1355,6 +1355,18 @@ end);
 
 #############################################################################
 ##
+#F  IsPerfectGroupsLibraryAvailable()
+##
+##  The PerfGrp package can be loaded without its data files, e.g. if a
+##  distribution ships them separately.
+##
+BindGlobal("IsPerfectGroupsLibraryAvailable",function()
+  return IsPackageMarkedForLoading("perfgrp","") and
+    Filename(DirectoriesPackageLibrary("perfgrp","data"),"perf0.grp")<>fail;
+end);
+
+#############################################################################
+##
 #M  RepresentativesPerfectSubgroups
 #M  RepresentativesSimpleSubgroups
 ##
