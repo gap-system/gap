@@ -178,7 +178,7 @@ inline uint32_t char_of(const packmat_field * f)
 /****************************************************************************
 **
 **  Cells of a plane's unit, by plane kind: UW words, marks with a bit set
-**  in each nonzero cell, the cell of a set bit, and cell c
+**  in each nonzero cell, the cell of a set bit, and cell c to get or put
 */
 
 struct Cells1 {    // GF2
@@ -198,6 +198,10 @@ struct Cells1 {    // GF2
     static uint64_t get(const uint64_t * u, unsigned c)
     {
         return (u[0] >> c) & 1;
+    }
+    static void put(uint64_t * u, unsigned c, uint64_t x)
+    {
+        u[0] = (u[0] & ~((uint64_t)1 << c)) | x << c;
     }
 };
 
@@ -219,6 +223,12 @@ struct Cells3 {    // GF3
     {
         return ((u[0] >> c) & 1) | (((u[1] >> c) & 1) << 1);
     }
+    static void put(uint64_t * u, unsigned c, uint64_t x)
+    {
+        const uint64_t bit = (uint64_t)1 << c;
+        u[0] = (u[0] & ~bit) | (x & 1) << c;
+        u[1] = (u[1] & ~bit) | (x >> 1) << c;
+    }
 };
 
 template <unsigned B>    // PK (4), M8 (8)
@@ -239,6 +249,10 @@ struct CellsB {
     static uint64_t get(const uint64_t * u, unsigned c)
     {
         return (u[0] >> (c * B)) & Cells<B>::MASK;
+    }
+    static void put(uint64_t * u, unsigned c, uint64_t x)
+    {
+        u[0] = (u[0] & ~(Cells<B>::MASK << (c * B))) | x << (c * B);
     }
 };
 
@@ -900,24 +914,94 @@ int kronecker(packmat_mat  d,
 **  Entries
 */
 
+namespace {
+
+// Cell (i, j) of every plane: cell c of the unit at word w
+struct CellAt {
+    size_t   w;
+    unsigned c;
+
+    CellAt(const packmat_field * pf, uint32_t ncols, uint32_t i, uint32_t j)
+    {
+        const uint32_t cpw = pf->cpw, r = layout_rpw(cpw, ncols);
+        if (r > 1) {
+            w = (size_t)(i / r) * unit_words(pf);
+            c = (i % r) * ncols + j;
+        }
+        else {
+            w = ((size_t)i * layout_stride(cpw, ncols) + j / cpw) *
+                unit_words(pf);
+            c = j % cpw;
+        }
+    }
+};
+
+template <class C>
+uint64_t
+get_cell(const uint64_t * w, size_t words, uint32_t e, uint32_t p, unsigned c)
+{
+    uint64_t x = 0;
+    for (uint32_t t = e; t-- > 0;)
+        x = x * p + C::get(w + t * words, c);
+    return x;
+}
+
+template <class C>
+void put_cell(uint64_t * w,
+              size_t     words,
+              uint32_t   e,
+              uint32_t   p,
+              unsigned   c,
+              uint64_t   x)
+{
+    for (uint32_t t = 0; t < e; t++) {
+        C::put(w + t * words, c, x % p);
+        x /= p;
+    }
+}
+
+}    // namespace
+
 uint64_t ext_mat_get(packmat_mat m, uint32_t i, uint32_t j)
 {
-    const Planes   P(m);
-    const uint32_t p = char_of(m.f);
-    uint64_t       c = 0;
-    for (uint32_t t = P.e; t-- > 0;)
-        c = c * p + packmat_mat_get(P[t], i, j);
-    return c;
+    const Planes     P(m);
+    const CellAt     a(P.pf, m.ncols, i, j);
+    const uint64_t * w = m.w + a.w;
+    switch (P.pf->kind) {
+    case PACKMAT_GF2: {
+        uint64_t x = 0;
+        for (uint32_t t = P.e; t-- > 0;)
+            x = x << 1 | Cells1::get(w + t * P.words, a.c);
+        return x;
+    }
+    case PACKMAT_GF3:
+        return get_cell<Cells3>(w, P.words, P.e, 3, a.c);
+    case PACKMAT_PK:
+        return get_cell<CellsB<4>>(w, P.words, P.e, P.pf->n, a.c);
+    default:
+        return get_cell<CellsB<8>>(w, P.words, P.e, P.pf->n, a.c);
+    }
 }
 
 void ext_mat_set(packmat_mat m, uint32_t i, uint32_t j, uint64_t x)
 {
     PACKMAT_ASSERT(x < m.f->n);
-    const Planes   P(m);
-    const uint32_t p = char_of(m.f);
-    for (uint32_t t = 0; t < P.e; t++) {
-        packmat_mat_set(P[t], i, j, x % p);
-        x /= p;
+    const Planes P(m);
+    const CellAt a(P.pf, m.ncols, i, j);
+    uint64_t *   w = m.w + a.w;
+    switch (P.pf->kind) {
+    case PACKMAT_GF2:
+        for (uint32_t t = 0; t < P.e; t++, x >>= 1)
+            Cells1::put(w + t * P.words, a.c, x & 1);
+        return;
+    case PACKMAT_GF3:
+        put_cell<Cells3>(w, P.words, P.e, 3, a.c, x);
+        return;
+    case PACKMAT_PK:
+        put_cell<CellsB<4>>(w, P.words, P.e, P.pf->n, a.c, x);
+        return;
+    default:
+        put_cell<CellsB<8>>(w, P.words, P.e, P.pf->n, a.c, x);
     }
 }
 
