@@ -409,6 +409,164 @@ gap> Unpack( A );
 
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
+<Section Label="Using Matrix and Vector Objects Efficiently">
+<Heading>Using Matrix and Vector Objects Efficiently</Heading>
+
+Code with many entry accesses <C>M[i,j]</C>
+(also <Ref Oper="MatElm"/>, <Ref Oper="SetMatElm"/>, or <C>v[j]</C>)
+is likely doing something wrong, or less efficiently than it could:
+each access is a separate operation call that dispatches on and checks
+its arguments,
+while one operation for a whole row or block works on the internal data
+of the representation.
+Setting single entries, for example to build an elementary matrix,
+is fine and usually the best way.
+Touching every entry of a row, a column or a matrix in a loop is not;
+each such loop should be one operation.
+
+<Example><![CDATA[
+gap> T:= IdentityMatrix( IsGenericMatrixRep, Rationals, 3 );;
+gap> T[1,3]:= 5;;  Unpack( T );
+[ [ 1, 0, 5 ], [ 0, 1, 0 ], [ 0, 0, 1 ] ]
+]]></Example>
+
+The following examples show a loop, the operation that replaces it,
+and that both give the same result.
+<P/>
+
+<E>Row operations instead of entry loops.</E>
+Use <Ref Oper="AddMatrixRows"/>, <Ref Oper="MultMatrixRow"/>,
+<Ref Oper="SwapMatrixRows"/> and the other operations in Section
+<Ref Sect="Basic operations for row/column reductions"/> on matrices,
+and <Ref Oper="AddVector" Label="for two vector objects"/>
+(or <Ref Oper="AddRowVector"/>),
+<Ref Oper="MultVector" Label="for a vector object"/>,
+and the arithmetic operators on vectors.
+
+<Example><![CDATA[
+gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2, 3 ], [ 4, 5, 6 ] ] );;
+gap> N:= MutableCopyMatrix( M );;
+gap> # instead of
+gap> for j in [ 1 .. NrCols( N ) ] do N[2,j]:= N[2,j] - 4 * N[1,j]; od;
+gap> # write
+gap> AddMatrixRows( M, 2, 1, -4 );
+gap> M = N;
+true
+gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+gap> w:= Vector( [ 1, 1, 1 ], v );;  u:= Vector( [ 1, 1, 1 ], v );;
+gap> # instead of
+gap> for j in [ 1 .. Length( u ) ] do u[j]:= u[j] + 2 * v[j]; od;
+gap> # write
+gap> AddVector( w, v, 2 );
+gap> w = u;
+true
+]]></Example>
+
+<E>Blocks and submatrices instead of copying entries.</E>
+<Ref Oper="ExtractSubMatrix"/> copies a block out of a matrix,
+<Ref Oper="CopySubMatrix"/> copies a block into a matrix,
+and <Ref Func="VerticalJoin" Label="for several matrices"/>,
+<Ref Func="HorizontalJoin" Label="for several matrices"/>, and
+<Ref Func="DirectSumMat" Label="for several matrices"/> build a matrix
+from blocks,
+see Section <Ref Sect="Building Matrices from Blocks"/>.
+
+<Example><![CDATA[
+gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+gap> D:= ZeroMatrix( 4, 4, A );;  D2:= ZeroMatrix( 4, 4, A );;
+gap> # instead of
+gap> for i in [ 1, 2 ] do
+>      for j in [ 1, 2 ] do
+>        D2[i+2,j+2]:= A[i,j];
+>      od;
+>    od;
+gap> # write
+gap> CopySubMatrix( A, D, [ 1, 2 ], [ 3, 4 ], [ 1, 2 ], [ 3, 4 ] );
+gap> D = D2;
+true
+gap> ExtractSubMatrix( D, [ 3, 4 ], [ 3, 4 ] ) = A;
+true
+gap> DirectSumMat( ZeroMatrix( 2, 2, A ), A ) = D;
+true
+]]></Example>
+
+<E>Construction in one call.</E>
+<C>Matrix( list, M )</C>, <C>Vector( list, v )</C>,
+<C>IdentityMatrix( n, M )</C>, <C>ZeroMatrix( m, n, M )</C>, and
+<Ref Oper="DiagonalMatrix" Label="with example matrix"/>
+create a matrix or vector with its entries,
+instead of a zero matrix or vector followed by a loop of assignments.
+
+<Example><![CDATA[
+gap> # instead of
+gap> D:= ZeroMatrix( 3, 3, A );;
+gap> for i in [ 1 .. 3 ] do D[i,i]:= i; od;
+gap> # write
+gap> DiagonalMatrix( [ 1, 2, 3 ], A ) = D;
+true
+gap> Matrix( [ [ 0, 1 ], [ 1, 0 ] ], A ) * A;
+<2x2 generic matrix over Rationals>
+]]></Example>
+
+<E>Searching.</E>
+<Ref Oper="PositionNonZero" Label="for a vector object"/> and
+<Ref Oper="PositionNonZeroInRow"/> find the first nonzero entry,
+and <Ref Prop="IsZero" Label="for vector object"/> tests a whole vector or
+matrix,
+instead of scanning the entries.
+
+<Example><![CDATA[
+gap> v:= Vector( IsPlistVectorRep, Rationals, [ 0, 0, 7, 0 ] );;
+gap> # instead of
+gap> First( [ 1 .. Length( v ) ], j -> not IsZero( v[j] ) );
+3
+gap> # write
+gap> PositionNonZero( v );
+3
+gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 0, 0, 1 ], [ 0, 0, 0 ] ] );;
+gap> PositionNonZeroInRow( M, 1 );  PositionNonZeroInRow( M, 2 ) > NrCols( M );
+3
+true
+]]></Example>
+
+<E>Unpack once.</E>
+If an algorithm needs lists,
+because it calls functions for lists or treats the entries in a way that
+no operation covers,
+call <Ref Oper="Unpack" Label="for a matrix object"/> once,
+compute with the lists,
+and convert the result back once with <C>Matrix( list, M )</C>,
+instead of accessing entries inside the loops.
+
+<Example><![CDATA[
+gap> M:= Matrix( IsGenericMatrixRep, GF(25), Z(25) * [ [ 1, 2 ], [ 3, 4 ] ] );;
+gap> L:= Unpack( M );;
+gap> F:= Matrix( List( L, r -> List( r, x -> x^5 ) ), M );;
+gap> F[2,1] = M[2,1]^5;
+true
+]]></Example>
+
+<E>Fixed base domain and representation.</E>
+Convert the inputs of an algorithm once, when it starts,
+for example with <C>Matrix( B, A )</C> to the representation and base
+domain of <C>A</C>.
+Then all later operations get operands that match,
+and none of them has to convert.
+
+<Example><![CDATA[
+gap> A:= Matrix( IsGenericMatrixRep, GF(4), [ [ Z(4), 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ] );;
+gap> gens:= [ Z(2) * [ [ 0, 1 ], [ 1, 0 ] ], Z(2) * [ [ 1, 1 ], [ 0, 1 ] ] ];;
+gap> gens:= List( gens, g -> Matrix( g, A ) );;
+gap> P:= Product( gens ) * A;;
+gap> ConstructingFilter( P );  BaseDomain( P );
+<Representation "IsGenericMatrixRep">
+GF(2^2)
+]]></Example>
+
+</Section>
+
+
+<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
 <Section Label="Categories of Vector and Matrix Objects">
 <Heading>Categories of Vector and Matrix Objects</Heading>
 
