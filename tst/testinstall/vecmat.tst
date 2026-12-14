@@ -529,6 +529,10 @@ gap> sig(mi ^ 0);
 gap> sig(Immutable(m) ^ 0);
 [ true, false, [ false, false ], true, true ]
 
+# InverseMutable of an immutable 1x1 matrix
+gap> sig(InverseMutable(ImmutableMatrix(GF(2), [[Z(2)]])));
+[ true, true, [ true ], true, true ]
+
 # scalar multiples keep the mutability of the matrix and its rows
 gap> mut := function(o)
 >   Assert(0, IsGF2MatrixRep(o) and ForAll(o, IsLockedRepresentationVector));

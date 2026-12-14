@@ -1053,15 +1053,17 @@ static Obj InverseGF2Mat(Obj mat, UInt mut)
 
     // make a structural copy of <mat> as list of GF2 vectors
     len = LEN_GF2MAT(mat);
+    BOOL mutmat = ResultMatMutable(mat, mut);
+    BOOL mutrows = ResultRowsMutable(mat, mut);
 
     // special routes for very small matrices
     if (len == 0) {
-        return CopyObj(mat, 1);
+        return ZeroGF2Mat(0, 0, mutmat, mutrows);
     }
     if (len == 1) {
         row = ELM_GF2MAT(mat, 1);
         if (CONST_BLOCKS_GF2VEC(row)[0] & 1) {
-            return CopyObj(mat, 1);
+            return IdentityGF2Mat(1, mutmat, mutrows);
         }
         else
             return Fail;
@@ -1085,11 +1087,7 @@ static Obj InverseGF2Mat(Obj mat, UInt mut)
 
     // convert list <inv> into a matrix
     ResizeBag(inv, SIZE_PLEN_GF2MAT(len));
-    if (mut == 2 || (mut == 1 && IS_MUTABLE_OBJ(mat) &&
-                     IS_MUTABLE_OBJ(ELM_GF2MAT(mat, 1))))
-        rtype = TYPE_LIST_GF2VEC_LOCKED;
-    else
-        rtype = TYPE_LIST_GF2VEC_IMM_LOCKED;
+    rtype = mutrows ? TYPE_LIST_GF2VEC_LOCKED : TYPE_LIST_GF2VEC_IMM_LOCKED;
     for (i = len; 0 < i; i--) {
         row = ELM_PLIST(inv, i);
         SET_TYPE_POSOBJ(row, rtype);
@@ -1097,9 +1095,7 @@ static Obj InverseGF2Mat(Obj mat, UInt mut)
     }
     SET_LEN_GF2MAT(inv, len);
     RetypeBag(inv, T_POSOBJ);
-    SET_TYPE_POSOBJ(inv, (mut == 2 || (mut == 1 && IS_MUTABLE_OBJ(mat)))
-                             ? TYPE_LIST_GF2MAT
-                             : TYPE_LIST_GF2MAT_IMM);
+    SET_TYPE_POSOBJ(inv, mutmat ? TYPE_LIST_GF2MAT : TYPE_LIST_GF2MAT_IMM);
     return inv;
 }
 
