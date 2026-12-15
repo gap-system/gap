@@ -1603,11 +1603,15 @@ static packmat_mat Row0(packmat_mat m, uint64_t * w)
     return v;
 }
 
-// The first rows x cols cells of the packed matrix (or vector) obj as a
-// new kernel buffer, whose cells start at CELLS_OFFSET
+// The first rows x cols cells of the packed matrix (or vector) obj: obj
+// itself if it has that shape, else a new kernel buffer whose cells start
+// at CELLS_OFFSET
 static Obj Corner(Obj obj, BOOL mat, uint32_t rows, uint32_t cols)
 {
-    const packmat_field * f = FIELD(TDATA(obj));
+    const packmat_mat v = VIEW(obj, mat);
+    if (v.nrows == rows && v.ncols == cols)
+        return obj;
+    const packmat_field * f = v.f;
     Obj                   buf =
         NewKernelBuffer(CELLS_OFFSET + packmat_matrix_words(f, rows, cols) *
                                            sizeof(uint64_t));
@@ -1620,7 +1624,8 @@ static Obj Corner(Obj obj, BOOL mat, uint32_t rows, uint32_t cols)
 
 // The first rows x cols cells of a against those of b: EXT keeps its
 // planes one after the other, so a view of fewer rows or columns is not a
-// prefix of the cells, and the corners are copied
+// prefix of the cells, and a corner smaller than its object is copied (at
+// most the size of the smaller object, or of two rows)
 static int CompareCorners(
     Obj a, BOOL amat, Obj b, BOOL bmat, uint32_t rows, uint32_t cols)
 {
