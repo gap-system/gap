@@ -16,6 +16,13 @@
 
 #include "common.h"
 
+#if defined(PACKMAT_DEBUG) && !defined(_WIN32)
+#define TEST_ASSERTIONS
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 using std::vector;
 
 namespace {
@@ -966,6 +973,39 @@ void test_kron_empty(const Conway & cw)
         }
 }
 
+#ifdef TEST_ASSERTIONS
+// true if f() fails a debug assertion, run in a child process
+template <class F>
+bool aborts(F f)
+{
+    fflush(NULL);
+    const pid_t pid = fork();
+    if (pid == 0) {
+        // the assertion's message is expected
+        if (!freopen("/dev/null", "w", stderr))
+            _exit(2);
+        f();
+        _exit(0);
+    }
+    int status = 0;
+    return pid > 0 && waitpid(pid, &status, 0) == pid &&
+           WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+}
+
+// A view of row 0 of an EXT matrix is not that row, so packmat.h does not
+// allow it as the source of a row copy
+void test_row0_view(const Conway & cw)
+{
+    const ExtCtx X(cw);
+    snprintf(where, sizeof(where), "EXT row 0 view GF(%u^%u)", X.R.p,
+             X.R.e);
+    Obj m(X, rmat(X.R, 4, 70));
+    CHECK(aborts([&]() {
+        packmat_copy_vector_to_row(m.v, 2, packmat_vec_view(X.f, m.v.w, 70));
+    }));
+}
+#endif
+
 }    // namespace
 
 void test_ext()
@@ -999,6 +1039,12 @@ void test_ext()
 
     for (size_t t = 0; t < NUM_FIELDS; t++)
         test_kron_empty(FIELDS[t]);
+
+#ifdef TEST_ASSERTIONS
+    // GF(4), GF(9), GF(25), GF(121): each plane kind
+    for (size_t t : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 })
+        test_row0_view(FIELDS[t]);
+#endif
 
     // another order of the entries: rank tables belong to the caller
     for (size_t t : { (size_t)2, (size_t)7, (size_t)9 })

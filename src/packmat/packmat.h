@@ -76,7 +76,10 @@
 **    one after the other. Plane k holds the coefficients of x^k, with x a
 **    root of the defining polynomial (packmat_field_init_ext); a cell is
 **    exchanged as its index sum c_k p^k < q. Bits and cpw of the context
-**    are those of a cell across all planes and of a plane's unit.
+**    are those of a cell across all planes and of a plane's unit. A view
+**    puts plane k after k planes of its own size, so a view of row 0 of
+**    an EXT matrix, or of a prefix of an EXT vector, is not that row or
+**    prefix.
 **  - Unused cells and bits are zero, and every cell holds a residue in
 **    0..n-1 (for GF3: no cell (1,1); for EXT: every plane as its kind).
 **    Functions expect and preserve this.
@@ -271,8 +274,9 @@ int packmat_equal(packmat_mat a, packmat_mat b);
 
 // -1, 0 or 1: a against b, lexicographically in row-major entry order,
 // entries ordered by the rank table, or as residues without one. For
-// vectors of different lengths compare views of the shorter length: a
-// nonzero result is the answer, and 0 means the shorter one sorts first.
+// vectors of different lengths compare views of the shorter length (not
+// for EXT, see Layout): a nonzero result is the answer, and 0 means the
+// shorter one sorts first.
 int packmat_compare(packmat_mat a, packmat_mat b);
 
 // 64-bit hash of (nrows, ncols, words), the same on every platform; the
@@ -395,8 +399,8 @@ void packmat_add_cols(packmat_mat m, uint32_t i, uint32_t j, uint64_t s);
 // not overlap m.
 void packmat_copy_row_to_vector(packmat_mat v, packmat_mat m, uint32_t i);
 
-// Row i of m = v; v has length m.ncols. If i > 0, v may be row 0 of m
-// (v.w == m.w).
+// Row i of m = v; v has length m.ncols. If i > 0 and m is not over EXT, v
+// may be row 0 of m (v.w == m.w).
 void packmat_copy_vector_to_row(packmat_mat m, uint32_t i, packmat_mat v);
 
 // dst = src{rows}{cols}, of dimensions rows.len x cols.len; dst need not
