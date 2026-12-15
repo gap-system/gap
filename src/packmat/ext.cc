@@ -2202,7 +2202,259 @@ int kronecker(packmat_mat  d,
     return PACKMAT_OK;
 }
 
+/****************************************************************************
+**
+**  The inverse of a small matrix on cells: the planes unpacked into an
+**  n x n array, the steps of echelon.cc's row_invert with products by
+**  log/exp, packed back. A cell holds the coefficients of an entry in
+**  fields of 1 bit (p = 2, so the cell is the index) or of 8 bits (odd p,
+**  q <= 256): a sum is an XOR, or a sum of fields reduced by p.
+*/
+
+const uint32_t CELL_INVERT_MAX = 32;
+
+inline bool cell_invert(const packmat_field * f, uint32_t n)
+{
+    return n <= CELL_INVERT_MAX && (ext_info(f).p == 2 || f->n <= 256);
+}
+
+// Cells as fields of the coefficients; TWO for p = 2
+template <bool TWO>
+struct CellArith {
+    uint32_t         p, e, q1;
+    uint64_t         P, G;    // p and bit 7 in each field
+    const uint16_t * log;
+    const uint16_t * exp;
+    const uint64_t * cell_of;    // index -> cell, odd p
+
+    CellArith(const packmat_field * f, const uint64_t * table)
+        : p(ext_info(f).p), e(f->degree), q1((uint32_t)f->n - 1), P(0), G(0),
+          log(ext_log(f)), exp(ext_exp(f)), cell_of(table)
+    {
+        for (uint32_t k = 0; k < e && !TWO; k++) {
+            P |= (uint64_t)p << (8 * k);
+            G |= (uint64_t)0x80 << (8 * k);
+        }
+    }
+
+    // fields below 2p; the sum of two cells
+    uint64_t add(uint64_t a, uint64_t b) const
+    {
+        if (TWO)
+            return a ^ b;
+        const uint64_t s = a + b;
+        const uint64_t g = (s + (G - P)) & G;
+        return s - ((g - (g >> 7)) & P);
+    }
+
+    uint32_t index(uint64_t c) const
+    {
+        if (TWO)
+            return (uint32_t)c;
+        uint32_t x = 0;
+        for (uint32_t k = e; k-- > 0;)
+            x = x * p + (uint32_t)((c >> (8 * k)) & 0xff);
+        return x;
+    }
+
+    uint64_t cell(uint32_t x) const
+    {
+        return TWO ? x : cell_of[x];
+    }
+
+    // log of -c, for c != 0: -1 = x^((q - 1) / 2) for odd p
+    uint32_t neg_log(uint64_t c) const
+    {
+        const uint32_t l = log[index(c)];
+        if (TWO)
+            return l;
+        const uint32_t h = l + q1 / 2;
+        return h >= q1 ? h - q1 : h;
+    }
+};
+
+// Cell (i, j) of the planes of m, by plane kind C: digits in fields of
+// FB bits
+template <class C, unsigned FB>
+struct PlaneCells {
+    const Planes & P;
+    uint32_t       rpw, stride, cpw, n;
+
+    explicit PlaneCells(const Planes & M)
+        : P(M), rpw(layout_rpw(M.pf->cpw, M.m.ncols)),
+          stride(layout_stride(M.pf->cpw, M.m.ncols)), cpw(M.pf->cpw),
+          n(M.m.ncols)
+    {
+    }
+
+    // the unit and the cell in it
+    void at(uint32_t i, uint32_t j, size_t & u, unsigned & c) const
+    {
+        if (rpw > 1) {
+            u = i / rpw;
+            c = (i % rpw) * n + j;
+        }
+        else {
+            u = (size_t)i * stride + j / cpw;
+            c = j % cpw;
+        }
+        u *= C::UW;
+    }
+
+    uint64_t get(uint32_t i, uint32_t j) const
+    {
+        size_t   u;
+        unsigned c;
+        at(i, j, u, c);
+        uint64_t x = 0;
+        for (uint32_t a = 0; a < P.e; a++)
+            x |= C::get(P.m.w + a * P.words + u, c) << (FB * a);
+        return x;
+    }
+
+    // into zero cells
+    void put(uint32_t i, uint32_t j, uint64_t x) const
+    {
+        size_t   u;
+        unsigned c;
+        at(i, j, u, c);
+        const uint64_t mask = ((uint64_t)1 << FB) - 1;
+        for (uint32_t a = 0; a < P.e; a++)
+            C::put(P.m.w + a * P.words + u, c, (x >> (FB * a)) & mask);
+    }
+};
+
+template <class C, bool TWO>
+int invert_cells(packmat_mat  m,
+                 uint32_t *   perm,
+                 void *       scratch,
+                 packmat_poll poll,
+                 void *       data)
+{
+    const uint32_t n = m.nrows;
+    const unsigned FB = TWO ? 1 : 8;
+    const Planes   M(m);
+    uint64_t *     c = static_cast<uint64_t *>(scratch);
+    uint64_t *     table = c + (size_t)n * n;
+    const ExtArith ar(m.f);
+    if (!TWO) {
+        for (uint32_t x = 0; x <= ar.q1; x++) {
+            uint32_t d[EXT_MAX_DEGREE];
+            ar.digits(x, d);
+            uint64_t y = 0;
+            for (uint32_t k = 0; k < ar.e; k++)
+                y |= (uint64_t)d[k] << (8 * k);
+            table[x] = y;
+        }
+    }
+    const CellArith<TWO>    A(m.f, table);
+    const PlaneCells<C, FB> pc(M);
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < n; j++)
+            c[(size_t)i * n + j] = pc.get(i, j);
+
+    const uint64_t words = 1 + (uint64_t)n * m.f->bits / 64;
+    Poll           pl(poll, data);
+    uint32_t       nz[CELL_INVERT_MAX], plog[CELL_INVERT_MAX];
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t i = k;
+        while (i < n && c[(size_t)i * n + k] == 0)
+            i++;
+        if (pl.tick(1 + n - k))
+            return PACKMAT_INTERRUPTED;
+        if (i == n)
+            return PACKMAT_SINGULAR;
+        perm[k] = i;
+        uint64_t * rk = c + (size_t)k * n;
+        if (i != k) {
+            uint64_t * ri = c + (size_t)i * n;
+            for (uint32_t j = 0; j < n; j++) {
+                const uint64_t t = ri[j];
+                ri[j] = rk[j];
+                rk[j] = t;
+            }
+        }
+
+        // row k times the inverse of its pivot, whose place takes 1; the
+        // logs of its nonzero cells
+        const uint32_t li = ar.q1 - A.log[A.index(rk[k])];
+        rk[k] = A.cell(1);
+        uint32_t nn = 0;
+        for (uint32_t j = 0; j < n; j++) {
+            if (rk[j] == 0)
+                continue;
+            uint32_t l = A.log[A.index(rk[j])] + li;
+            l = l >= ar.q1 ? l - ar.q1 : l;
+            rk[j] = A.cell(A.exp[l]);
+            nz[nn] = j;
+            plog[nn++] = l;
+        }
+
+        // row r -= y row k, with y taken out of column k first
+        for (uint32_t r = 0; r < n; r++) {
+            uint64_t * rr = c + (size_t)r * n;
+            if (r == k || rr[k] == 0)
+                continue;
+            const uint32_t ly = A.neg_log(rr[k]);
+            rr[k] = 0;
+            for (uint32_t t = 0; t < nn; t++) {
+                uint32_t l = plog[t] + ly;
+                l = l >= ar.q1 ? l - ar.q1 : l;
+                rr[nz[t]] = A.add(rr[nz[t]], A.cell(A.exp[l]));
+            }
+            if (pl.tick(words))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+
+    // column swaps of the row swaps, in reverse order
+    for (uint32_t k = n; k-- > 0;) {
+        if (perm[k] == k)
+            continue;
+        for (uint32_t r = 0; r < n; r++) {
+            uint64_t *     rr = c + (size_t)r * n;
+            const uint64_t t = rr[k];
+            rr[k] = rr[perm[k]];
+            rr[perm[k]] = t;
+        }
+    }
+    packmat_zero(m);
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < n; j++)
+            if (c[(size_t)i * n + j])
+                pc.put(i, j, c[(size_t)i * n + j]);
+    return PACKMAT_OK;
+}
+
 }    // namespace
+
+size_t ext_invert_scratch(const packmat_field * f, uint32_t n)
+{
+    if (!cell_invert(f, n))
+        return 0;
+    return ((size_t)n * n + (ext_info(f).p == 2 ? 0 : f->n)) *
+           sizeof(uint64_t);
+}
+
+int ext_invert(packmat_mat  m,
+               uint32_t *   perm,
+               void *       scratch,
+               packmat_poll poll,
+               void *       data)
+{
+    if (!cell_invert(m.f, m.nrows))
+        return ext_row_invert(m, perm, scratch, poll, data);
+    switch (ext_plane(m.f)->kind) {
+    case PACKMAT_GF2:
+        return invert_cells<Cells1, true>(m, perm, scratch, poll, data);
+    case PACKMAT_GF3:
+        return invert_cells<Cells3, false>(m, perm, scratch, poll, data);
+    case PACKMAT_PK:
+        return invert_cells<CellsB<4>, false>(m, perm, scratch, poll, data);
+    default:
+        return invert_cells<CellsB<8>, false>(m, perm, scratch, poll, data);
+    }
+}
 
 /****************************************************************************
 **
@@ -2342,7 +2594,7 @@ const Ops ext_ops = { add,
                       kronecker,
                       generic_echelon_scratch,
                       ext_echelon,
-                      generic_invert_scratch,
+                      ext_invert_scratch,
                       ext_invert,
                       0 };
 

@@ -165,7 +165,11 @@ struct ExtScalars {
 
 // echelon.cc: elimination row by row with ExtScalars
 Echelon ext_echelon;
-Invert  ext_invert;
+Invert  ext_row_invert;
+
+// ext.cc: small matrices on cells, else ext_row_invert
+InvertScratch ext_invert_scratch;
+Invert        ext_invert;
 
 }    // namespace packmat
 

@@ -1057,6 +1057,33 @@ void test_row0_view(const Conway & cw)
 
 }    // namespace
 
+// The inverse on cells (n <= 32) and by rows (n = 33), of invertible
+// and of singular matrices
+void test_inverse_switch(const Conway & cw)
+{
+    const ExtCtx  X(cw);
+    const RefGF & R = X.R;
+    for (uint32_t n : { 31u, 32u, 33u }) {
+        snprintf(where, sizeof(where), "EXT inverse GF(%u^%u): %u", R.p, R.e,
+                 n);
+        for (int singular = 0; singular < 2; singular++) {
+            ref::Mat A = rmat(R, n, n);
+            if (singular)
+                for (uint32_t j = 0; j < n; j++)
+                    A.at(n - 1, j) = A.at(0, j);
+            Obj            a(X, A), inv(X, n, n);
+            Scratch        si(packmat_inverse_scratch(X.f, n));
+            const REchelon E = recholon(R, A, true);
+            const int      st = packmat_inverse(inv.v, a.v, si.data(), 0, 0);
+            CHECK(st == (E.det ? PACKMAT_OK : PACKMAT_SINGULAR));
+            CHECK(si.ok() && packmat_check_invariants(inv.v));
+            CHECK(a.holds(X, A));
+            if (E.det)
+                CHECK(inv.holds(X, E.t));
+        }
+    }
+}
+
 // v * M on all planes at once over more than one block of columns of its
 // sums: GF(16), GF(256), GF(2^16)
 void test_vec_mul_blocks()
@@ -1104,6 +1131,8 @@ void test_ext()
             ext_shape(X, 64, 64);
         }
     }
+    for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_inverse_switch(FIELDS[t]);
     test_vec_mul_blocks();
 
     // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
