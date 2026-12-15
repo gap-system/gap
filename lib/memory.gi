@@ -74,7 +74,12 @@ InstallMethod( StripMemory,
 
 InstallMethod( StripMemory,
   [ "IsList" ],
-  l -> List( l, StripMemory ) );
+  function( l )
+    if IsBound( l[1] ) and IsObjWithMemory( l[1] ) then
+      return List( l, StripMemory );
+    fi;
+    return l;
+  end );
 
 InstallMethod( StripMemory,
   "fallback for all objects",

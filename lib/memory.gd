@@ -294,14 +294,16 @@ DeclareGlobalFunction( "MethodsForObjWithMemory" );
 ##  <Oper Name="StripMemory" Arg='obj'/>
 ##
 ##  <Description>
-##  For a list <A>obj</A>, <Ref Oper="StripMemory"/> returns a new list
-##  of the <Ref Oper="StripMemory"/> results for the entries of <A>obj</A>.
+##  If <A>obj</A> is in the filter <Ref Filt="IsObjWithMemory"/>,
+##  <Ref Oper="StripMemory"/> returns the underlying object without memory.
 ##  <P/>
-##  If <A>obj</A> is not a list and in the filter
-##  <Ref Filt="IsObjWithMemory"/>, <Ref Oper="StripMemory"/> returns the
-##  underlying object without memory.
+##  If <A>obj</A> is a list whose first entry is in
+##  <Ref Filt="IsObjWithMemory"/>, <Ref Oper="StripMemory"/> returns a new
+##  list of the <Ref Oper="StripMemory"/> results for the entries of
+##  <A>obj</A>.
 ##  <P/>
-##  Otherwise <A>obj</A> is returned.
+##  Otherwise <A>obj</A> itself is returned; in particular, a list without
+##  memory, such as a matrix, is not copied.
 ##  <P/>
 ##  <Example><![CDATA[
 ##  gap> seeds:= [ (1,2,3), (1,2) ];;
