@@ -1057,6 +1057,28 @@ void test_row0_view(const Conway & cw)
 
 }    // namespace
 
+// v * M on all planes at once over more than one block of columns of its
+// sums: GF(16), GF(256), GF(2^16)
+void test_vec_mul_blocks()
+{
+    const struct {
+        size_t   t;
+        uint32_t k, n;
+    } cases[] = { { 3, 3, 4700 }, { 8, 5, 2200 }, { 13, 4, 1100 } };
+    for (const auto & c : cases) {
+        const ExtCtx  X(FIELDS[c.t]);
+        const RefGF & R = X.R;
+        snprintf(where, sizeof(where), "EXT v * M blocks GF(%u^%u): %u x %u",
+                 R.p, R.e, c.k, c.n);
+        const ref::Mat V = rmat(R, 1, c.k), M = rmat(R, c.k, c.n);
+        Obj            v(X, V), m(X, M), w(X, 1, c.n);
+        Scratch        s(packmat_mul_scratch(X.f, 1, c.k, c.n));
+        CHECK(packmat_vec_mul_mat(w.v, v.v, m.v, s.data(), 0, 0) ==
+              PACKMAT_OK);
+        CHECK(s.ok() && w.holds(X, rprod(R, V, M)));
+    }
+}
+
 void test_ext()
 {
     test_contexts();
@@ -1082,6 +1104,7 @@ void test_ext()
             ext_shape(X, 64, 64);
         }
     }
+    test_vec_mul_blocks();
 
     // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
     for (size_t t : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 })

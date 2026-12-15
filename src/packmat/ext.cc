@@ -1304,14 +1304,25 @@ size_t add_bytes(size_t a, size_t b)
     return a > SIZE_MAX - b ? SIZE_MAX : a + b;
 }
 
+// v * M on all planes at once, for an n-column M: GF2, GF3 and PK planes
+// if rows of M share units; else GF2 planes with e >= 4, the others are
+// faster by products of planes
+inline bool vec_mul_fused(const packmat_field * f, uint32_t n)
+{
+    const packmat_field * pf = ext_plane(f);
+    if (pf->kind == PACKMAT_M8)
+        return false;
+    return n <= pf->cpw / 2 || (pf->kind == PACKMAT_GF2 && f->degree >= 4);
+}
+
 // Two planes of the result, a product and a sum, then the scratch of a
-// product of planes
+// product of planes; none for v * M on all planes at once
 size_t
 mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
 {
-    if (m == 0 || k == 0 || n == 0)
-        return 0;
     const packmat_field * pf = ext_plane(f);
+    if (m == 0 || k == 0 || n == 0 || (m == 1 && vec_mul_fused(f, n)))
+        return 0;
     return add_bytes(words_bytes(2 * field_words(pf, m, n)),
                      ops(pf).mul_scratch(pf, m, k, n));
 }
@@ -1370,6 +1381,264 @@ int sum_products(const packmat_field * f,
     return PACKMAT_OK;
 }
 
+/****************************************************************************
+**
+**  v * M on all planes at once, for GF2, GF3 and PK planes: v M = sum_t
+**  x^t T_t, where T_t sums c_b(v_i) times plane a of row i of M over the
+**  rows i and a + b = t, c_b(v_i) the coefficient of x^b in v_i. The T_t
+**  with t >= e are then reduced by the polynomial. By blocks of columns,
+**  the T_t on the stack. V gives a plane kind's units of UW words, its
+**  cells of B bits in a plane word, and adds multiples of words.
+*/
+
+struct VGf2 {
+    static const unsigned UW = 1, B = 1;
+    explicit VGf2(const packmat_field *)
+    {
+    }
+    static uint32_t cell(const uint64_t * u, unsigned c)
+    {
+        return (u[0] >> c) & 1;
+    }
+    static uint64_t marks(const uint64_t * u)
+    {
+        return u[0];
+    }
+    // a += c b over `words` words; c is 1
+    void
+    addmul(uint64_t * a, const uint64_t * b, size_t words, uint32_t) const
+    {
+        for (size_t k = 0; k < words; k++)
+            a[k] ^= b[k];
+    }
+};
+
+struct VGf3 {
+    static const unsigned UW = 2, B = 1;
+    explicit VGf3(const packmat_field *)
+    {
+    }
+    static uint32_t cell(const uint64_t * u, unsigned c)
+    {
+        return ((u[0] >> c) & 1) | (((u[1] >> c) & 1) << 1);
+    }
+    static uint64_t marks(const uint64_t * u)
+    {
+        return u[0] | u[1];
+    }
+    // c = 2 = -1 swaps the planes of b
+    void
+    addmul(uint64_t * a, const uint64_t * b, size_t words, uint32_t c) const
+    {
+        const size_t s = c >> 1;
+        for (size_t k = 0; k < words; k += 2)
+            Gf3::add(a[k], a[k + 1], a[k], a[k + 1], b[k + s], b[k + 1 - s]);
+    }
+};
+
+struct VPk {
+    static const unsigned UW = 1, B = 4;
+    packmat_field         f;
+    Pk::Scalar            sc[8];
+    explicit VPk(const packmat_field * pf) : f(*pf)
+    {
+        for (uint32_t c = 0; c < f.n; c++)
+            sc[c] = Pk::scalar(f, c);
+    }
+    static uint32_t cell(const uint64_t * u, unsigned c)
+    {
+        return (u[0] >> (4 * c)) & 15;
+    }
+    static uint64_t marks(const uint64_t * u)
+    {
+        return Cells<4>::nonzero_marks(u[0]);
+    }
+    // the multiple's case outside the loop
+    void
+    addmul(uint64_t * a, const uint64_t * b, size_t words, uint32_t c) const
+    {
+        const Pk::Scalar & x = sc[c];
+        const uint64_t     P = Pk::ps(f);
+        if (x.how == Pk::ONE) {
+            for (size_t k = 0; k < words; k++)
+                a[k] = Pk::reduce(a[k] + b[k], P);
+        }
+        else if (x.how == Pk::MINUS_ONE) {
+            for (size_t k = 0; k < words; k++)
+                a[k] = Pk::reduce(a[k] + (P - b[k]), P);
+        }
+        else if (x.minus) {
+            for (size_t k = 0; k < words; k++)
+                a[k] = Pk::reduce(a[k] + (P - Pk::times(b[k], x.t, P)), P);
+        }
+        else {
+            for (size_t k = 0; k < words; k++)
+                a[k] = Pk::reduce(a[k] + Pk::times(b[k], x.t, P), P);
+        }
+    }
+};
+
+// Words of the T_t of a block
+const size_t ACC_WORDS = 512;
+
+template <class V>
+int vec_mul_planes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+{
+    const Planes    D(d), A(v), M(m);
+    const uint32_t  e = D.e, n = m.ncols, k = m.nrows;
+    const ExtInfo & xi = ext_info(d.f);
+    const V         op(D.pf);
+    const unsigned  UW = V::UW;
+    const uint32_t  cpw = D.pf->cpw, rpw = layout_rpw(cpw, n);
+    // units of a row of M, of d and of a block; a lane of rows that share
+    // a unit
+    const size_t   ru = rpw > 1 ? 1 : layout_stride(cpw, n);
+    const uint64_t lane = rpw > 1 ? bit_range(0, n * V::B) : ~(uint64_t)0;
+    const uint32_t T = 2 * e - 1;
+    const size_t   bu = ACC_WORDS / (T * UW);
+    PACKMAT_ASSERT(bu > 0);
+    // acc holds T_t at t w; for each b, the T_(a+b), a < e, are the e w
+    // words from b w on, and row i's planes are copied to rb alike
+    uint64_t acc[ACC_WORDS], rb[ACC_WORDS];
+    for (size_t u0 = 0; u0 < ru; u0 += bu) {
+        const size_t nu = ru - u0 < bu ? ru - u0 : bu, w = nu * UW;
+        memset(acc, 0, T * w * sizeof(uint64_t));
+        // the nonzero v_i by units of v's cells
+        for (uint64_t i0 = 0, vu = 0; i0 < k; i0 += cpw, vu++) {
+            const uint64_t * vw = A.m.w + vu * UW;
+            uint64_t         nz = 0;
+            for (uint32_t b = 0; b < e; b++)
+                nz |= V::marks(vw + b * A.words);
+            while (nz) {
+                const unsigned c = ctz64(nz) / V::B;
+                nz &= nz - 1;
+                const uint64_t i = i0 + c;
+                if (rpw > 1) {
+                    const uint64_t * u = M.m.w + (size_t)(i / rpw) * UW;
+                    const unsigned   sh = (unsigned)(i % rpw) * n * V::B;
+                    for (uint32_t a = 0; a < e; a++)
+                        for (unsigned h = 0; h < UW; h++)
+                            rb[a * UW + h] =
+                                (u[a * M.words + h] >> sh) & lane;
+                }
+                else {
+                    const uint64_t * u = M.m.w + (i * ru + u0) * UW;
+                    for (uint32_t a = 0; a < e; a++)
+                        memcpy(rb + a * w, u + a * M.words,
+                               w * sizeof(uint64_t));
+                }
+                for (uint32_t b = 0; b < e; b++) {
+                    const uint32_t cb = V::cell(vw + b * A.words, c);
+                    if (cb)
+                        op.addmul(acc + b * w, rb, e * w, cb);
+                }
+                if (pl.tick(1 + (uint64_t)e * w))
+                    return PACKMAT_INTERRUPTED;
+            }
+        }
+        // x^e = -sum conway[j] x^j
+        for (uint32_t t = T; t-- > e;)
+            for (uint32_t j = 0; j < e; j++)
+                if (xi.conway[j])
+                    op.addmul(acc + (t - e + j) * w, acc + t * w, w,
+                              xi.p - xi.conway[j]);
+        for (uint32_t a = 0; a < e; a++)
+            memcpy(D.m.w + a * D.words + u0 * UW, acc + a * w,
+                   w * sizeof(uint64_t));
+        if (pl.tick((uint64_t)T * w))
+            return PACKMAT_INTERRUPTED;
+    }
+    return PACKMAT_OK;
+}
+
+// Rows of M in one unit each (n <= cpw / 2), E = e or 0 for any e: the
+// T_t in registers
+template <class V, unsigned E>
+int vec_mul_shared(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+{
+    const Planes    D(d), A(v), M(m);
+    const uint32_t  e = E ? E : D.e, n = m.ncols, k = m.nrows;
+    const ExtInfo & xi = ext_info(d.f);
+    const V         op(D.pf);
+    const unsigned  UW = V::UW;
+    const uint32_t  cpw = D.pf->cpw, rpw = layout_rpw(cpw, n);
+    const uint64_t  lane = bit_range(0, n * V::B);
+    const uint32_t  T = 2 * e - 1;
+    uint64_t        acc[2 * (E ? E : EXT_MAX_DEGREE)][UW];
+    for (uint32_t t = 0; t < T; t++)
+        for (unsigned h = 0; h < UW; h++)
+            acc[t][h] = 0;
+    for (uint64_t i0 = 0, vu = 0; i0 < k; i0 += cpw, vu++) {
+        const uint64_t * vw = A.m.w + vu * UW;
+        uint64_t         nz = 0;
+        for (uint32_t b = 0; b < e; b++)
+            nz |= V::marks(vw + b * A.words);
+        while (nz) {
+            const unsigned c = ctz64(nz) / V::B;
+            nz &= nz - 1;
+            const uint64_t   i = i0 + c;
+            const uint64_t * u = M.m.w + (size_t)(i / rpw) * UW;
+            const unsigned   sh = (unsigned)(i % rpw) * n * V::B;
+            uint64_t         r[E ? E : EXT_MAX_DEGREE][UW];
+            for (uint32_t a = 0; a < e; a++)
+                for (unsigned h = 0; h < UW; h++)
+                    r[a][h] = (u[a * M.words + h] >> sh) & lane;
+            for (uint32_t b = 0; b < e; b++) {
+                const uint32_t cb = V::cell(vw + b * A.words, c);
+                if (cb == 0)
+                    continue;
+                for (uint32_t a = 0; a < e; a++)
+                    op.addmul(acc[a + b], r[a], UW, cb);
+            }
+            if (pl.tick(1 + (uint64_t)e * UW))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+    // x^e = -sum conway[j] x^j
+    for (uint32_t t = T; t-- > e;)
+        for (uint32_t j = 0; j < e; j++)
+            if (xi.conway[j])
+                op.addmul(acc[t - e + j], acc[t], UW, xi.p - xi.conway[j]);
+    for (uint32_t a = 0; a < e; a++)
+        for (unsigned h = 0; h < UW; h++)
+            D.m.w[a * D.words + h] = acc[a][h];
+    return PACKMAT_OK;
+}
+
+// Wide rows only on GF2 planes (vec_mul_fused)
+template <class V>
+int vec_mul_by(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+{
+    if (m.ncols > ext_plane(d.f)->cpw / 2) {
+        PACKMAT_ASSERT(ext_plane(d.f)->kind == PACKMAT_GF2);
+        return vec_mul_planes<V>(d, v, m, pl);
+    }
+    switch (d.f->degree) {
+    case 2:
+        return vec_mul_shared<V, 2>(d, v, m, pl);
+    case 3:
+        return vec_mul_shared<V, 3>(d, v, m, pl);
+    case 4:
+        return vec_mul_shared<V, 4>(d, v, m, pl);
+    case 8:
+        return vec_mul_shared<V, 8>(d, v, m, pl);
+    default:
+        return vec_mul_shared<V, 0>(d, v, m, pl);
+    }
+}
+
+int vec_mul(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+{
+    switch (ext_plane(d.f)->kind) {
+    case PACKMAT_GF2:
+        return vec_mul_by<VGf2>(d, v, m, pl);
+    case PACKMAT_GF3:
+        return vec_mul_by<VGf3>(d, v, m, pl);
+    default:
+        return vec_mul_by<VPk>(d, v, m, pl);
+    }
+}
+
 int product(packmat_mat  d,
             packmat_mat  a,
             packmat_mat  b,
@@ -1380,6 +1649,10 @@ int product(packmat_mat  d,
     packmat_zero(d);
     if (a.nrows == 0 || a.ncols == 0 || b.ncols == 0)
         return PACKMAT_OK;
+    if (a.nrows == 1 && vec_mul_fused(d.f, b.ncols)) {
+        Poll pl(poll, data);
+        return vec_mul(d, a, b, pl);
+    }
     const Planes D(d), A(a), B(b);
     const Ops &  op = ops(D.pf);
     bool         nza[EXT_MAX_DEGREE], nzb[EXT_MAX_DEGREE];
@@ -1412,6 +1685,370 @@ uint64_t gcd(uint64_t a, uint64_t b)
     return a;
 }
 
+/****************************************************************************
+**
+**  M * v on GF2 planes: d_i = sum_a x^a (row i of plane a) . v, where the
+**  dot product of a row of GF(2) with v is the sum of some v_j, an index
+**  of e bits. Rows that share a unit: tables of the sums of 4 consecutive
+**  v_j, a lookup per 4 cells of a plane row, and Horner's rule over a.
+**  Wider rows bit-sliced: the 2e - 1 parities of the ANDs of plane a of a
+**  row with plane b of v, summed over a + b, then the reduction. The bits
+**  of d gather in words of 64 rows.
+*/
+
+// Index c times x, for p = 2: the polynomial's low terms if bit e - 1 of
+// c falls off
+struct MulX2 {
+    uint32_t top, mask, low;
+    explicit MulX2(const ExtInfo & x)
+        : top(x.e - 1), mask((1u << x.e) - 1), low(0)
+    {
+        for (uint32_t j = 0; j < x.e; j++)
+            low |= (uint32_t)x.conway[j] << j;
+    }
+    uint32_t operator()(uint32_t c) const
+    {
+        return ((c << 1) & mask) ^ ((0 - (c >> top)) & low);
+    }
+};
+
+// Row i's bits r of d into the words dw of 64 rows, stored at the 64th
+// row and the last; E = e or 0 for any e
+template <unsigned E>
+struct RowBits {
+    const Planes & D;
+    uint32_t       e;
+    uint64_t       dw[E ? E : EXT_MAX_DEGREE];
+
+    explicit RowBits(const Planes & P) : D(P), e(E ? E : P.e)
+    {
+        for (uint32_t b = 0; b < e; b++)
+            dw[b] = 0;
+    }
+
+    void put(uint64_t i, uint32_t r, uint64_t rows)
+    {
+        for (uint32_t b = 0; b < e; b++)
+            dw[b] |= (uint64_t)((r >> b) & 1) << (i % 64);
+        if (i % 64 != 63 && i + 1 != rows)
+            return;
+        for (uint32_t b = 0; b < e; b++) {
+            D.m.w[b * D.words + i / 64] = dw[b];
+            dw[b] = 0;
+        }
+    }
+};
+
+// The v_j as indices, j < k <= 32: for e <= 8 by transposing bytes of the
+// planes
+template <unsigned E>
+void cell_indices(const Planes & V, uint32_t k, uint32_t * vj)
+{
+    const uint32_t e = E ? E : V.e;
+    if (e <= 8) {
+        for (uint32_t j0 = 0; j0 < k; j0 += 8) {
+            uint64_t x = 0;
+            for (uint32_t b = 0; b < e; b++)
+                x |= ((V.m.w[b * V.words] >> j0) & 0xff) << (8 * b);
+            x = transpose8(x);
+            for (uint32_t j = 0; j < 8; j++)
+                vj[j0 + j] = (uint32_t)(x >> (8 * j)) & 0xff;
+        }
+        return;
+    }
+    for (uint32_t j = 0; j < k; j++) {
+        uint32_t c = 0;
+        for (uint32_t b = 0; b < e; b++)
+            c |= (uint32_t)((V.m.w[b * V.words] >> j) & 1) << b;
+        vj[j] = c;
+    }
+}
+
+// Rows of at most 32 cells, E = e or 0 for any e: per row the lanes of
+// all planes, then per 4 cells a lookup for each plane
+template <unsigned E>
+int mat_mul_vec_shared(const Planes & D,
+                       const Planes & M,
+                       const Planes & V,
+                       Poll &         pl)
+{
+    const uint32_t e = E ? E : D.e, k = M.m.ncols;
+    const uint64_t nr = M.m.nrows;
+    const MulX2    mulx(ext_info(D.m.f));
+    // the tables of the sums of the v_j, 4c <= j < 4c + 4; v_j = 0 for
+    // j >= k
+    uint32_t vj[32] = { 0 };
+    cell_indices<E>(V, k, vj);
+    const uint32_t C = (k + 3) / 4;
+    uint32_t       t[8][16];
+    for (uint32_t c = 0; c < C; c++) {
+        const uint32_t * x = vj + 4 * c;
+        uint32_t *       y = t[c];
+        y[0] = 0;
+        y[1] = x[0];
+        y[2] = x[1];
+        y[3] = x[0] ^ x[1];
+        for (unsigned m = 0; m < 4; m++)
+            y[4 + m] = x[2] ^ y[m];
+        for (unsigned m = 0; m < 8; m++)
+            y[8 + m] = x[3] ^ y[m];
+    }
+    const uint32_t rpw = layout_rpw(64, k);
+    const uint64_t lane = bit_range(0, k);
+    RowBits<E>     out(D);
+    // e <= 8: the indices of 8 rows as bytes, transposed into plane bits
+    uint64_t rows8 = 0;
+    uint64_t i = 0;
+    for (size_t u = 0; i < nr; u++) {
+        uint64_t w[E ? E : EXT_MAX_DEGREE];
+        for (uint32_t a = 0; a < e; a++)
+            w[a] = M.m.w[a * M.words + u];
+        for (uint32_t l = 0; l < rpw && i < nr; l++, i++) {
+            uint64_t x[E ? E : EXT_MAX_DEGREE];
+            uint32_t s[E ? E : EXT_MAX_DEGREE];
+            for (uint32_t a = 0; a < e; a++) {
+                x[a] = (w[a] >> (l * k)) & lane;
+                s[a] = 0;
+            }
+            for (uint32_t c = 0; c < C; c++)
+                for (uint32_t a = 0; a < e; a++)
+                    s[a] ^= t[c][(x[a] >> (4 * c)) & 15];
+            uint32_t r = s[e - 1];
+            for (uint32_t a = e - 1; a-- > 0;)
+                r = mulx(r) ^ s[a];
+            if (E == 0 || E > 8) {
+                out.put(i, r, nr);
+            }
+            else {
+                rows8 |= (uint64_t)r << (8 * (i % 8));
+                if (i % 8 == 7 || i + 1 == nr) {
+                    const uint64_t y = transpose8(rows8);
+                    for (uint32_t a = 0; a < e; a++)
+                        D.m.w[a * D.words + i / 64] |= ((y >> (8 * a)) & 0xff)
+                                                       << (i / 8 % 8 * 8);
+                    rows8 = 0;
+                }
+            }
+            if (pl.tick(1 + e))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+    return PACKMAT_OK;
+}
+
+// Rows of more than 32 cells, E = e or 0 for any e
+template <unsigned E>
+int mat_mul_vec_sliced(const Planes & D,
+                       const Planes & M,
+                       const Planes & V,
+                       Poll &         pl)
+{
+    const uint32_t e = E ? E : D.e, T = 2 * e - 1;
+    const uint64_t nr = M.m.nrows;
+    const size_t   sw = layout_stride(64, M.m.ncols);
+    const ExtArith ar(D.m.f);
+    // the index of x^t
+    uint32_t xt[2 * EXT_MAX_DEGREE];
+    for (uint32_t t = 0; t < T; t++)
+        xt[t] = t < e ? 1u << t : (uint32_t)ar.exp[t];
+    RowBits<E> out(D);
+    for (uint64_t i = 0; i < nr; i++) {
+        const uint64_t * row = M.m.w + i * sw;
+        uint64_t         acc[2 * (E ? E : EXT_MAX_DEGREE)];
+        for (uint32_t t = 0; t < T; t++)
+            acc[t] = 0;
+        for (size_t w = 0; w < sw; w++) {
+            uint64_t vb[E ? E : EXT_MAX_DEGREE], ra[E ? E : EXT_MAX_DEGREE];
+            for (uint32_t b = 0; b < e; b++)
+                vb[b] = V.m.w[b * V.words + w];
+            for (uint32_t a = 0; a < e; a++)
+                ra[a] = row[a * M.words + w];
+            for (uint32_t a = 0; a < e; a++)
+                for (uint32_t b = 0; b < e; b++)
+                    acc[a + b] ^= ra[a] & vb[b];
+        }
+        uint32_t r = 0;
+        for (uint32_t t = 0; t < T; t++)
+            r ^= (0 - (uint32_t)(popcount64(acc[t]) & 1)) & xt[t];
+        out.put(i, r, nr);
+        if (pl.tick(1 + (uint64_t)e * sw))
+            return PACKMAT_INTERRUPTED;
+    }
+    return PACKMAT_OK;
+}
+
+int mat_mul_vec_gf2(packmat_mat d, packmat_mat m, packmat_mat v, Poll & pl)
+{
+    const Planes D(d), M(m), V(v);
+    if (m.ncols <= 32) {
+        switch (D.e) {
+        case 2:
+            return mat_mul_vec_shared<2>(D, M, V, pl);
+        case 3:
+            return mat_mul_vec_shared<3>(D, M, V, pl);
+        case 4:
+            return mat_mul_vec_shared<4>(D, M, V, pl);
+        case 8:
+            return mat_mul_vec_shared<8>(D, M, V, pl);
+        default:
+            return mat_mul_vec_shared<0>(D, M, V, pl);
+        }
+    }
+    switch (D.e) {
+    case 2:
+        return mat_mul_vec_sliced<2>(D, M, V, pl);
+    case 3:
+        return mat_mul_vec_sliced<3>(D, M, V, pl);
+    case 4:
+        return mat_mul_vec_sliced<4>(D, M, V, pl);
+    case 8:
+        return mat_mul_vec_sliced<8>(D, M, V, pl);
+    default:
+        return mat_mul_vec_sliced<0>(D, M, V, pl);
+    }
+}
+
+/****************************************************************************
+**
+**  M * v on GF3 and PK planes whose rows share units: row i of d is
+**  sum_t x^t s_t, s_t the sum of the dot products of plane a of row i with
+**  plane b of v over a + b = t, as integers; then the digits mod p, and the
+**  reduction of the t >= e by the polynomial.
+*/
+
+// The digits mod p of x^t-coefficients s_t < 2^16, t < 2e - 1, reduced
+// into d[0..e); E = e or 0 for any e
+template <unsigned E>
+inline void reduce_digits(const ExtInfo & xi, uint32_t * s, uint32_t * d)
+{
+    const uint32_t e = E ? E : xi.e, p = xi.p, mu = xi.mu;
+    for (uint32_t t = 2 * e - 1; t-- > 0;) {
+        // c / p is c * mu >> 32 for c < 2^16
+        s[t] -= (uint32_t)(((uint64_t)s[t] * mu) >> 32) * p;
+        if (t < e || s[t] == 0)
+            continue;
+        // x^t = x^(t - e) (-sum conway[j] x^j)
+        for (uint32_t j = 0; j < e; j++)
+            s[t - e + j] += (p - xi.conway[j]) * s[t];
+    }
+    for (uint32_t k = 0; k < e; k++)
+        d[k] = s[k];
+}
+
+template <unsigned E>
+int mat_mul_vec_gf3(const Planes & D,
+                    const Planes & M,
+                    const Planes & V,
+                    Poll &         pl)
+{
+    const ExtInfo & xi = ext_info(D.m.f);
+    const uint32_t  e = E ? E : D.e, k = M.m.ncols;
+    const uint64_t  nr = M.m.nrows;
+    const uint32_t  rpw = layout_rpw(64, k);
+    const uint64_t  lane = bit_range(0, k);
+    uint64_t        v0[EXT_MAX_DEGREE], vn[EXT_MAX_DEGREE];
+    for (uint32_t b = 0; b < e; b++) {
+        v0[b] = V.m.w[b * V.words];
+        vn[b] = v0[b] | V.m.w[b * V.words + 1];
+    }
+    uint64_t i = 0;
+    for (size_t u = 0; i < nr; u++) {
+        for (uint32_t l = 0; l < rpw && i < nr; l++, i++) {
+            uint64_t r0[EXT_MAX_DEGREE], rn[EXT_MAX_DEGREE];
+            for (uint32_t a = 0; a < e; a++) {
+                const uint64_t * w = M.m.w + a * M.words + 2 * u;
+                r0[a] = (w[0] >> (l * k)) & lane;
+                rn[a] = r0[a] | ((w[1] >> (l * k)) & lane);
+            }
+            uint32_t s[2 * (E ? E : EXT_MAX_DEGREE)];
+            for (uint32_t t = 0; t + 1 < 2 * e; t++)
+                s[t] = 0;
+            for (uint32_t a = 0; a < e; a++)
+                for (uint32_t b = 0; b < e; b++) {
+                    const uint64_t nz = rn[a] & vn[b];
+                    s[a + b] +=
+                        popcount64(nz) + popcount64(nz & (r0[a] ^ v0[b]));
+                }
+            uint32_t dg[EXT_MAX_DEGREE];
+            reduce_digits<E>(xi, s, dg);
+            uint64_t * dw = D.m.w + 2 * (i / 64);
+            for (uint32_t c = 0; c < e; c++) {
+                dw[c * D.words] |= (uint64_t)(dg[c] & 1) << (i % 64);
+                dw[c * D.words + 1] |= (uint64_t)(dg[c] >> 1) << (i % 64);
+            }
+            if (pl.tick(1 + e))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+    return PACKMAT_OK;
+}
+
+// Dot products of rows of at most 8 cells of 4 bits with a vector: their
+// even and odd cells as bytes, times those of the vector in reversed byte
+// order, sum to byte 3, as no byte of a product passes 4 * 36 < 256
+struct SwarDot {
+    uint64_t ev, od;
+
+    static uint64_t reversed(uint64_t x)
+    {
+        return (x & 0xff) << 24 | (x & 0xff00) << 8 | (x >> 8 & 0xff00) |
+               x >> 24;
+    }
+
+    SwarDot() : ev(0), od(0)
+    {
+    }
+
+    explicit SwarDot(uint64_t v)
+        : ev(reversed(v & 0x0f0f0f0f)), od(reversed(v >> 4 & 0x0f0f0f0f))
+    {
+    }
+
+    uint32_t operator()(uint64_t x) const
+    {
+        return (uint32_t)(((x & 0x0f0f0f0f) * ev >> 24 & 0xff) +
+                          ((x >> 4 & 0x0f0f0f0f) * od >> 24 & 0xff));
+    }
+};
+
+template <unsigned E>
+int mat_mul_vec_pk(const Planes & D,
+                   const Planes & M,
+                   const Planes & V,
+                   Poll &         pl)
+{
+    const ExtInfo & xi = ext_info(D.m.f);
+    const uint32_t  e = E ? E : D.e, k = M.m.ncols;
+    const uint64_t  nr = M.m.nrows;
+    const uint32_t  rpw = layout_rpw(16, k);
+    const uint64_t  lane = bit_range(0, 4 * k);
+    SwarDot         vd[EXT_MAX_DEGREE];
+    for (uint32_t b = 0; b < e; b++)
+        vd[b] = SwarDot(V.m.w[b * V.words]);
+    uint64_t i = 0;
+    for (size_t u = 0; i < nr; u++) {
+        for (uint32_t l = 0; l < rpw && i < nr; l++, i++) {
+            uint64_t r[EXT_MAX_DEGREE];
+            for (uint32_t a = 0; a < e; a++)
+                r[a] = (M.m.w[a * M.words + u] >> (4 * l * k)) & lane;
+            uint32_t s[2 * (E ? E : EXT_MAX_DEGREE)];
+            for (uint32_t t = 0; t + 1 < 2 * e; t++)
+                s[t] = 0;
+            for (uint32_t a = 0; a < e; a++)
+                for (uint32_t b = 0; b < e; b++)
+                    s[a + b] += vd[b](r[a]);
+            uint32_t dg[EXT_MAX_DEGREE];
+            reduce_digits<E>(xi, s, dg);
+            for (uint32_t c = 0; c < e; c++)
+                D.m.w[c * D.words + i / 16] |= (uint64_t)dg[c]
+                                               << (4 * (i % 16));
+            if (pl.tick(1 + e))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+    return PACKMAT_OK;
+}
+
 // Units of the plane buffers of a chunk of m * v
 const uint32_t CHUNK_UNITS = 32;
 
@@ -1426,6 +2063,22 @@ int mat_mul_vec(packmat_mat  d,
     packmat_zero(d);
     if (m.nrows == 0 || m.ncols == 0)
         return PACKMAT_OK;
+    const packmat_field * pk = ext_plane(d.f);
+    if (pk->kind == PACKMAT_GF2 ||
+        ((pk->kind == PACKMAT_GF3 || pk->kind == PACKMAT_PK) &&
+         m.ncols <= pk->cpw / 2)) {
+        Poll pl(poll, data);
+        if (pl.tick(d.f->degree * (uint64_t)(d.ncols + 63) / 64))
+            return PACKMAT_INTERRUPTED;
+        if (pk->kind == PACKMAT_GF2)
+            return mat_mul_vec_gf2(d, m, v, pl);
+        const Planes D(d), M(m), V(v);
+        if (pk->kind == PACKMAT_GF3)
+            return D.e == 2 ? mat_mul_vec_gf3<2>(D, M, V, pl)
+                            : mat_mul_vec_gf3<0>(D, M, V, pl);
+        return D.e == 2 ? mat_mul_vec_pk<2>(D, M, V, pl)
+                        : mat_mul_vec_pk<0>(D, M, V, pl);
+    }
     const Planes          D(d), M(m), V(v);
     const packmat_field * pf = D.pf;
     const Ops &           op = ops(pf);
