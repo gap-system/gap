@@ -1,4 +1,7 @@
 rec(
   bar := 1,
   foo := 42 )
+rec(
+  bar := 1,
+  foo := 42 )
 42

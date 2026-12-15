@@ -1,6 +1,6 @@
 /* C file produced by GAC */
 #include "compiled.h"
-#define FILE_CRC  "92236069"
+#define FILE_CRC  "-97902513"
 
 /* global variables used in handlers */
 static GVar G_PushOptions;
@@ -13,6 +13,8 @@ static GVar G_ValueOption;
 static Obj  GF_ValueOption;
 static GVar G_recName;
 static Obj  GF_recName;
+static GVar G_recNameVar;
+static Obj  GF_recNameVar;
 static GVar G_optName;
 static Obj  GF_optName;
 static GVar G_runtest;
@@ -23,7 +25,7 @@ static Obj  GF_Display;
 static RNam R_bar;
 
 /* information for the functions */
-static Obj  NameFunc[6];
+static Obj  NameFunc[7];
 static Obj FileName;
 
 /* handler for function 2 */
@@ -80,6 +82,31 @@ static Obj  HdlrFunc3 (
 
 /* handler for function 4 */
 static Obj  HdlrFunc4 (
+ Obj  self,
+ Obj  a_name )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* return rec(
+     (name) := 42,
+    bar := 1 ); */
+ t_1 = NEW_PREC( 2 );
+ t_2 = (Obj)RNamObj( a_name );
+ AssPRec( t_1, (UInt)t_2, INTOBJ_INT(42) );
+ t_2 = (Obj)R_bar;
+ AssPRec( t_1, (UInt)t_2, INTOBJ_INT(1) );
+ SortPRecRNam( t_1 );
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return t_1;
+}
+
+/* handler for function 5 */
+static Obj  HdlrFunc5 (
  Obj  self )
 {
  Obj t_1 = 0;
@@ -110,13 +137,14 @@ static Obj  HdlrFunc4 (
  return t_1;
 }
 
-/* handler for function 5 */
-static Obj  HdlrFunc5 (
+/* handler for function 6 */
+static Obj  HdlrFunc6 (
  Obj  self )
 {
  Obj t_1 = 0;
  Obj t_2 = 0;
  Obj t_3 = 0;
+ Obj t_4 = 0;
  Bag oldFrame;
  
  /* allocate new stack frame */
@@ -130,6 +158,24 @@ static Obj  HdlrFunc5 (
  }
  else {
   t_2 = DoOperation2Args( CallFuncListOper, t_3, NewPlistFromArgs( ) );
+ }
+ CHECK_FUNC_RESULT( t_2 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* Display( recNameVar( "foo" ) ); */
+ t_1 = GF_Display;
+ t_3 = GF_recNameVar;
+ t_4 = MakeString( "foo" );
+ if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
+  t_2 = CALL_1ARGS( t_3, t_4 );
+ }
+ else {
+  t_2 = DoOperation2Args( CallFuncListOper, t_3, NewPlistFromArgs( t_4 ) );
  }
  CHECK_FUNC_RESULT( t_2 );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -198,28 +244,43 @@ static Obj  HdlrFunc1 (
  SET_BODY_FUNC(t_1, t_2);
  AssGVar( G_recName, t_1 );
  
- /* optName := function (  )
-      return readFoo(  :  ("foo") := 42 );
+ /* recNameVar := function ( name )
+      return rec(
+           (name) := 42,
+          bar := 1 );
   end; */
- t_1 = NewFunction( NameFunc[4], 0, 0, HdlrFunc4 );
+ t_1 = NewFunction( NameFunc[4], 1, NewPlistFromArgs(MakeImmString("name")), HdlrFunc4 );
  SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
  t_2 = NewFunctionBody();
  SET_STARTLINE_BODY(t_2, 4);
  SET_ENDLINE_BODY(t_2, 4);
  SET_FILENAME_BODY(t_2, FileName);
  SET_BODY_FUNC(t_1, t_2);
- AssGVar( G_optName, t_1 );
+ AssGVar( G_recNameVar, t_1 );
  
- /* runtest := function (  )
-      Display( recName(  ) );
-      Display( optName(  ) );
-      return;
+ /* optName := function (  )
+      return readFoo(  :  ("foo") := 42 );
   end; */
  t_1 = NewFunction( NameFunc[5], 0, 0, HdlrFunc5 );
  SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
  t_2 = NewFunctionBody();
- SET_STARTLINE_BODY(t_2, 6);
- SET_ENDLINE_BODY(t_2, 9);
+ SET_STARTLINE_BODY(t_2, 5);
+ SET_ENDLINE_BODY(t_2, 5);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_optName, t_1 );
+ 
+ /* runtest := function (  )
+      Display( recName(  ) );
+      Display( recNameVar( "foo" ) );
+      Display( optName(  ) );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[6], 0, 0, HdlrFunc6 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 7);
+ SET_ENDLINE_BODY(t_2, 11);
  SET_FILENAME_BODY(t_2, FileName);
  SET_BODY_FUNC(t_1, t_2);
  AssGVar( G_runtest, t_1 );
@@ -239,6 +300,7 @@ static Int PostRestore ( StructInitInfo * module )
  G_readFoo = GVarName( "readFoo" );
  G_ValueOption = GVarName( "ValueOption" );
  G_recName = GVarName( "recName" );
+ G_recNameVar = GVarName( "recNameVar" );
  G_optName = GVarName( "optName" );
  G_runtest = GVarName( "runtest" );
  G_Display = GVarName( "Display" );
@@ -252,6 +314,7 @@ static Int PostRestore ( StructInitInfo * module )
  NameFunc[3] = 0;
  NameFunc[4] = 0;
  NameFunc[5] = 0;
+ NameFunc[6] = 0;
  
  return 0;
  
@@ -268,6 +331,7 @@ static Int InitKernel ( StructInitInfo * module )
  InitFopyGVar( "readFoo", &GF_readFoo );
  InitFopyGVar( "ValueOption", &GF_ValueOption );
  InitFopyGVar( "recName", &GF_recName );
+ InitFopyGVar( "recNameVar", &GF_recNameVar );
  InitFopyGVar( "optName", &GF_optName );
  InitFopyGVar( "Display", &GF_Display );
  
@@ -283,6 +347,8 @@ static Int InitKernel ( StructInitInfo * module )
  InitGlobalBag( &(NameFunc[4]), "rnam.g:NameFunc[4]("FILE_CRC")" );
  InitHandlerFunc( HdlrFunc5, "rnam.g:HdlrFunc5("FILE_CRC")" );
  InitGlobalBag( &(NameFunc[5]), "rnam.g:NameFunc[5]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc6, "rnam.g:HdlrFunc6("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[6]), "rnam.g:NameFunc[6]("FILE_CRC")" );
  
  return 0;
  
@@ -314,7 +380,7 @@ static Int InitLibrary ( StructInitInfo * module )
 static StructInitInfo module = {
  .type        = MODULE_DYNAMIC,
  .name        = "rnam.g",
- .crc         = 92236069,
+ .crc         = -97902513,
  .initKernel  = InitKernel,
  .initLibrary = InitLibrary,
  .postRestore = PostRestore,
