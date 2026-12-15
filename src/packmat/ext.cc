@@ -1532,12 +1532,16 @@ int vec_mul_planes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
                         memcpy(rb + a * w, u + a * M.words,
                                w * sizeof(uint64_t));
                 }
+                // the copy, and a pass over e w words per coefficient
+                uint64_t ops = (uint64_t)e * w;
                 for (uint32_t b = 0; b < e; b++) {
                     const uint32_t cb = V::cell(vw + b * A.words, c);
-                    if (cb)
-                        op.addmul(acc + b * w, rb, e * w, cb);
+                    if (cb == 0)
+                        continue;
+                    op.addmul(acc + b * w, rb, e * w, cb);
+                    ops += (uint64_t)e * w;
                 }
-                if (pl.tick(1 + (uint64_t)e * w))
+                if (pl.tick(ops))
                     return PACKMAT_INTERRUPTED;
             }
         }
@@ -1588,14 +1592,17 @@ int vec_mul_shared(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
             for (uint32_t a = 0; a < e; a++)
                 for (unsigned h = 0; h < UW; h++)
                     r[a][h] = (u[a * M.words + h] >> sh) & lane;
+            // the lanes, and e units per coefficient
+            uint64_t ops = (uint64_t)e * UW;
             for (uint32_t b = 0; b < e; b++) {
                 const uint32_t cb = V::cell(vw + b * A.words, c);
                 if (cb == 0)
                     continue;
                 for (uint32_t a = 0; a < e; a++)
                     op.addmul(acc[a + b], r[a], UW, cb);
+                ops += (uint64_t)e * UW;
             }
-            if (pl.tick(1 + (uint64_t)e * UW))
+            if (pl.tick(ops))
                 return PACKMAT_INTERRUPTED;
         }
     }
@@ -1834,7 +1841,8 @@ int mat_mul_vec_shared(const Planes & D,
                     rows8 = 0;
                 }
             }
-            if (pl.tick(1 + e))
+            // the lanes and a lookup per 4 cells of each
+            if (pl.tick((uint64_t)e * (1 + C)))
                 return PACKMAT_INTERRUPTED;
         }
     }
@@ -1876,7 +1884,8 @@ int mat_mul_vec_sliced(const Planes & D,
         for (uint32_t t = 0; t < T; t++)
             r ^= (0 - (uint32_t)(popcount64(acc[t]) & 1)) & xt[t];
         out.put(i, r, nr);
-        if (pl.tick(1 + (uint64_t)e * sw))
+        // each word of the row's e planes ANDed with e planes of v
+        if (pl.tick((uint64_t)e * e * sw))
             return PACKMAT_INTERRUPTED;
     }
     return PACKMAT_OK;
@@ -1981,7 +1990,8 @@ int mat_mul_vec_gf3(const Planes & D,
                 dw[c * D.words] |= (uint64_t)(dg[c] & 1) << (i % 64);
                 dw[c * D.words + 1] |= (uint64_t)(dg[c] >> 1) << (i % 64);
             }
-            if (pl.tick(1 + e))
+            // the lanes and e^2 dot products of units
+            if (pl.tick((uint64_t)e * (1 + e)))
                 return PACKMAT_INTERRUPTED;
         }
     }
@@ -2047,7 +2057,8 @@ int mat_mul_vec_pk(const Planes & D,
             for (uint32_t c = 0; c < e; c++)
                 D.m.w[c * D.words + i / 16] |= (uint64_t)dg[c]
                                                << (4 * (i % 16));
-            if (pl.tick(1 + e))
+            // the lanes and e^2 dot products of words
+            if (pl.tick((uint64_t)e * (1 + e)))
                 return PACKMAT_INTERRUPTED;
         }
     }
@@ -2073,7 +2084,7 @@ int mat_mul_vec(packmat_mat  d,
         ((pk->kind == PACKMAT_GF3 || pk->kind == PACKMAT_PK) &&
          m.ncols <= pk->cpw / 2)) {
         Poll pl(poll, data);
-        if (pl.tick(d.f->degree * (uint64_t)(d.ncols + 63) / 64))
+        if (pl.tick(d.f->degree * (((uint64_t)d.ncols + 63) / 64)))
             return PACKMAT_INTERRUPTED;
         if (pk->kind == PACKMAT_GF2)
             return mat_mul_vec_gf2(d, m, v, pl);
