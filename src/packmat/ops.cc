@@ -186,9 +186,9 @@ void packmat_copy_row_to_vector(packmat_mat v, packmat_mat m, uint32_t i)
 void packmat_copy_vector_to_row(packmat_mat m, uint32_t i, packmat_mat v)
 {
     PACKMAT_ASSERT(v.f == m.f && v.nrows == 1 && v.ncols == m.ncols);
-    PACKMAT_ASSERT(i < m.nrows &&
-                   (v.w == m.w ? i > 0 && m.f->kind != PACKMAT_EXT
-                               : disjoint(v, m)));
+    PACKMAT_ASSERT(
+        i < m.nrows &&
+        (v.w == m.w ? i > 0 && m.f->kind != PACKMAT_EXT : disjoint(v, m)));
     ops(m.f).copy_row(m, i, v, 0);
 }
 

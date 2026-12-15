@@ -997,8 +997,7 @@ bool aborts(F f)
 void test_row0_view(const Conway & cw)
 {
     const ExtCtx X(cw);
-    snprintf(where, sizeof(where), "EXT row 0 view GF(%u^%u)", X.R.p,
-             X.R.e);
+    snprintf(where, sizeof(where), "EXT row 0 view GF(%u^%u)", X.R.p, X.R.e);
     Obj m(X, rmat(X.R, 4, 70));
     CHECK(aborts([&]() {
         packmat_copy_vector_to_row(m.v, 2, packmat_vec_view(X.f, m.v.w, 70));
