@@ -1066,6 +1066,10 @@ InstallMethod( ExtractSubMatrix, "for an 8bit matrix, and two lists",
   [Is8BitMatrixRep and IsMatrix, IsList, IsList],
   function( m, rows, cols )
     local mm;
+    # only plain lists and ranges select compressed rows
+    if not IsPlistRep(cols) and not IsRangeRep(cols) then
+        cols := PlainListCopy(cols);
+    fi;
     mm := m{rows}{cols};
     if Length(mm) > 0 and Length(cols) > 0 then
         CONV_MAT8BIT(mm, Q_VEC8BIT(m![2]));

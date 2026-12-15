@@ -1,4 +1,4 @@
-#@local m, z, zm, mz, mm, mx, r, mut, ok;
+#@local m, z, zm, mz, mm, mx, r, mut, ok, enum;
 gap> START_TEST("mat8bit.tst");
 
 ##
@@ -703,6 +703,15 @@ gap> List([m, mm, mx], x -> mut(0 * Z(3) * x));
 gap> List([m, mm, mx], x -> Z(3) * x = List(x, v -> Z(3) * v));
 [ true, true, true ]
 gap> r := Z(81) * mm;; [IsPlistRep(r), r = List(mm, v -> Z(81) * v)];
+[ true, true ]
+gap> List([One(Z(3^20)), Zero(Z(3^20))],
+>   s -> [Is8BitMatrixRep(s * m), Is8BitMatrixRep(m * s)]);
+[ [ true, true ], [ true, true ] ]
+gap> enum := n -> EnumeratorByFunctions(CollectionsFamily(FamilyObj(1)),
+>   rec(ElementNumber := {e, i} -> i, NumberElement := {e, x} -> x,
+>       Length := e -> n));;
+gap> r := ExtractSubMatrix(m, enum(2), enum(1));;
+gap> [Is8BitMatrixRep(r), r = m{[1, 2]}{[1]}];
 [ true, true ]
 gap> List([m, mm, mx], x -> mut(-x));
 [ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]

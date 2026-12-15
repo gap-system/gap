@@ -1046,10 +1046,25 @@ InstallMethod( \*,
 InstallMethod( \*,
     "for GF2 element and GF2 matrix",
     IsElmsCollColls,
-    [ IsFFE,
+    [ IsFFE and IsInternalRep,
       IsMatrix and IsListDefault and IsGF2MatrixRep ],
     0,
     PROD_FFE_GF2MAT );
+
+InstallMethod( \*,
+    "for FFE and GF2 matrix",
+    IsElmsCollColls,
+    [ IsFFE, IsMatrix and IsListDefault and IsGF2MatrixRep ],
+    function( s, m )
+    if IsInternalRep( s ) then
+        TryNextMethod();
+    fi;
+    s := AsInternalFFE( s );
+    if s = fail then
+        TryNextMethod();
+    fi;
+    return s * m;
+end );
 
 #############################################################################
 ##
@@ -1059,9 +1074,24 @@ InstallMethod( \*,
     "for GF2 matrix and GF2 element",
     IsCollCollsElms,
         [       IsMatrix and IsListDefault and IsGF2MatrixRep,
-                IsFFE ],
+                IsFFE and IsInternalRep ],
     0,
     PROD_GF2MAT_FFE );
+
+InstallMethod( \*,
+    "for GF2 matrix and FFE",
+    IsCollCollsElms,
+    [ IsMatrix and IsListDefault and IsGF2MatrixRep, IsFFE ],
+    function( m, s )
+    if IsInternalRep( s ) then
+        TryNextMethod();
+    fi;
+    s := AsInternalFFE( s );
+    if s = fail then
+        TryNextMethod();
+    fi;
+    return m * s;
+end );
 
 #############################################################################
 ##
@@ -2380,6 +2410,10 @@ InstallMethod( ExtractSubMatrix, "for a gf2 matrix, and two lists",
   [IsGF2MatrixRep and IsMatrix, IsList, IsList],
   function( m, rows, cols )
     local mm,r;
+    # only plain lists and ranges select compressed rows
+    if not IsPlistRep(cols) and not IsRangeRep(cols) then
+        cols := PlainListCopy(cols);
+    fi;
     mm := [];
     for r in rows do
         Add(mm, m![r+1]{cols});

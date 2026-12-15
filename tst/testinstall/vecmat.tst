@@ -1,5 +1,5 @@
 #@local F,F9,TestReadMatEntry,dim,m,v,w,checkShift,testlens,types,vecs,i,j
-#@local v1,v2,G,lev,sig,mi,mut,mm,mx,r,ok
+#@local v1,v2,G,lev,sig,mi,mut,mm,mx,r,ok,enum
 gap> START_TEST("vecmat.tst");
 
 #
@@ -549,9 +549,19 @@ gap> List([m, mm, mx], x -> mut(0 * Z(2) * x));
 [ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
 gap> List([m, mm, mx], x -> Z(2) * x = x and IsZero(x * 0 * Z(2)));
 [ true, true, true ]
-gap> r := Z(4) * mm;; [IsPlistRep(r), r = List(mm, v -> Z(4) * v)];
-[ true, true ]
+gap> r := Z(4) * mm;;
+gap> [IsPlistRep(r), r = List(mm, v -> Z(4) * v), r = mm * Z(4)];
+[ true, true, true ]
 gap> r := Z(2^20) * m;; [r = m * Z(2^20), r[1][1] = Z(2^20)];
+[ true, true ]
+gap> List([One(Z(2^20)), Zero(Z(2^20))],
+>   s -> [IsGF2MatrixRep(s * m), IsGF2MatrixRep(m * s)]);
+[ [ true, true ], [ true, true ] ]
+gap> enum := n -> EnumeratorByFunctions(CollectionsFamily(FamilyObj(1)),
+>   rec(ElementNumber := {e, i} -> i, NumberElement := {e, x} -> x,
+>       Length := e -> n));;
+gap> r := ExtractSubMatrix(m, enum(2), enum(1));;
+gap> [IsGF2MatrixRep(r), r = m{[1, 2]}{[1]}];
 [ true, true ]
 gap> List([m, mm, mx], x -> mut(-x));
 [ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
