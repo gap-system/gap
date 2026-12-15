@@ -908,6 +908,29 @@ void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
     CHECK(kr.holds(X, rkron(R, C, D)));
 }
 
+// A long Kronecker product polls about once per 2^16 words (POLL_WORK) of
+// its blocks, not only once for clearing them: 2 x 2 without zeros by
+// 1000 x 1000 over GF(11^2)
+void test_kron_polls()
+{
+    const ExtCtx X(FIELDS[7]);
+    snprintf(where, sizeof(where), "EXT Kronecker polls GF(%u^%u)", X.R.p,
+             X.R.e);
+    ref::Mat C = rmat(X.R, 2, 2);
+    for (uint64_t & c : C.e)
+        c = c ? c : 1;
+    const ref::Mat D = rmat(X.R, 1000, 1000);
+    Obj            c(X, C), dd(X, D), kr(X, 2000, 2000);
+    const uint64_t words = packmat_matrix_words(X.f, 2000, 2000);
+    stops(
+        "kronecker",
+        [&](Poller * p) {
+            return packmat_kronecker(kr.v, c.v, dd.v, count_poll, p);
+        },
+        [&]() { return packmat_check_invariants(kr.v); },
+        (unsigned)(words >> 16));
+}
+
 // M * v over several chunks of rows (32 units of the result each), for
 // rows that share units and rows of whole units
 void test_chunks(const Conway & cw)
@@ -1056,4 +1079,5 @@ void test_ext()
     test_polls(ExtCtx(FIELDS[4]), 150, 900, 250);
     test_polls(ExtCtx(FIELDS[7]), 120, 700, 200);
     test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
+    test_kron_polls();
 }
