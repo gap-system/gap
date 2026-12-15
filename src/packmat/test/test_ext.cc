@@ -55,6 +55,8 @@ const Conway FIELDS[] = {
     { 7, 5, { 4, 1 } },
     { 251, 2, { 6, 242 } },
     { 2, 16, { 1, 0, 1, 1, 0, 1 } },
+    { 2, 5, { 1, 0, 1 } },
+    { 2, 10, { 1, 1, 1, 1, 0, 1, 1 } },
 };
 // clang-format on
 const size_t NUM_FIELDS = sizeof(FIELDS) / sizeof(FIELDS[0]);
@@ -1080,6 +1082,7 @@ void test_ext()
             ext_shape(X, 64, 64);
         }
     }
+
     // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
     for (size_t t : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 })
         test_chunks(FIELDS[t]);
