@@ -8,27 +8,27 @@ static Obj  GF_PushOptions;
 static GVar G_PopOptions;
 static Obj  GF_PopOptions;
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_test__int__constants;
-static Obj  GF_test__int__constants;
+static Obj  GC_test__int__constants;
 static GVar G_test__func__calls;
-static Obj  GF_test__func__calls;
+static Obj  GC_test__func__calls;
 static GVar G_Display;
-static Obj  GF_Display;
+static Obj  GC_Display;
 static GVar G_test__cmp__ops;
-static Obj  GF_test__cmp__ops;
+static Obj  GC_test__cmp__ops;
 static GVar G_test__arith;
-static Obj  GF_test__arith;
+static Obj  GC_test__arith;
 static GVar G_test__tilde;
-static Obj  GF_test__tilde;
+static Obj  GC_test__tilde;
 static GVar G_test__list__rec__exprs;
-static Obj  GF_test__list__rec__exprs;
+static Obj  GC_test__list__rec__exprs;
 static GVar G_myglobal;
 static Obj  GC_myglobal;
 static GVar G_test__IsBound__Unbind;
-static Obj  GF_test__IsBound__Unbind;
+static Obj  GC_test__IsBound__Unbind;
 static GVar G_test__loops;
-static Obj  GF_test__loops;
+static Obj  GC_test__loops;
 static GVar G_runtest;
 
 /* record names used in handlers */
@@ -63,7 +63,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Print( x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_x, t_2 );
@@ -76,7 +77,8 @@ static Obj  HdlrFunc2 (
  l_y = INTOBJ_INT(100000);
  
  /* Print( y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_y, t_2 );
@@ -86,7 +88,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( x = y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = (EQ( l_x, l_y ) ? True : False);
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -102,7 +105,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Print( x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_x, t_2 );
@@ -115,7 +119,8 @@ static Obj  HdlrFunc2 (
  l_y = INTOBJ_INT(-100000);
  
  /* Print( y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_y, t_2 );
@@ -125,7 +130,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( x = y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = (EQ( l_x, l_y ) ? True : False);
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -140,7 +146,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Print( x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_x, t_2 );
@@ -153,7 +160,8 @@ static Obj  HdlrFunc2 (
  l_y = ObjInt_Int8(10000000000);
  
  /* Print( y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_y, t_2 );
@@ -163,7 +171,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( x = y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = (EQ( l_x, l_y ) ? True : False);
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -179,7 +188,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Print( x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_x, t_2 );
@@ -192,7 +202,8 @@ static Obj  HdlrFunc2 (
  l_y = ObjInt_Int8(-10000000000);
  
  /* Print( y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_y, t_2 );
@@ -202,7 +213,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( x = y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = (EQ( l_x, l_y ) ? True : False);
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -217,7 +229,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Print( x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_x, t_2 );
@@ -233,7 +246,8 @@ static Obj  HdlrFunc2 (
  l_y = t_1;
  
  /* Print( y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_y, t_2 );
@@ -243,7 +257,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( x = y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = (EQ( l_x, l_y ) ? True : False);
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -259,7 +274,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Print( x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_x, t_2 );
@@ -276,7 +292,8 @@ static Obj  HdlrFunc2 (
  l_y = t_1;
  
  /* Print( y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, l_y, t_2 );
@@ -286,7 +303,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( x = y, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = (EQ( l_x, l_y ) ? True : False);
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -331,7 +349,8 @@ static Obj  HdlrFunc5 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Display( Length( args ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  C_LEN_LIST_FPL( t_2, a_args )
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -374,7 +393,8 @@ static Obj  HdlrFunc3 (
  l_vararg__fun = t_1;
  
  /* Print( vararg_fun(  ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( l_vararg__fun );
  }
@@ -391,7 +411,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_1ARGS( l_vararg__fun, INTOBJ_INT(1) );
  }
@@ -408,7 +429,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1, 2 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_2ARGS( l_vararg__fun, INTOBJ_INT(1), INTOBJ_INT(2) );
  }
@@ -425,7 +447,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1, 2, 3 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_3ARGS( l_vararg__fun, INTOBJ_INT(1), INTOBJ_INT(2), INTOBJ_INT(3) );
  }
@@ -442,7 +465,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1, 2, 3, 4 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_4ARGS( l_vararg__fun, INTOBJ_INT(1), INTOBJ_INT(2), INTOBJ_INT(3), INTOBJ_INT(4) );
  }
@@ -459,7 +483,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1, 2, 3, 4, 5 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_5ARGS( l_vararg__fun, INTOBJ_INT(1), INTOBJ_INT(2), INTOBJ_INT(3), INTOBJ_INT(4), INTOBJ_INT(5) );
  }
@@ -476,7 +501,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1, 2, 3, 4, 5, 6 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_6ARGS( l_vararg__fun, INTOBJ_INT(1), INTOBJ_INT(2), INTOBJ_INT(3), INTOBJ_INT(4), INTOBJ_INT(5), INTOBJ_INT(6) );
  }
@@ -493,7 +519,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( 1, 2, 3, 4, 5, 6, 7 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = NEW_PLIST( T_PLIST, 7 );
  SET_LEN_PLIST( t_3, 7 );
  SET_ELM_PLIST( t_3, 1, INTOBJ_INT(1) );
@@ -519,7 +546,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun( "x", true, vararg_fun, 4, 5, 6, 7 ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = NEW_PLIST( T_PLIST, 7 );
  SET_LEN_PLIST( t_3, 7 );
  t_4 = MakeString( "x" );
@@ -547,7 +575,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun(  : myopt := true ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = NEW_PREC( 1 );
  t_4 = (Obj)R_myopt;
  t_5 = True;
@@ -571,7 +600,8 @@ static Obj  HdlrFunc3 (
  }
  
  /* Print( vararg_fun(  : myopt := "value" ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = NEW_PREC( 1 );
  t_4 = (Obj)R_myopt;
  t_5 = MakeString( "value" );
@@ -750,7 +780,8 @@ static Obj  HdlrFunc6 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "setting x to 2 ...\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "setting x to 2 ...\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -763,7 +794,8 @@ static Obj  HdlrFunc6 (
  l_x = INTOBJ_INT(2);
  
  /* Print( "1 = 2 is ", 1 = 2, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 = 2 is " );
  t_3 = ((((Int)INTOBJ_INT(1)) == ((Int)INTOBJ_INT(2))) ? True : False);
  t_4 = MakeString( "\n" );
@@ -775,7 +807,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 = x is ", 1 = x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 = x is " );
  t_3 = ((((Int)INTOBJ_INT(1)) == ((Int)l_x)) ? True : False);
  t_4 = MakeString( "\n" );
@@ -787,7 +820,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 = 2 via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 = 2 via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -801,7 +835,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -816,7 +851,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -829,7 +865,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 = x via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 = x via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -843,7 +880,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -858,7 +896,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -871,7 +910,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 <> 2 is ", 1 <> 2, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <> 2 is " );
  t_3 = ((((Int)INTOBJ_INT(1)) == ((Int)INTOBJ_INT(2))) ? False : True);
  t_4 = MakeString( "\n" );
@@ -883,7 +923,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 <> x is ", 1 <> x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <> x is " );
  t_3 = ((((Int)INTOBJ_INT(1)) == ((Int)l_x)) ? False : True);
  t_4 = MakeString( "\n" );
@@ -895,7 +936,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 <> 2 via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <> 2 via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -909,7 +951,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -924,7 +967,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -937,7 +981,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 <> x via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <> x via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -951,7 +996,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -966,7 +1012,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -979,7 +1026,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 < 2 is ", 1 < 2, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 < 2 is " );
  t_3 = ((((Int)INTOBJ_INT(1)) < ((Int)INTOBJ_INT(2))) ? True : False);
  t_4 = MakeString( "\n" );
@@ -991,7 +1039,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 < x is ", 1 < x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 < x is " );
  t_3 = ((((Int)INTOBJ_INT(1)) < ((Int)l_x)) ? True : False);
  t_4 = MakeString( "\n" );
@@ -1003,7 +1052,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 < 2 via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 < 2 via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1017,7 +1067,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1032,7 +1083,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1045,7 +1097,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 < x via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 < x via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1059,7 +1112,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1074,7 +1128,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1087,7 +1142,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 <= 2 is ", 1 <= 2, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <= 2 is " );
  t_3 = ((((Int)INTOBJ_INT(2)) < ((Int)INTOBJ_INT(1))) ?  False : True);
  t_4 = MakeString( "\n" );
@@ -1099,7 +1155,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 <= x is ", 1 <= x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <= x is " );
  t_3 = ((((Int)l_x) < ((Int)INTOBJ_INT(1))) ?  False : True);
  t_4 = MakeString( "\n" );
@@ -1111,7 +1168,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 <= 2 via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <= 2 via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1125,7 +1183,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1140,7 +1199,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1153,7 +1213,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 <= x via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 <= x via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1167,7 +1228,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1182,7 +1244,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1195,7 +1258,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 > 2 is ", 1 > 2, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 > 2 is " );
  t_3 = ((((Int)INTOBJ_INT(2)) < ((Int)INTOBJ_INT(1))) ? True : False);
  t_4 = MakeString( "\n" );
@@ -1207,7 +1271,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 > x is ", 1 > x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 > x is " );
  t_3 = ((((Int)l_x) < ((Int)INTOBJ_INT(1))) ? True : False);
  t_4 = MakeString( "\n" );
@@ -1219,7 +1284,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 > 2 via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 > 2 via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1233,7 +1299,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1248,7 +1315,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1261,7 +1329,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 > x via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 > x via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1275,7 +1344,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1290,7 +1360,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1303,7 +1374,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 >= 2 is ", 1 >= 2, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 >= 2 is " );
  t_3 = ((((Int)INTOBJ_INT(1)) < ((Int)INTOBJ_INT(2))) ? False : True);
  t_4 = MakeString( "\n" );
@@ -1315,7 +1387,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 >= x is ", 1 >= x, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 >= x is " );
  t_3 = ((((Int)INTOBJ_INT(1)) < ((Int)l_x)) ? False : True);
  t_4 = MakeString( "\n" );
@@ -1327,7 +1400,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Print( "1 >= 2 via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 >= 2 via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1341,7 +1415,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1356,7 +1431,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1369,7 +1445,8 @@ static Obj  HdlrFunc6 (
  /* fi */
  
  /* Print( "1 >= x via if is " ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "1 >= x via if is " );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1383,7 +1460,8 @@ static Obj  HdlrFunc6 (
  if ( t_1 ) {
   
   /* Print( "true\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "true\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1398,7 +1476,8 @@ static Obj  HdlrFunc6 (
  else {
   
   /* Print( "false\n" ); */
-  t_1 = GF_Print;
+  t_1 = GC_Print;
+  CHECK_BOUND( t_1, "Print" );
   t_2 = MakeString( "false\n" );
   if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
    CALL_1ARGS( t_1, t_2 );
@@ -1483,7 +1562,8 @@ static Obj  HdlrFunc9 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Display( [  ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = NEW_PLIST( T_PLIST, 0 );
  SET_LEN_PLIST( t_2, 0 );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -1494,7 +1574,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Display( [ 1, 2, 3 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = NEW_PLIST( T_PLIST, 3 );
  SET_LEN_PLIST( t_2, 3 );
  SET_ELM_PLIST( t_2, 1, INTOBJ_INT(1) );
@@ -1510,7 +1591,8 @@ static Obj  HdlrFunc9 (
  /* Display( [ 1,, 3, [ 4, 5 ], rec(
         x := [ 6, rec(
                  ) ] ) ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = NEW_PLIST( T_PLIST, 5 );
  SET_LEN_PLIST( t_2, 5 );
  SET_ELM_PLIST( t_2, 1, INTOBJ_INT(1) );
@@ -1560,7 +1642,8 @@ static Obj  HdlrFunc9 (
  AssPosObj( l_l, Int_ObjInt(t_1), INTOBJ_INT(4) );
  
  /* Display( l ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_l );
  }
@@ -1569,7 +1652,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "l[1] = ", l[1], "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "l[1] = " );
  C_ELM_LIST_FPL( t_3, l_l, INTOBJ_INT(1) )
  t_4 = MakeString( "\n" );
@@ -1581,7 +1665,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "l[2] = ", l[1 + 1], "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "l[2] = " );
  C_SUM_INTOBJS( t_4, INTOBJ_INT(1), INTOBJ_INT(1) )
  CHECK_INT_POS( t_4 );
@@ -1595,7 +1680,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "l[3] = ", l![3], "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "l[3] = " );
  t_3 = ElmPosObj( l_l, 3 );
  t_4 = MakeString( "\n" );
@@ -1607,7 +1693,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "l[4] = ", l![2 + 2], "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "l[4] = " );
  C_SUM_INTOBJS( t_4, INTOBJ_INT(2), INTOBJ_INT(2) )
  CHECK_INT_SMALL_POS( t_4 );
@@ -1647,7 +1734,8 @@ static Obj  HdlrFunc9 (
  AssComObj( l_x, RNamObj(t_1), INTOBJ_INT(23) );
  
  /* Display( x ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_x );
  }
@@ -1656,7 +1744,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "x.a = ", x.a, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "x.a = " );
  t_3 = ELM_REC( l_x, R_a );
  t_4 = MakeString( "\n" );
@@ -1668,7 +1757,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "x.b = ", x.("b"), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "x.b = " );
  t_4 = MakeString( "b" );
  t_3 = ELM_REC( l_x, RNamObj(t_4) );
@@ -1681,7 +1771,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "x.d = ", x!.d, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "x.d = " );
  t_3 = ElmComObj( l_x, R_d );
  t_4 = MakeString( "\n" );
@@ -1693,7 +1784,8 @@ static Obj  HdlrFunc9 (
  }
  
  /* Print( "x.e = ", x!.("e"), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "x.e = " );
  t_4 = MakeString( "e" );
  t_3 = ElmComObj( l_x, RNamObj(t_4) );
@@ -1725,7 +1817,8 @@ static Obj  HdlrFunc10 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "Testing IsBound and Unbind for lvar\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for lvar\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1738,7 +1831,8 @@ static Obj  HdlrFunc10 (
  l_x = INTOBJ_INT(42);
  
  /* Display( IsBound( x ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = ((l_x != 0) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1751,7 +1845,8 @@ static Obj  HdlrFunc10 (
  l_x = 0;
  
  /* Display( IsBound( x ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = ((l_x != 0) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1761,7 +1856,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for gvar\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for gvar\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1774,7 +1870,8 @@ static Obj  HdlrFunc10 (
  AssGVar( G_myglobal, INTOBJ_INT(42) );
  
  /* Display( IsBound( myglobal ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = GC_myglobal;
  t_2 = ((t_3 != 0) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -1788,7 +1885,8 @@ static Obj  HdlrFunc10 (
  AssGVar( G_myglobal, 0 );
  
  /* Display( IsBound( myglobal ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = GC_myglobal;
  t_2 = ((t_3 != 0) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -1799,7 +1897,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for list\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for list\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1817,7 +1916,8 @@ static Obj  HdlrFunc10 (
  l_x = t_1;
  
  /* Display( IsBound( x[2] ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = C_ISB_LIST( l_x, INTOBJ_INT(2) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1830,7 +1930,8 @@ static Obj  HdlrFunc10 (
  C_UNB_LIST( l_x, INTOBJ_INT(2) );
  
  /* Display( IsBound( x[2] ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = C_ISB_LIST( l_x, INTOBJ_INT(2) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1840,7 +1941,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for list with bang\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for list with bang\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1858,7 +1960,8 @@ static Obj  HdlrFunc10 (
  l_x = t_1;
  
  /* Display( IsBound( x![2] ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = IsbPosObj( l_x, 2 ) ? True : False;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1871,7 +1974,8 @@ static Obj  HdlrFunc10 (
  UnbPosObj( l_x, 2 );
  
  /* Display( IsBound( x![2] ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = IsbPosObj( l_x, 2 ) ? True : False;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1881,7 +1985,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for record\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for record\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1899,7 +2004,8 @@ static Obj  HdlrFunc10 (
  l_x = t_1;
  
  /* Display( IsBound( x.a ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = (ISB_REC( l_x, R_a ) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1912,7 +2018,8 @@ static Obj  HdlrFunc10 (
  UNB_REC( l_x, R_a );
  
  /* Display( IsBound( x.a ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = (ISB_REC( l_x, R_a ) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1922,7 +2029,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for record with expr\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for record with expr\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1940,7 +2048,8 @@ static Obj  HdlrFunc10 (
  l_x = t_1;
  
  /* Display( IsBound( x.("a") ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = MakeString( "a" );
  t_2 = (ISB_REC( l_x, RNamObj(t_3) ) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -1955,7 +2064,8 @@ static Obj  HdlrFunc10 (
  UNB_REC( l_x, RNamObj(t_1) );
  
  /* Display( IsBound( x.("a") ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = MakeString( "a" );
  t_2 = (ISB_REC( l_x, RNamObj(t_3) ) ? True : False);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -1966,7 +2076,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for record with bang\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for record with bang\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1984,7 +2095,8 @@ static Obj  HdlrFunc10 (
  l_x = t_1;
  
  /* Display( IsBound( x!.a ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = IsbComObj( l_x, R_a ) ? True : False;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -1997,7 +2109,8 @@ static Obj  HdlrFunc10 (
  UnbComObj( l_x, R_a );
  
  /* Display( IsBound( x!.a ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = IsbComObj( l_x, R_a ) ? True : False;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -2007,7 +2120,8 @@ static Obj  HdlrFunc10 (
  }
  
  /* Print( "Testing IsBound and Unbind for record with bang and expr\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "Testing IsBound and Unbind for record with bang and expr\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -2025,7 +2139,8 @@ static Obj  HdlrFunc10 (
  l_x = t_1;
  
  /* Display( IsBound( x!.("a") ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = MakeString( "a" );
  t_2 = IsbComObj( l_x, RNamObj(t_3) ) ? True : False;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -2040,7 +2155,8 @@ static Obj  HdlrFunc10 (
  UnbComObj( l_x, RNamObj(t_1) );
  
  /* Display( IsBound( x!.("a") ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = MakeString( "a" );
  t_2 = IsbComObj( l_x, RNamObj(t_3) ) ? True : False;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -2069,7 +2185,8 @@ static Obj  HdlrFunc11 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Display( "testing repeat loop" ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = MakeString( "testing repeat loop" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -2111,7 +2228,8 @@ static Obj  HdlrFunc11 (
    else {
     
     /* Display( x ); */
-    t_1 = GF_Display;
+    t_1 = GC_Display;
+    CHECK_BOUND( t_1, "Display" );
     if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
      CALL_1ARGS( t_1, l_x );
     }
@@ -2129,7 +2247,8 @@ static Obj  HdlrFunc11 (
  } while ( 1 );
  
  /* Display( "testing while loop" ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = MakeString( "testing while loop" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -2173,7 +2292,8 @@ static Obj  HdlrFunc11 (
    else {
     
     /* Display( x ); */
-    t_1 = GF_Display;
+    t_1 = GC_Display;
+    CHECK_BOUND( t_1, "Display" );
     if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
      CALL_1ARGS( t_1, l_x );
     }
@@ -2189,7 +2309,8 @@ static Obj  HdlrFunc11 (
  /* od */
  
  /* Display( "testing for loop" ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = MakeString( "testing for loop" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -2227,7 +2348,8 @@ static Obj  HdlrFunc11 (
    else {
     
     /* Display( x ); */
-    t_2 = GF_Display;
+    t_2 = GC_Display;
+    CHECK_BOUND( t_2, "Display" );
     if ( TNUM_OBJ( t_2 ) == T_FUNCTION ) {
      CALL_1ARGS( t_2, l_x );
     }
@@ -2259,7 +2381,8 @@ static Obj  HdlrFunc12 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* test_int_constants(  ); */
- t_1 = GF_test__int__constants;
+ t_1 = GC_test__int__constants;
+ CHECK_BOUND( t_1, "test_int_constants" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2268,7 +2391,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_func_calls(  ); */
- t_1 = GF_test__func__calls;
+ t_1 = GC_test__func__calls;
+ CHECK_BOUND( t_1, "test_func_calls" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2277,7 +2401,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_cmp_ops(  ); */
- t_1 = GF_test__cmp__ops;
+ t_1 = GC_test__cmp__ops;
+ CHECK_BOUND( t_1, "test_cmp_ops" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2286,7 +2411,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_arith(  ); */
- t_1 = GF_test__arith;
+ t_1 = GC_test__arith;
+ CHECK_BOUND( t_1, "test_arith" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2295,7 +2421,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_tilde(  ); */
- t_1 = GF_test__tilde;
+ t_1 = GC_test__tilde;
+ CHECK_BOUND( t_1, "test_tilde" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2304,7 +2431,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_list_rec_exprs(  ); */
- t_1 = GF_test__list__rec__exprs;
+ t_1 = GC_test__list__rec__exprs;
+ CHECK_BOUND( t_1, "test_list_rec_exprs" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2313,7 +2441,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_IsBound_Unbind(  ); */
- t_1 = GF_test__IsBound__Unbind;
+ t_1 = GC_test__IsBound__Unbind;
+ CHECK_BOUND( t_1, "test_IsBound_Unbind" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2322,7 +2451,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* test_loops(  ); */
- t_1 = GF_test__loops;
+ t_1 = GC_test__loops;
+ CHECK_BOUND( t_1, "test_loops" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -2331,7 +2461,8 @@ static Obj  HdlrFunc12 (
  }
  
  /* Display( () ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = IdentityPerm;
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -2795,17 +2926,17 @@ static Int InitKernel ( StructInitInfo * module )
  /* global variables used in handlers */
  InitFopyGVar( "PushOptions", &GF_PushOptions );
  InitFopyGVar( "PopOptions", &GF_PopOptions );
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "test_int_constants", &GF_test__int__constants );
- InitFopyGVar( "test_func_calls", &GF_test__func__calls );
- InitFopyGVar( "Display", &GF_Display );
- InitFopyGVar( "test_cmp_ops", &GF_test__cmp__ops );
- InitFopyGVar( "test_arith", &GF_test__arith );
- InitFopyGVar( "test_tilde", &GF_test__tilde );
- InitFopyGVar( "test_list_rec_exprs", &GF_test__list__rec__exprs );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "test_int_constants", &GC_test__int__constants );
+ InitCopyGVar( "test_func_calls", &GC_test__func__calls );
+ InitCopyGVar( "Display", &GC_Display );
+ InitCopyGVar( "test_cmp_ops", &GC_test__cmp__ops );
+ InitCopyGVar( "test_arith", &GC_test__arith );
+ InitCopyGVar( "test_tilde", &GC_test__tilde );
+ InitCopyGVar( "test_list_rec_exprs", &GC_test__list__rec__exprs );
  InitCopyGVar( "myglobal", &GC_myglobal );
- InitFopyGVar( "test_IsBound_Unbind", &GF_test__IsBound__Unbind );
- InitFopyGVar( "test_loops", &GF_test__loops );
+ InitCopyGVar( "test_IsBound_Unbind", &GC_test__IsBound__Unbind );
+ InitCopyGVar( "test_loops", &GC_test__loops );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "basics.g:FileName("FILE_CRC")" );

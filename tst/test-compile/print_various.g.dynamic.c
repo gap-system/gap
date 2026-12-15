@@ -4,10 +4,10 @@
 
 /* global variables used in handlers */
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_runtest;
 static GVar G_Group;
-static Obj  GF_Group;
+static Obj  GC_Group;
 
 /* record names used in handlers */
 
@@ -31,7 +31,8 @@ static Obj  HdlrFunc2 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( 1, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_2ARGS( t_1, INTOBJ_INT(1), t_2 );
@@ -41,7 +42,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( "abc", "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "abc" );
  t_3 = MakeString( "\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -52,7 +54,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( (1,2)(5,6), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = IdentityPerm;
  t_4 = NEW_PLIST( T_PLIST, 2 );
  SET_LEN_PLIST( t_4, 2 );
@@ -76,7 +79,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( [ 1, "abc" ], "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = NEW_PLIST( T_PLIST, 2 );
  SET_LEN_PLIST( t_2, 2 );
  SET_ELM_PLIST( t_2, 1, INTOBJ_INT(1) );
@@ -91,8 +95,10 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( Group( (1,2,3) ), "\n" ); */
- t_1 = GF_Print;
- t_3 = GF_Group;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_3 = GC_Group;
+ CHECK_BOUND( t_3, "Group" );
  t_4 = IdentityPerm;
  t_6 = NEW_PLIST( T_PLIST, 1 );
  SET_LEN_PLIST( t_6, 1 );
@@ -181,8 +187,8 @@ static Int InitKernel ( StructInitInfo * module )
 {
  
  /* global variables used in handlers */
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "Group", &GF_Group );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "Group", &GC_Group );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "print_various.g:FileName("FILE_CRC")" );
