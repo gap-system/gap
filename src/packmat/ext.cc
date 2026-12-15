@@ -1002,7 +1002,7 @@ mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
                      ops(pf).mul_scratch(pf, m, k, n));
 }
 
-// Which planes of m are nonzero
+// Which planes of m are nonzero; the caller counts the scan as work
 void nonzero_planes(const Planes & P, bool * nz)
 {
     for (uint32_t j = 0; j < P.e; j++)
@@ -1071,12 +1071,14 @@ int product(packmat_mat  d,
     bool         nza[EXT_MAX_DEGREE], nzb[EXT_MAX_DEGREE];
     nonzero_planes(A, nza);
     nonzero_planes(B, nzb);
+    Poll pl(poll, data);
+    if (pl.tick(num_words(d) + num_words(a) + num_words(b)))
+        return PACKMAT_INTERRUPTED;
     uint64_t *        s = static_cast<uint64_t *>(scratch);
     const packmat_mat tmp = packmat_mat_view(D.pf, s, d.nrows, d.ncols);
     const packmat_mat acc =
         packmat_mat_view(D.pf, s + D.words, d.nrows, d.ncols);
     void * ps = s + 2 * D.words;
-    Poll   pl(poll, data);
     return sum_products(
         d.f,
         [&](packmat_mat dst, uint32_t i, uint32_t j) {
@@ -1123,8 +1125,10 @@ int mat_mul_vec(packmat_mat  d,
     bool nzm[EXT_MAX_DEGREE], nzv[EXT_MAX_DEGREE];
     nonzero_planes(M, nzm);
     nonzero_planes(V, nzv);
+    Poll pl(poll, data);
+    if (pl.tick(num_words(d) + num_words(m) + num_words(v)))
+        return PACKMAT_INTERRUPTED;
     uint64_t tbuf[2 * CHUNK_UNITS], abuf[2 * CHUNK_UNITS];
-    Poll     pl(poll, data);
     for (uint64_t r0 = 0; r0 < m.nrows; r0 += R) {
         const uint32_t rows = (uint32_t)(m.nrows - r0 < R ? m.nrows - r0 : R);
         const size_t   moff =

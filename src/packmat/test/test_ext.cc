@@ -931,6 +931,31 @@ void test_kron_polls()
         (unsigned)(words >> 16));
 }
 
+// Products of zero factors poll for clearing d and scanning the planes,
+// which is all their work: over GF(4), 96,000 words for 1000 x 1000
+// factors, 282,188 for a 3000 x 3000 M and v
+void test_zero_polls()
+{
+    const ExtCtx X(FIELDS[0]);
+    snprintf(where, sizeof(where), "EXT zero polls GF(%u^%u)", X.R.p, X.R.e);
+    const uint32_t n = 1000, big = 3000;
+    Obj            a(X, ref::Mat(n, n)), b(X, ref::Mat(n, n)), d(X, n, n);
+    Scratch        sm(packmat_mul_scratch(X.f, n, n, n));
+    stops(
+        "mul",
+        [&](Poller * p) {
+            return packmat_mul(d.v, a.v, b.v, sm.data(), count_poll, p);
+        },
+        [&]() { return packmat_is_zero(d.v) && sm.ok(); }, 1);
+    Obj m(X, ref::Mat(big, big)), v(X, ref::Mat(1, big)), w(X, 1, big);
+    stops(
+        "M * v",
+        [&](Poller * p) {
+            return packmat_mat_mul_vec(w.v, m.v, v.v, count_poll, p);
+        },
+        [&]() { return packmat_is_zero(w.v); }, 1);
+}
+
 // M * v over several chunks of rows (32 units of the result each), for
 // rows that share units and rows of whole units
 void test_chunks(const Conway & cw)
@@ -1080,4 +1105,5 @@ void test_ext()
     test_polls(ExtCtx(FIELDS[7]), 120, 700, 200);
     test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
     test_kron_polls();
+    test_zero_polls();
 }
