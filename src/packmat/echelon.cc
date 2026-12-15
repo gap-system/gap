@@ -220,7 +220,7 @@ int packmat::generic_invert(
     return row_invert<PrimeScalars>(m, perm, poll, data);
 }
 
-int packmat::ext_invert(
+int packmat::ext_row_invert(
     packmat_mat m, uint32_t * perm, void *, packmat_poll poll, void * data)
 {
     return row_invert<ExtScalars>(m, perm, poll, data);
