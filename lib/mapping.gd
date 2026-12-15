@@ -256,6 +256,9 @@ DeclareCategory( "IsGeneralMapping",
 DeclareCategory( "IsSPGeneralMapping", IsGeneralMapping );
 DeclareCategory( "IsNonSPGeneralMapping", IsGeneralMapping );
 
+ForbidFilter( IsSPGeneralMapping and IsNonSPGeneralMapping,
+    "a general mapping is either structure preserving or not" );
+
 
 #############################################################################
 ##

@@ -338,6 +338,10 @@ DeclareRepresentation( "IsPositionalObjectRep", IS_OBJECT );
 DeclareRepresentation( "IsComponentObjectRep", IS_OBJECT );
 DeclareRepresentation( "IsDataObjectRep", IS_OBJECT );
 
+ForbidFilter( IsPositionalObjectRep and IsComponentObjectRep,
+    "an object is stored either as a list or as a record \
+(IsAttributeStoringRep implies IsComponentObjectRep)" );
+
 # the following are for HPC-GAP, but we also provide them in plain GAP, to
 # make it easier to write code which works in both.
 DeclareRepresentation( "IsNonAtomicComponentObjectRep",
