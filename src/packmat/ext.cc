@@ -534,14 +534,14 @@ struct BitMul {
     uint32_t      row[EXT_MAX_DEGREE];
     // with masks: mask[k][j] all ones iff row k has bit j
     bool     masks;
-    uint64_t mask[8][8];
+    uint64_t mask[EXT_MAX_DEGREE][EXT_MAX_DEGREE];
 
-    // with masks if wanted, for e <= 3 and e = 8
+    // with masks if wanted, except for e = 4
     BitMul(const packmat_field * f, uint64_t s, bool want_masks)
     {
         const ExtArith ar(f);
         e = ar.e;
-        masks = want_masks && (e <= 3 || e == 8);
+        masks = want_masks && e != 4;
         uint32_t l = ar.log[s];
         if (e <= 8) {
             // column j in byte j, transposed
@@ -558,7 +558,6 @@ struct BitMul {
             }
             return;
         }
-        masks = false;
         for (uint32_t k = 0; k < e; k++)
             row[k] = 0;
         for (uint32_t j = 0; j < e; j++) {
@@ -567,6 +566,9 @@ struct BitMul {
                 row[k] |= ((c >> k) & 1) << j;
             l = l + 1 == ar.q1 ? 0 : l + 1;
         }
+        for (uint32_t k = 0; k < e && masks; k++)
+            for (uint32_t j = 0; j < e; j++)
+                mask[k][j] = 0 - (uint64_t)((row[k] >> j) & 1);
     }
 
     // y_k = sum of the x_j of row k, through tables of all sums of the
@@ -591,15 +593,16 @@ struct BitMul {
         }
     }
 
-    // e = E: through the masks, in registers. A table per unit is fewer
-    // operations, but each unit rewrites it, and its loads may wait: over
-    // more than one unit the masks pay.
+    // e = E, or any e for E = 0: through the masks, in registers. A table
+    // per unit is fewer operations, but each unit rewrites it, and its
+    // loads may wait: over more than one unit the masks pay.
     template <unsigned E>
     EXT_INLINE void apply_m(const U::T * x, U::T * y) const
     {
-        for (uint32_t k = 0; k < E; k++) {
+        const uint32_t n = E ? E : e;
+        for (uint32_t k = 0; k < n; k++) {
             uint64_t z = 0;
-            for (uint32_t j = 0; j < E; j++)
+            for (uint32_t j = 0; j < n; j++)
                 z ^= x[j].a & mask[k][j];
             y[k].a = z;
         }
@@ -630,7 +633,9 @@ struct BitMul {
                 apply_t<2, 4, true>(x, y);
             return;
         default:
-            if (e < 8)
+            if (masks)
+                apply_m<0>(x, y);
+            else if (e < 8)
                 apply_t<2, 4, false>(x, y);
             else if (e <= 12)
                 apply_t<3, 4, false>(x, y);
