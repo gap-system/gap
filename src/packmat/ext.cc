@@ -7,19 +7,26 @@
 **
 **  SPDX-License-Identifier: GPL-2.0-or-later
 **
-**  The kind EXT (ext.h): every operation through the kernels of the plane
-**  kind, on views of the planes.
+**  The kind EXT (ext.h): GF(p^e) as e planes of the kind of GF(p), each
+**  plane a view of that kind. Additions and scalars of GF(p) make one
+**  pass of the plane kind over all planes. Most other operations call
+**  the plane kind's kernels plane by plane; these do not:
 **
-**  A scalar s outside GF(p) multiplies the vector of planes (v_0, ...,
-**  v_{e-1}) by M_s, the matrix of multiplication by s over GF(p), whose
-**  column j holds the coefficients of s x^j. Into other words (addmul,
-**  addmul_row) that is d_k += sum_j M_s[k][j] v_j; in place (scale,
-**  scale_row) a sequence of v_k += c v_j and v_k *= c that Gauss-Jordan
-**  elimination of M_s yields, so that no plane needs a copy.
+**  - Scalars s outside GF(p) multiply the vector of planes (v_0, ...,
+**    v_{e-1}) by M_s, the matrix of multiplication by s over GF(p), whose
+**    column j holds the coefficients of s x^j. GF2 and GF3 planes, and PK
+**    planes of one unit, combine the units at one place of all planes in
+**    registers, d_k = sum_j M_s[k][j] v_j; other planes go plane by
+**    plane, in place by the Gauss-Jordan steps of M_s.
+**  - v * M and M * v sum the products of planes a and b into the
+**    coefficient of x^(a+b) on all planes at once where that pays (rows
+**    that share units; v * M on wide rows over GF2 planes, e >= 4), then
+**    reduce those of x^t, t >= e, by the polynomial.
+**  - Inverse of at most 32 rows over GF(2^e) or GF(q), q <= 256, on cells.
 **
-**  Products are e^2 products of planes: the product of x^i A_i and x^j
-**  B_j goes to plane i + j if i + j < e, else into a sum that is reduced
-**  by the coefficients of x^(i+j).
+**  Products of matrices are e^2 products of planes: the product of x^i A_i
+**  and x^j B_j goes to plane i + j if i + j < e, else into a sum that is
+**  reduced by the coefficients of x^(i+j).
 */
 
 #include "ext.h"
@@ -1486,22 +1493,21 @@ struct VPk {
 // Words of the T_t of a block
 const size_t ACC_WORDS = 512;
 
-template <class V>
+// Wide rows (n > 32) on GF2 planes, by blocks of columns
 int vec_mul_planes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 {
+    typedef VGf2    V;
     const Planes    D(d), A(v), M(m);
     const uint32_t  e = D.e, n = m.ncols, k = m.nrows;
     const ExtInfo & xi = ext_info(d.f);
     const V         op(D.pf);
     const unsigned  UW = V::UW;
-    const uint32_t  cpw = D.pf->cpw, rpw = layout_rpw(cpw, n);
-    // units of a row of M, of d and of a block; a lane of rows that share
-    // a unit
-    const size_t   ru = rpw > 1 ? 1 : layout_stride(cpw, n);
-    const uint64_t lane = rpw > 1 ? bit_range(0, n * V::B) : ~(uint64_t)0;
+    const uint32_t  cpw = D.pf->cpw;
+    // units of a row of M, of d and of a block
+    const size_t   ru = layout_stride(cpw, n);
     const uint32_t T = 2 * e - 1;
     const size_t   bu = ACC_WORDS / (T * UW);
-    PACKMAT_ASSERT(bu > 0);
+    PACKMAT_ASSERT(D.pf->kind == PACKMAT_GF2 && n > cpw / 2 && bu > 0);
     // acc holds T_t at t w; for each b, the T_(a+b), a < e, are the e w
     // words from b w on, and row i's planes are copied to rb alike
     uint64_t acc[ACC_WORDS], rb[ACC_WORDS];
@@ -1517,21 +1523,10 @@ int vec_mul_planes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
             while (nz) {
                 const unsigned c = ctz64(nz) / V::B;
                 nz &= nz - 1;
-                const uint64_t i = i0 + c;
-                if (rpw > 1) {
-                    const uint64_t * u = M.m.w + (size_t)(i / rpw) * UW;
-                    const unsigned   sh = (unsigned)(i % rpw) * n * V::B;
-                    for (uint32_t a = 0; a < e; a++)
-                        for (unsigned h = 0; h < UW; h++)
-                            rb[a * UW + h] =
-                                (u[a * M.words + h] >> sh) & lane;
-                }
-                else {
-                    const uint64_t * u = M.m.w + (i * ru + u0) * UW;
-                    for (uint32_t a = 0; a < e; a++)
-                        memcpy(rb + a * w, u + a * M.words,
-                               w * sizeof(uint64_t));
-                }
+                const uint64_t   i = i0 + c;
+                const uint64_t * u = M.m.w + (i * ru + u0) * UW;
+                for (uint32_t a = 0; a < e; a++)
+                    memcpy(rb + a * w, u + a * M.words, w * sizeof(uint64_t));
                 // the copy, and a pass over e w words per coefficient
                 uint64_t ops = (uint64_t)e * w;
                 for (uint32_t b = 0; b < e; b++) {
@@ -1617,14 +1612,11 @@ int vec_mul_shared(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
     return PACKMAT_OK;
 }
 
-// Wide rows only on GF2 planes (vec_mul_fused)
+// Rows that share units
 template <class V>
 int vec_mul_by(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 {
-    if (m.ncols > ext_plane(d.f)->cpw / 2) {
-        PACKMAT_ASSERT(ext_plane(d.f)->kind == PACKMAT_GF2);
-        return vec_mul_planes<V>(d, v, m, pl);
-    }
+    PACKMAT_ASSERT(m.ncols <= ext_plane(d.f)->cpw / 2);
     switch (d.f->degree) {
     case 2:
         return vec_mul_shared<V, 2>(d, v, m, pl);
@@ -1643,6 +1635,8 @@ int vec_mul(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 {
     switch (ext_plane(d.f)->kind) {
     case PACKMAT_GF2:
+        if (m.ncols > 32)
+            return vec_mul_planes(d, v, m, pl);
         return vec_mul_by<VGf2>(d, v, m, pl);
     case PACKMAT_GF3:
         return vec_mul_by<VGf3>(d, v, m, pl);
