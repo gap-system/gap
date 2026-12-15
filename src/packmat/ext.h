@@ -29,7 +29,9 @@ static const uint32_t EXT_MAX_DEGREE = 16;
 struct ExtInfo {
     packmat_field plane;    // GF(p) in the kind of the planes, unranked
     uint32_t      p, e, q;
-    uint32_t      mu;    // ceil(2^32 / p): c / p is c * mu >> 32 for c < 2^29
+    // ceil(2^32 / p): c / p is c * mu >> 32 for c < 2^32 / p, as the error
+    // mu * p - 2^32 is below p; digits() needs c < 2^16
+    uint32_t      mu;
     uint8_t       conway[EXT_MAX_DEGREE];    // X^e + sum conway[k] X^k
 };
 

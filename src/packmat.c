@@ -1148,7 +1148,7 @@ static void SetRowFrom(Obj dst,
         return;
     }
 
-    // over GF(p) with FFE entries, decode each byte into its residues
+    // over GF(q) with FFE entries, decode each byte into its residues
     if (IS_FFE(ELM_PLIST(tdata, TDATA_ONE)) && IS_VEC8BIT_REP(row) &&
         FIELD_VEC8BIT(row) == n) {
         RequireRowLength(LEN_VEC8BIT(row), nc);
@@ -1510,10 +1510,9 @@ CompressedRow(Obj obj, BOOL mat, uint32_t i, UInt q, const UInt1 * enc)
 *F  FuncPACKMAT_COMPRESSED( <self>, <obj> )
 **
 **  A compressed copy of the packed matrix or vector <obj> whose entries
-**  are internal FFEs of a field of q <= 256 elements (GF(p) or Integers
-**  mod p): a mutable GF(2) or 8-bit vector, or for a matrix a new plain
-**  list of such rows, which ConvertToMatrixRep turns into a matrix; fail
-**  over other base domains.
+**  are internal FFEs of GF(q), q <= 256: a mutable GF(2) or 8-bit
+**  vector, or for a matrix a new plain list of such rows, which
+**  ConvertToMatrixRep turns into a matrix; fail over other base domains.
 */
 static Obj FuncPACKMAT_COMPRESSED(Obj self, Obj obj)
 {

@@ -170,8 +170,8 @@ InstallMethod( Vector,
   { v, example } ->
     PACKMAT_VECTOR( PackedRepContext( BaseDomain( example ) ).vector, v ) );
 
-# Compressed copies over GF(p), p <= 256, made by the kernel without entry
-# objects, for R the base domain of obj and GF(p) itself (not Integers mod
+# Compressed copies over GF(q), q <= 256, made by the kernel without entry
+# objects, for R the base domain of obj and GF(q) itself (not Integers mod
 # p); other targets, base domains and matrices without rows or columns
 # take the generic methods. The results are those of the generic ones: a new vector, or a
 # matrix that ConvertToMatrixRep made from new rows.
