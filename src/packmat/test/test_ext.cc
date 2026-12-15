@@ -1105,8 +1105,9 @@ void test_row0_view(const Conway & cw)
 
 }    // namespace
 
-// The inverse on cells (n <= 32) and by rows (n = 33), of invertible
-// and of singular matrices
+// The inverse on cells (n <= 32 and p = 2 or q <= 256) and by rows (n =
+// 33, or odd q > 256), of invertible and of singular matrices. Scratch as
+// packmat.h says: n indices, then on cells n^2 words, plus q for odd p.
 void test_inverse_switch(const Conway & cw)
 {
     const ExtCtx  X(cw);
@@ -1114,6 +1115,11 @@ void test_inverse_switch(const Conway & cw)
     for (uint32_t n : { 31u, 32u, 33u }) {
         snprintf(where, sizeof(where), "EXT inverse GF(%u^%u): %u", R.p, R.e,
                  n);
+        const bool   cells = n <= 32 && (R.p == 2 || R.q <= 256);
+        const size_t perm = ((size_t)n * sizeof(uint32_t) + 7) & ~(size_t)7;
+        CHECK(packmat_inverse_scratch(X.f, n) ==
+              perm +
+                  (cells ? ((size_t)n * n + (R.p == 2 ? 0 : R.q)) * 8 : 0));
         for (int singular = 0; singular < 2; singular++) {
             ref::Mat A = rmat(R, n, n);
             if (singular)
