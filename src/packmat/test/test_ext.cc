@@ -910,6 +910,54 @@ void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
     CHECK(kr.holds(X, rkron(R, C, D)));
 }
 
+// Products poll about once per 2^16 word operations (POLL_WORK). Thin M
+// (at most cpw/2 columns, rows that share units): at least once per 2^16
+// words of M, each read for its row. Wide M over GF2 planes: M * v ANDs
+// each word of M with e planes of v, v * M adds a row for about e/2 of
+// the coefficients of v_i; at least half of that.
+void test_product_polls()
+{
+    const struct {
+        size_t   t;
+        uint32_t rows, cols;
+        unsigned mv, vm;    // ops per word of M, times 2, for M * v, v * M
+    } cases[] = {
+        { 0, 1u << 17, 32, 2, 2 }, { 0, 1u << 20, 3, 2, 2 },
+        { 8, 1u << 15, 32, 2, 2 }, { 8, 1u << 17, 3, 2, 2 },
+        { 2, 1u << 16, 32, 2, 2 }, { 2, 1u << 19, 3, 2, 2 },
+        { 4, 1u << 17, 8, 2, 2 },  { 4, 1u << 18, 3, 2, 2 },
+        { 13, 600, 600, 16, 8 },   { 8, 1000, 1000, 8, 4 },
+    };
+    for (const auto & c : cases) {
+        const ExtCtx  X(FIELDS[c.t]);
+        const RefGF & R = X.R;
+        snprintf(where, sizeof(where), "EXT product polls GF(%u^%u): %u x %u",
+                 R.p, R.e, c.rows, c.cols);
+        const ref::Mat M = rmat(R, c.rows, c.cols), V = rmat(R, 1, c.cols),
+                       U = rmat(R, 1, c.rows);
+        Obj m(X, M), v(X, V), u(X, U), w(X, 1, c.rows), x(X, 1, c.cols);
+        const uint64_t words = packmat_matrix_words(X.f, c.rows, c.cols);
+        stops(
+            "M * v",
+            [&](Poller * p) {
+                return packmat_mat_mul_vec(w.v, m.v, v.v, count_poll, p);
+            },
+            [&]() { return packmat_check_invariants(w.v); },
+            (unsigned)(words * c.mv / 2 >> 16));
+        CHECK(w.holds(X, ref::transpose(rprod(R, M, ref::transpose(V)))));
+        Scratch s(packmat_mul_scratch(X.f, 1, c.rows, c.cols));
+        stops(
+            "v * M",
+            [&](Poller * p) {
+                return packmat_vec_mul_mat(x.v, u.v, m.v, s.data(),
+                                           count_poll, p);
+            },
+            [&]() { return packmat_check_invariants(x.v) && s.ok(); },
+            (unsigned)(words * c.vm / 2 >> 16));
+        CHECK(x.holds(X, rprod(R, U, M)));
+    }
+}
+
 // A long Kronecker product polls about once per 2^16 words (POLL_WORK) of
 // its blocks, not only once for clearing them: 2 x 2 without zeros by
 // 1000 x 1000 over GF(11^2)
@@ -1161,4 +1209,5 @@ void test_ext()
     test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
     test_kron_polls();
     test_zero_polls();
+    test_product_polls();
 }
