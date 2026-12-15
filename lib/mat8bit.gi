@@ -626,57 +626,18 @@ InstallMethod(AdditiveInverseMutable, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsAdditiveElementWithZero
          and IsSmallList ],
         0,
-        function(mat)
-    local neg,i,negv;
-    neg := [mat![1]];
-    for i in [2..mat![1]+1] do
-        negv := AdditiveInverseMutable(mat![i]);
-        SetFilterObj(negv, IsLockedRepresentationVector);
-        neg[i] := negv;
-    od;
-    Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),true), neg);
-    return neg;
-end);
+        mat -> AINV_MAT8BIT(mat, 2));
 
 InstallMethod(AdditiveInverseImmutable, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsAdditiveElementWithZero
          and IsSmallList ],
         0,
-        function(mat)
-    local neg,i,negv;
-    neg := [mat![1]];
-    for i in [2..mat![1]+1] do
-        negv := AdditiveInverseImmutable(mat![i]);
-        SetFilterObj(negv, IsLockedRepresentationVector);
-        neg[i] := negv;
-    od;
-    Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),false), neg);
-    return neg;
-end);
+        mat -> AINV_MAT8BIT(mat, 0));
 
 InstallMethod(AdditiveInverseSameMutability, "an 8-bit matrix",
         [Is8BitMatrixRep and IsMatrix and IsAdditiveElementWithZero
          and IsSmallList],
-function(mat)
-  local inv_func, neg, i;
-
-  if IsMutable(mat[1]) then
-    inv_func := AdditiveInverseMutable;
-  else
-    inv_func := AdditiveInverseImmutable;
-  fi;
-  neg := [mat![1]];
-  for i in [2..mat![1]+1] do
-    neg[i] := inv_func(mat![i]);
-    SetFilterObj(neg[i], IsLockedRepresentationVector);
-  od;
-  if IsMutable(mat) then
-    Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),true), neg);
-  else
-    Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),false), neg);
-  fi;
-  return neg;
-end);
+        mat -> AINV_MAT8BIT(mat, 1));
 
 #############################################################################
 ##
@@ -686,63 +647,19 @@ InstallMethod( ZeroMutable, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsAdditiveElementWithZero
          and IsSmallList ],
         0,
-        function(mat)
-    local z, i,zv;
-    z := [mat![1]];
-    for i in [2..mat![1]+1] do
-        zv := ZERO_VEC8BIT(mat![i]);
-        SetFilterObj(zv, IsLockedRepresentationVector);
-        z[i] := zv;
-    od;
-    Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),true), z);
-    return z;
-end);
+        mat -> ZERO_MAT8BIT(mat, 2));
 
 InstallMethod( ZeroImmutable, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsAdditiveElementWithZero
          and IsSmallList ],
         0,
-        function(mat)
-    local z, i,zv;
-    z := [mat![1]];
-    zv := ZERO_VEC8BIT(mat![2]);
-    SetFilterObj(zv, IsLockedRepresentationVector);
-    MakeImmutable(zv);
-    for i in [2..mat![1]+1] do
-        z[i] := zv;
-    od;
-    Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),false), z);
-    return z;
-end);
+        mat -> ZERO_MAT8BIT(mat, 0));
 
 InstallMethod( ZeroSameMutability, "8 bit matrix", true,
         [Is8BitMatrixRep and IsMatrix and IsAdditiveElementWithZero
          and IsSmallList ],
         0,
-        function(mat)
-    local z, i,zv;
-    z := [mat![1]];
-    if not IsMutable(mat![2]) then
-        zv := ZERO_VEC8BIT(mat![2]);
-        SetFilterObj(zv, IsLockedRepresentationVector);
-        MakeImmutable(zv);
-        for i in [2..mat![1]+1] do
-            z[i] := zv;
-        od;
-    else
-        for i in [2..mat![1]+1] do
-            zv := ZERO_VEC8BIT(mat![i]);
-            SetFilterObj(zv,IsLockedRepresentationVector);
-            z[i] := zv;
-        od;
-    fi;
-    if IsMutable(mat) then
-       Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),true), z);
-    else
-        Objectify(TYPE_MAT8BIT(Q_VEC8BIT(mat![2]),false), z);
-    fi;
-    return z;
-end);
+        mat -> ZERO_MAT8BIT(mat, 1));
 
 
 #############################################################################

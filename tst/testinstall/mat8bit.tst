@@ -704,13 +704,24 @@ gap> List([m, mm, mx], x -> Z(3) * x = List(x, v -> Z(3) * v));
 [ true, true, true ]
 gap> r := Z(81) * mm;; [IsPlistRep(r), r = List(mm, v -> Z(81) * v)];
 [ true, true ]
+gap> List([m, mm, mx], x -> mut(-x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
+gap> List([m, mm, mx], x -> mut(AdditiveInverse(x)));
+[ [ false, false, false ], [ false, false, false ], [ false, false, false ] ]
+gap> List([m, mm, mx], x -> mut(AdditiveInverseMutable(x)));
+[ [ true, true, true ], [ true, true, true ], [ true, true, true ] ]
+gap> List([m, mm, mx], x -> mut(x ^ 1));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(ZeroSameMutability(x)));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
 
 # rows of new matrices do not inherit a stored IsZero
 gap> m := ImmutableMatrix(GF(7), [[0, 0], [1, 1]] * Z(7));;
 gap> IsZero(m[1]) and HasIsZero(m[1]);
 true
 gap> ok := x -> ForAll(x, v -> IsZero(v) = ForAll(v, IsZero));;
-gap> ForAll([One(m), m ^ 0, OneMutable(m), Z(7) * m, m * Z(7)^2], ok);
+gap> ForAll([One(m), m ^ 0, OneMutable(m), Z(7) * m, m * Z(7)^2,
+>   -m, AdditiveInverseMutable(m), MutableCopyMatrix(m), m ^ 1], ok);
 true
 
 #

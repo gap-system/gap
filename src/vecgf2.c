@@ -997,9 +997,12 @@ static BOOL ResultRowsMutable(Obj mat, UInt mut)
 
 /****************************************************************************
 **
-*F  ZeroGF2Mat( <nrows>, <ncols>, <mutmat>, <mutrows> ) . . zero GF2 matrix
+*F  ZeroGF2Mat( <nrows>, <ncols>, <mutmat>, <mutrows>, <share> )  zero matrix
+**
+**  With <share>, immutable rows are all the same vector.
 */
-static Obj ZeroGF2Mat(UInt nrows, UInt ncols, BOOL mutmat, BOOL mutrows)
+static Obj
+ZeroGF2Mat(UInt nrows, UInt ncols, BOOL mutmat, BOOL mutrows, BOOL share)
 {
     Obj mat = NewBag(T_POSOBJ, SIZE_PLEN_GF2MAT(nrows));
     SET_TYPE_POSOBJ(mat, mutmat ? TYPE_LIST_GF2MAT : TYPE_LIST_GF2MAT_IMM);
@@ -1007,9 +1010,10 @@ static Obj ZeroGF2Mat(UInt nrows, UInt ncols, BOOL mutmat, BOOL mutrows)
 
     Obj type =
         mutrows ? TYPE_LIST_GF2VEC_LOCKED : TYPE_LIST_GF2VEC_IMM_LOCKED;
+    Obj row = 0;
     for (UInt i = 1; i <= nrows; i++) {
-        Obj row;
-        NEW_GF2VEC(row, type, ncols);
+        if (!row || mutrows || !share)
+            NEW_GF2VEC(row, type, ncols);
         SET_ELM_GF2MAT(mat, i, row);
         CHANGED_BAG(mat);
     }
@@ -1023,10 +1027,43 @@ static Obj ZeroGF2Mat(UInt nrows, UInt ncols, BOOL mutmat, BOOL mutrows)
 */
 static Obj IdentityGF2Mat(UInt n, BOOL mutmat, BOOL mutrows)
 {
-    Obj mat = ZeroGF2Mat(n, n, mutmat, mutrows);
+    Obj mat = ZeroGF2Mat(n, n, mutmat, mutrows, FALSE);
     for (UInt i = 1; i <= n; i++)
         BLOCK_ELM_GF2VEC(ELM_GF2MAT(mat, i), i) |= MASK_POS_GF2VEC(i);
     return mat;
+}
+
+
+/****************************************************************************
+**
+*F  CopyGF2Mat( <mat>, <mut> )  . . . . . . . . . . . . . . copy of GF2 matrix
+**
+**  <mut> is as for 'ResultMatMutable', except that for 1 each row keeps its
+**  mutability. Rows that are immutable in <mat> and in the copy are shared,
+**  so is an immutable <mat> unless <mut> is 2.
+*/
+static Obj CopyGF2Mat(Obj mat, UInt mut)
+{
+    BOOL mutmat = ResultMatMutable(mat, mut);
+    if (!mutmat && !IS_MUTABLE_OBJ(mat))
+        return mat;
+
+    UInt len = LEN_GF2MAT(mat);
+    Obj  res = NewBag(T_POSOBJ, SIZE_PLEN_GF2MAT(len));
+    SET_TYPE_POSOBJ(res, mutmat ? TYPE_LIST_GF2MAT : TYPE_LIST_GF2MAT_IMM);
+    SET_LEN_GF2MAT(res, len);
+    for (UInt i = 1; i <= len; i++) {
+        Obj  row = ELM_GF2MAT(mat, i);
+        BOOL mutrow = mut == 2 || (mut == 1 && IS_MUTABLE_OBJ(row));
+        if (mutrow || IS_MUTABLE_OBJ(row)) {
+            row = ShallowCopyVecGF2(row);
+            SetTypeDatObj(row, mutrow ? TYPE_LIST_GF2VEC_LOCKED
+                                      : TYPE_LIST_GF2VEC_IMM_LOCKED);
+        }
+        SET_ELM_GF2MAT(res, i, row);
+        CHANGED_BAG(res);
+    }
+    return res;
 }
 
 
@@ -1058,7 +1095,7 @@ static Obj InverseGF2Mat(Obj mat, UInt mut)
 
     // special routes for very small matrices
     if (len == 0) {
-        return ZeroGF2Mat(0, 0, mutmat, mutrows);
+        return ZeroGF2Mat(0, 0, mutmat, mutrows, FALSE);
     }
     if (len == 1) {
         row = ELM_GF2MAT(mat, 1);
@@ -2289,6 +2326,40 @@ static Obj FuncINV_GF2MAT_IMMUTABLE(Obj self, Obj mat)
 
 /****************************************************************************
 **
+*F  ZeroGF2MatLike( <mat>, <mut> )  . . . . .  zero matrix the shape of <mat>
+**
+**  <mut> is as for 'ResultMatMutable'.
+*/
+static Obj ZeroGF2MatLike(Obj mat, UInt mut)
+{
+    UInt len = LEN_GF2MAT(mat);
+    UInt ncols = len ? LEN_GF2VEC(ELM_GF2MAT(mat, 1)) : 0;
+    return ZeroGF2Mat(len, ncols, ResultMatMutable(mat, mut),
+                      ResultRowsMutable(mat, mut), TRUE);
+}
+
+static Obj FuncZERO_GF2MAT(Obj self, Obj mat, Obj mut)
+{
+    RequireGF2MatRep(SELF_NAME, mat);
+    return ZeroGF2MatLike(mat, GetBoundedInt(SELF_NAME, mut, 0, 2));
+}
+
+
+/****************************************************************************
+**
+*F  FuncCOPY_GF2MAT( <self>, <mat>, <mut> ) . . . . . . . . copy of GF2 matrix
+**
+**  See 'CopyGF2Mat'. Over GF(2) this is also the additive inverse.
+*/
+static Obj FuncCOPY_GF2MAT(Obj self, Obj mat, Obj mut)
+{
+    RequireGF2MatRep(SELF_NAME, mat);
+    return CopyGF2Mat(mat, GetBoundedInt(SELF_NAME, mut, 0, 2));
+}
+
+
+/****************************************************************************
+**
 *F  FuncONE_GF2MAT( <self>, <mat>, <mut> )  . . . . . identity of GF2 matrix
 **
 **  <mut> is as for 'ResultMatMutable'. Returns 'fail' if <mat> is not
@@ -2320,29 +2391,9 @@ static Obj ProdGF2MatFFE(Obj mat, Obj ffe)
     if (!IS_FFE(ffe) || CHAR_FF(FLD_FFE(ffe)) != 2 || VAL_FFE(ffe) > 1)
         return TRY_NEXT_METHOD;
 
-    UInt len = LEN_GF2MAT(mat);
-    BOOL mutmat = IS_MUTABLE_OBJ(mat);
-    if (VAL_FFE(ffe) == 0) {
-        UInt ncols = len ? LEN_GF2VEC(ELM_GF2MAT(mat, 1)) : 0;
-        return ZeroGF2Mat(len, ncols, mutmat, ResultRowsMutable(mat, 1));
-    }
-
-    // the product is <mat> itself; copy what is mutable
-    if (!mutmat)
-        return mat;
-    Obj res = NewBag(T_POSOBJ, SIZE_PLEN_GF2MAT(len));
-    SET_TYPE_POSOBJ(res, TYPE_LIST_GF2MAT);
-    SET_LEN_GF2MAT(res, len);
-    for (UInt i = 1; i <= len; i++) {
-        Obj row = ELM_GF2MAT(mat, i);
-        if (IS_MUTABLE_OBJ(row)) {
-            row = ShallowCopyVecGF2(row);
-            SetTypeDatObj(row, TYPE_LIST_GF2VEC_LOCKED);
-        }
-        SET_ELM_GF2MAT(res, i, row);
-        CHANGED_BAG(res);
-    }
-    return res;
+    if (VAL_FFE(ffe) == 0)
+        return ZeroGF2MatLike(mat, 1);
+    return CopyGF2Mat(mat, 1);
 }
 
 static Obj FuncPROD_FFE_GF2MAT(Obj self, Obj ffe, Obj mat)
@@ -4374,6 +4425,8 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_1ARGS(INV_GF2MAT_IMMUTABLE, gf2mat),
     GVAR_FUNC_1ARGS(INV_PLIST_GF2VECS_DESTRUCTIVE, list),
     GVAR_FUNC_2ARGS(ONE_GF2MAT, gf2mat, mut),
+    GVAR_FUNC_2ARGS(ZERO_GF2MAT, gf2mat, mut),
+    GVAR_FUNC_2ARGS(COPY_GF2MAT, gf2mat, mut),
     GVAR_FUNC_2ARGS(PROD_FFE_GF2MAT, ffe, gf2mat),
     GVAR_FUNC_2ARGS(PROD_GF2MAT_FFE, gf2mat, ffe),
     GVAR_FUNC_2ARGS(SUM_GF2VEC_GF2VEC, gf2vec, gf2vec),

@@ -988,12 +988,10 @@ InstallMethodWithRandomSource( Randomize,
 InstallOtherMethod( MutableCopyMatrix, "for an 8bit matrix",
   [ Is8BitMatrixRep ],
   function( m )
-    local mm;
-    mm := List(m,ShallowCopy);
-    if Length(mm) > 0 and Length(mm[1]) > 0 then
-        CONV_MAT8BIT(mm, Q_VEC8BIT(m![2]));
+    if m![1] = 0 then
+        return [];
     fi;
-    return mm;
+    return COPY_MAT8BIT(m, 2);
   end );
 InstallMethod( MatElm, "for an 8bit matrix and two integers",
   [ Is8BitMatrixRep, IsPosInt, IsPosInt ],
