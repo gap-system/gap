@@ -17,11 +17,13 @@
 **    column j holds the coefficients of s x^j. GF2 and GF3 planes, and PK
 **    planes of one unit, combine the units at one place of all planes in
 **    registers, d_k = sum_j M_s[k][j] v_j; other planes go plane by
-**    plane, in place by the Gauss-Jordan steps of M_s.
-**  - v * M and M * v sum the products of planes a and b into the
-**    coefficient of x^(a+b) on all planes at once where that pays (rows
-**    that share units; v * M on wide rows over GF2 planes, e >= 4), then
-**    reduce those of x^t, t >= e, by the polynomial.
+**    plane, in place by the Gauss-Jordan steps of M_s. Vectors and rows of
+**    at most 64 cells read M_s at e = E from its columns in exp.
+**  - v * M and M * v on all planes at once where that pays (rows that
+**    share units; v * M on wide rows over GF2 planes, e >= 4): sums of
+**    products of planes a and b at x^(a+b), reduced by the polynomial, or
+**    M * v as products of plane a of M with plane c of v x^a.
+**  - GF2 planes of at most 8 x 8: transposition and products in words.
 **  - Inverse of at most 32 rows over GF(2^e) or GF(q), q <= 256, on cells.
 **
 **  Products of matrices are e^2 products of planes: the product of x^i A_i
@@ -783,6 +785,293 @@ struct PkMul {
     }
 };
 
+/****************************************************************************
+**
+**  Multipliers at e = E, for vectors and rows of few units: M_s from its
+**  columns s x^j = exp[log s + j], a load each, where BitMul, Sparse and
+**  PkMul take 60-200 instructions to set up
+*/
+
+// The index of s x^j for j < E; s != 0
+template <unsigned E>
+EXT_INLINE void mul_columns(const packmat_field * f, uint64_t s, uint32_t * c)
+{
+    const uint16_t * ex = ext_exp(f);
+    const uint32_t   q1 = (uint32_t)f->n - 1, l = ext_log(f)[s];
+    for (unsigned j = 0; j < E; j++) {
+        const uint32_t t = l + j;
+        c[j] = ex[t >= q1 ? t - q1 : t];
+    }
+}
+
+// The digits d[k][j] = M_s[k][j] for odd p, from the columns
+template <unsigned E>
+EXT_INLINE void
+mul_digits(const packmat_field * f, uint64_t s, uint32_t (*d)[E])
+{
+    const ExtInfo & x = ext_info(f);
+    uint32_t        c[E];
+    mul_columns<E>(f, s, c);
+    for (unsigned j = 0; j < E; j++) {
+        uint32_t v = c[j];
+        for (unsigned k = 0; k < E; k++) {
+            const uint32_t t = (uint32_t)(((uint64_t)v * x.mu) >> 32);
+            d[k][j] = v - t * x.p;
+            v = t;
+        }
+    }
+}
+
+// GF2 planes: y_k is the sum of the x_j with M_s[k][j] = 1; E <= 3 by
+// masks in registers, else by tables of the sums of 4 planes indexed by
+// the rows of M_s, as BitMul
+template <unsigned E, bool MASKS = (E <= 3)>
+struct Gf2Mul;
+
+template <unsigned E>
+struct Gf2Mul<E, true> {
+    typedef Unit1         U;
+    static const uint32_t e = E;
+    uint64_t              m[E][E];    // all ones iff M_s[k][j] = 1
+
+    EXT_INLINE Gf2Mul(const packmat_field * f, uint64_t s)
+    {
+        uint32_t c[E];
+        mul_columns<E>(f, s, c);
+        for (unsigned k = 0; k < E; k++)
+            for (unsigned j = 0; j < E; j++)
+                m[k][j] = 0 - (uint64_t)((c[j] >> k) & 1);
+    }
+
+    EXT_INLINE void apply(const U::T * x, U::T * y) const
+    {
+        for (unsigned k = 0; k < E; k++) {
+            uint64_t z = x[0].a & m[k][0];
+            for (unsigned j = 1; j < E; j++)
+                z ^= x[j].a & m[k][j];
+            y[k].a = z;
+        }
+    }
+
+    static void add(uint64_t * p, const U::T & y)
+    {
+        U::add(p, y);
+    }
+};
+
+// t[i] the sum of the x_j for the bits j of i, filled in Gray code order,
+// each entry the last one plus one plane, so that none is read back
+EXT_INLINE void
+gray16(uint64_t * t, uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3)
+{
+    uint64_t v = x0;
+    t[0] = 0;
+    t[1] = v;
+    t[3] = v ^= x1;
+    t[2] = v ^= x0;
+    t[6] = v ^= x2;
+    t[7] = v ^= x0;
+    t[5] = v ^= x1;
+    t[4] = v ^= x0;
+    t[12] = v ^= x3;
+    t[13] = v ^= x0;
+    t[15] = v ^= x1;
+    t[14] = v ^= x0;
+    t[10] = v ^= x2;
+    t[11] = v ^= x0;
+    t[9] = v ^= x1;
+    t[8] = v ^= x0;
+}
+
+template <unsigned E>
+struct Gf2Mul<E, false> {
+    typedef Unit1         U;
+    static const uint32_t e = E;
+    static const unsigned G = (E + 3) / 4;
+    uint64_t              rows;    // row k of M_s in byte k
+
+    EXT_INLINE Gf2Mul(const packmat_field * f, uint64_t s)
+    {
+        uint32_t c[E];
+        mul_columns<E>(f, s, c);
+        uint64_t x = 0;
+        for (unsigned j = 0; j < E; j++)
+            x |= (uint64_t)c[j] << (8 * j);
+        rows = transpose8(x);
+    }
+
+    EXT_INLINE void apply(const U::T * x, U::T * y) const
+    {
+        uint64_t t[G][16];
+        for (unsigned g = 0; g < G; g++)
+            gray16(t[g], x[4 * g].a, 4 * g + 1 < E ? x[4 * g + 1].a : 0,
+                   4 * g + 2 < E ? x[4 * g + 2].a : 0,
+                   4 * g + 3 < E ? x[4 * g + 3].a : 0);
+        for (unsigned k = 0; k < E; k++) {
+            uint64_t z = t[0][(rows >> (8 * k)) & 15];
+            for (unsigned g = 1; g < G; g++)
+                z ^= t[g][(rows >> (8 * k + 4 * g)) & 15];
+            y[k].a = z;
+        }
+    }
+
+    static void add(uint64_t * p, const U::T & y)
+    {
+        U::add(p, y);
+    }
+};
+
+// GF3 planes: masks of the nonzero entries of M_s and of those that are 2,
+// which swap the planes
+template <unsigned E>
+struct Gf3Mul {
+    typedef Unit3         U;
+    static const uint32_t e = E;
+    uint64_t              nz[E][E], two[E][E];
+
+    EXT_INLINE Gf3Mul(const packmat_field * f, uint64_t s)
+    {
+        uint32_t d[E][E];
+        mul_digits<E>(f, s, d);
+        for (unsigned k = 0; k < E; k++)
+            for (unsigned j = 0; j < E; j++) {
+                nz[k][j] = 0 - (uint64_t)(d[k][j] != 0);
+                two[k][j] = 0 - (uint64_t)(d[k][j] >> 1);
+            }
+    }
+
+    EXT_INLINE void apply(const U::T * x, U::T * y) const
+    {
+        for (unsigned k = 0; k < E; k++) {
+            uint64_t a = 0, b = 0;
+            for (unsigned j = 0; j < E; j++) {
+                const uint64_t t = two[k][j], n = nz[k][j];
+                const uint64_t u = ((x[j].a & ~t) | (x[j].b & t)) & n;
+                const uint64_t v = ((x[j].b & ~t) | (x[j].a & t)) & n;
+                if (j == 0) {
+                    a = u;
+                    b = v;
+                }
+                else {
+                    Gf3::add(a, b, a, b, u, v);
+                }
+            }
+            y[k].a = a;
+            y[k].b = b;
+        }
+    }
+
+    static void add(uint64_t * p, const U::T & y)
+    {
+        U::add(p, y);
+    }
+};
+
+// PK planes: PkMul at e = E
+template <unsigned E>
+struct PkMulE {
+    typedef UnitPk        U;
+    static const uint32_t e = E;
+    uint32_t              p;
+    uint64_t              P;
+    uint32_t              a[E][E];
+
+    EXT_INLINE PkMulE(const packmat_field * f, uint64_t s)
+        : p(ext_info(f).p), P(Pk::ps(*ext_plane(f)))
+    {
+        mul_digits<E>(f, s, a);
+    }
+
+    EXT_INLINE void apply(const U::T * x, U::T * y) const
+    {
+        uint64_t mul[E][8];
+        for (unsigned j = 0; j < E; j++) {
+            mul[j][0] = 0;
+            mul[j][1] = x[j].a;
+            for (uint32_t c = 2; c < p; c++)
+                mul[j][c] = Pk::reduce(mul[j][c - 1] + x[j].a, P);
+        }
+        for (unsigned k = 0; k < E; k++) {
+            uint64_t z = mul[0][a[k][0]];
+            for (unsigned j = 1; j < E; j++)
+                z = Pk::reduce(z + mul[j][a[k][j]], P);
+            y[k].a = z;
+        }
+    }
+
+    void add(uint64_t * w, const U::T & y) const
+    {
+        w[0] = Pk::reduce(w[0] + y.a, P);
+    }
+};
+
+template <unsigned E>
+const uint32_t Gf2Mul<E, true>::e;
+template <unsigned E>
+const uint32_t Gf2Mul<E, false>::e;
+template <unsigned E>
+const uint32_t Gf3Mul<E>::e;
+template <unsigned E>
+const uint32_t PkMulE<E>::e;
+
+// Short paths: GF2 planes with e <= 8, GF3 with e <= 4, PK with e <= 3,
+// rows and vectors of at most SHORT_UNITS units
+const uint32_t SHORT_UNITS = 4;
+
+inline bool short_degree(const packmat_field * pf, uint32_t e)
+{
+    return pf->kind == PACKMAT_GF2   ? e <= 8
+           : pf->kind == PACKMAT_GF3 ? e <= 4
+           : pf->kind == PACKMAT_PK  ? e <= 3
+                                     : false;
+}
+
+// op.template run<Mul>(f, s) for the multiplier of s at e = f->degree,
+// short_degree; each run out of line, so that it has its own frame and
+// this switch none
+template <class Op>
+EXT_INLINE void with_short_mul(const packmat_field * f, uint64_t s, Op op)
+{
+    switch (ext_plane(f)->kind) {
+    case PACKMAT_GF2:
+        switch (f->degree) {
+        case 2:
+            return op.template run<Gf2Mul<2>>(f, s);
+        case 3:
+            return op.template run<Gf2Mul<3>>(f, s);
+        case 4:
+            return op.template run<Gf2Mul<4>>(f, s);
+        case 5:
+            return op.template run<Gf2Mul<5>>(f, s);
+        case 6:
+            return op.template run<Gf2Mul<6>>(f, s);
+        case 7:
+            return op.template run<Gf2Mul<7>>(f, s);
+        default:
+            return op.template run<Gf2Mul<8>>(f, s);
+        }
+    case PACKMAT_GF3:
+        switch (f->degree) {
+        case 2:
+            return op.template run<Gf3Mul<2>>(f, s);
+        case 3:
+            return op.template run<Gf3Mul<3>>(f, s);
+        default:
+            return op.template run<Gf3Mul<4>>(f, s);
+        }
+    default:
+        if (f->degree == 2)
+            return op.template run<PkMulE<2>>(f, s);
+        return op.template run<PkMulE<3>>(f, s);
+    }
+}
+
+// Units of a vector of n > 0 cells
+inline uint32_t vec_units(const packmat_field * pf, uint32_t n)
+{
+    return (n - 1) / pf->cpw + 1;
+}
+
 // PK planes take their units for rows of one unit, and for objects of one
 // unit; wider ones are faster plane by plane
 inline bool pk_units(const Planes & P)
@@ -901,6 +1190,102 @@ void units_addmul_row(const Planes & D,
             x[t] = U::load(a + t * awords + v * U::UW, m);
         unit_add(d, dwords, M, u * U::UW, x);
     }
+}
+
+// d = M a, or d += M a if ADD, over vectors of `words` words a plane; d
+// may be a
+template <bool ADD, class Mul>
+EXT_INLINE void
+short_vec_pass(uint64_t * d, const uint64_t * a, size_t words, const Mul & M)
+{
+    typedef typename Mul::U U;
+    for (size_t w = 0; w < words; w += U::UW) {
+        typename U::T x[Mul::e], y[Mul::e];
+        for (uint32_t j = 0; j < Mul::e; j++)
+            x[j] = U::load(a + j * words + w, ~(uint64_t)0);
+        M.apply(x, y);
+        for (uint32_t k = 0; k < Mul::e; k++) {
+            if (ADD)
+                M.add(d + k * words + w, y[k]);
+            else
+                U::put(d + k * words + w, y[k], ~(uint64_t)0);
+        }
+    }
+}
+
+template <bool ADD, class Mul>
+EXT_NOINLINE void short_vec_run(uint64_t *            d,
+                                const uint64_t *      a,
+                                size_t                words,
+                                const packmat_field * f,
+                                uint64_t              s)
+{
+    short_vec_pass<ADD>(d, a, words, Mul(f, s));
+}
+
+template <bool ADD>
+struct ShortVec {
+    uint64_t *       d;
+    const uint64_t * a;
+    size_t           words;
+    template <class Mul>
+    EXT_INLINE void run(const packmat_field * f, uint64_t s) const
+    {
+        short_vec_run<ADD, Mul>(d, a, words, f, s);
+    }
+};
+
+// Vectors of 1 to 64 cells at short_degree, which short_vec takes
+inline bool short_vec_shape(packmat_mat d)
+{
+    return d.nrows == 1 && d.ncols - 1 < 64 &&
+           short_degree(ext_plane(d.f), d.f->degree);
+}
+
+// Rows [from, to) of one unit on GF2 and GF3 planes, at most SHORT_UNITS
+// on PK planes; from < to
+inline bool
+short_row(const packmat_field * pf, uint32_t e, uint32_t from, uint32_t to)
+{
+    if (!short_degree(pf, e))
+        return false;
+    return pf->kind == PACKMAT_PK
+               ? (to - 1) / UnitPk::CPW - from / UnitPk::CPW < SHORT_UNITS
+               : (to - 1) / 64 == from / 64;
+}
+
+// Row operations by the multiplier of s: Op's operator()(Mul) out of line
+template <class Op, class Mul>
+EXT_NOINLINE void
+short_row_run(const Op & op, const packmat_field * f, uint64_t s)
+{
+    op(Mul(f, s));
+}
+
+template <class Op>
+struct ShortRow {
+    const Op & op;
+    template <class Mul>
+    EXT_INLINE void run(const packmat_field * f, uint64_t s) const
+    {
+        short_row_run<Op, Mul>(op, f, s);
+    }
+};
+
+template <class Op>
+EXT_INLINE void short_mul(const packmat_field * f, uint64_t s, const Op & op)
+{
+    with_short_mul(f, s, ShortRow<Op>{ op });
+}
+
+// d = s a, or d += s a if ADD, for vectors of short_vec_shape; s >= p
+template <bool ADD>
+EXT_INLINE void short_vec(packmat_mat d, packmat_mat a, uint64_t s)
+{
+    const packmat_field * pf = ext_plane(d.f);
+    const size_t          words =
+        (size_t)vec_units(pf, d.ncols) * (pf->kind == PACKMAT_GF3 ? 2 : 1);
+    with_short_mul(d.f, s, ShortVec<ADD>{ d.w, a.w, words });
 }
 
 // The loops above as operands of with_bit_masks. They copy the planes: a
@@ -1251,8 +1636,18 @@ void neg(packmat_mat d, packmat_mat a)
 
 void scale(packmat_mat d, packmat_mat a, uint64_t s);
 
-// d += s a; d may be a
+// d += s a; d may be a. The vectors of short_vec go first, without the
+// frame of the other routes.
+EXT_NOINLINE void addmul_planes(packmat_mat d, packmat_mat a, uint64_t s);
+
 void addmul(packmat_mat d, packmat_mat a, uint64_t s)
+{
+    if (s >= char_of(d.f) && d.w != a.w && short_vec_shape(d))
+        return short_vec<true>(d, a, s);
+    addmul_planes(d, a, s);
+}
+
+void addmul_planes(packmat_mat d, packmat_mat a, uint64_t s)
 {
     if (s == 0)
         return;
@@ -1300,7 +1695,16 @@ void addmul(packmat_mat d, packmat_mat a, uint64_t s)
                 op.addmul(D[k], A[j], M.a[k][j]);
 }
 
+EXT_NOINLINE void scale_planes(packmat_mat d, packmat_mat a, uint64_t s);
+
 void scale(packmat_mat d, packmat_mat a, uint64_t s)
+{
+    if (s >= char_of(d.f) && short_vec_shape(d))
+        return short_vec<false>(d, a, s);
+    scale_planes(d, a, s);
+}
+
+void scale_planes(packmat_mat d, packmat_mat a, uint64_t s)
 {
     const Planes D(d), A(a, D);
     if (s < char_of(d.f)) {
@@ -1413,7 +1817,20 @@ EXT_NOINLINE void pk_addmul_row(const Planes & D,
 // plane by plane, others through the sparse rows of GF2 and GF3 planes and
 // the units of PK planes of short rows, else plane by plane, in place by
 // the Gauss-Jordan steps of M_s
+EXT_NOINLINE void scale_row_planes(
+    packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to);
+
 void scale_row(
+    packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
+{
+    if (from < to && s >= char_of(m.f) &&
+        short_row(ext_plane(m.f), m.f->degree, from, to))
+        return short_mul(
+            m.f, s, UnitsScaleRow{ Planes(m, Planes::Row()), i, from, to });
+    scale_row_planes(m, i, s, from, to);
+}
+
+void scale_row_planes(
     packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
 {
     if (from >= to || s == 1)
@@ -1453,6 +1870,14 @@ void scale_row(
     apply_row(P, i, ip, from, to);
 }
 
+EXT_NOINLINE void addmul_row_planes(packmat_mat d,
+                                    uint32_t    i,
+                                    packmat_mat a,
+                                    uint32_t    j,
+                                    uint64_t    s,
+                                    uint32_t    from,
+                                    uint32_t    to);
+
 // Row j of a is read only, unless it is row i of d
 void addmul_row(packmat_mat d,
                 uint32_t    i,
@@ -1461,6 +1886,23 @@ void addmul_row(packmat_mat d,
                 uint64_t    s,
                 uint32_t    from,
                 uint32_t    to)
+{
+    if (from < to && s >= char_of(d.f) && (d.w != a.w || i != j) &&
+        short_row(ext_plane(d.f), d.f->degree, from, to))
+        return short_mul(d.f, s,
+                         UnitsAddmulRow{ Planes(d, Planes::Row()),
+                                         Planes(a, Planes::Row()), i, j, from,
+                                         to });
+    addmul_row_planes(d, i, a, j, s, from, to);
+}
+
+void addmul_row_planes(packmat_mat d,
+                       uint32_t    i,
+                       packmat_mat a,
+                       uint32_t    j,
+                       uint64_t    s,
+                       uint32_t    from,
+                       uint32_t    to)
 {
     if (from >= to || s == 0)
         return;
@@ -1622,8 +2064,46 @@ void copy_submatrix(packmat_mat   d,
         op.copy_submatrix(D[t], A[t], drows, srows, dcols, scols);
 }
 
+// GF2 planes of 1 to 8 rows and columns: a word a plane
+
+inline bool small_gf2(packmat_mat m)
+{
+    return m.nrows - 1 < 8 && m.ncols - 1 < 8 &&
+           ext_plane(m.f)->kind == PACKMAT_GF2;
+}
+
+// The rows of an n x m plane word as bytes, and back
+inline uint64_t rows_to_bytes(uint64_t w, uint32_t n, uint32_t m)
+{
+    if (m == 8)
+        return w;
+    uint64_t x = 0;
+    for (uint32_t i = 0; i < n; i++)
+        x |= ((w >> (i * m)) & bit_range(0, m)) << (8 * i);
+    return x;
+}
+
+inline uint64_t bytes_to_rows(uint64_t x, uint32_t n, uint32_t m)
+{
+    if (m == 8)
+        return x;
+    uint64_t w = 0;
+    for (uint32_t i = 0; i < n; i++)
+        w |= ((x >> (8 * i)) & bit_range(0, m)) << (i * m);
+    return w;
+}
+
+EXT_NOINLINE void transpose_small(packmat_mat d, packmat_mat a)
+{
+    const uint32_t n = a.nrows, m = a.ncols, e = a.f->degree;
+    for (uint32_t t = 0; t < e; t++)
+        d.w[t] = bytes_to_rows(transpose8(rows_to_bytes(a.w[t], n, m)), m, n);
+}
+
 void transpose(packmat_mat d, packmat_mat a)
 {
+    if (small_gf2(a))
+        return transpose_small(d, a);
     const Planes D(d), A(a);
     const Ops &  op = ops(D.pf);
     for (uint32_t t = 0; t < D.e; t++)
@@ -1742,7 +2222,7 @@ struct VGf2 {
         return u[0];
     }
     // a += c b over `words` words; c is 1
-    void
+    EXT_INLINE void
     addmul(uint64_t * a, const uint64_t * b, size_t words, uint32_t) const
     {
         for (size_t k = 0; k < words; k++)
@@ -1764,7 +2244,7 @@ struct VGf3 {
         return u[0] | u[1];
     }
     // c = 2 = -1 swaps the planes of b
-    void
+    EXT_INLINE void
     addmul(uint64_t * a, const uint64_t * b, size_t words, uint32_t c) const
     {
         const size_t s = c >> 1;
@@ -1937,6 +2417,68 @@ int vec_mul_shared(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
     return PACKMAT_OK;
 }
 
+// GF2 planes, 5 <= e <= 8, rows of M of at most 8 cells: row i of M as the
+// polynomial Q_i whose coefficient of x^a, byte a, is plane a of row i;
+// T = sum_i v_i Q_i over bytes in two words, a shift of Q_i for each bit
+// of v_i; then the bytes T_t, t >= e, reduced by the polynomial
+template <unsigned E>
+EXT_NOINLINE int
+vec_mul_bytes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+{
+    const Planes    D(d), A(v), M(m);
+    const ExtInfo & xi = ext_info(d.f);
+    const uint32_t  e = E ? E : D.e, n = m.ncols, rpw = layout_rpw(64, n);
+    const uint64_t  k = m.nrows, lane = bit_range(0, n);
+    PACKMAT_ASSERT(e >= 5 && e <= 8 && n <= 8);
+    uint64_t lo = 0, hi = 0;
+    // v by groups of 8 cells, their indices as bytes
+    for (uint64_t i0 = 0; i0 < k; i0 += 8) {
+        const size_t   vu = (size_t)(i0 / 64);
+        const unsigned g = (unsigned)(i0 % 64);
+        uint64_t       x = 0;
+        for (uint32_t b = 0; b < e; b++)
+            x |= ((A.m.w[b * A.words + vu] >> g) & 0xff) << (8 * b);
+        if (x == 0)
+            continue;
+        x = transpose8(x);
+        for (unsigned c = 0; c < 8; c++) {
+            const uint64_t vi = (x >> (8 * c)) & 0xff;
+            if (vi == 0)
+                continue;
+            const uint64_t   i = i0 + c;
+            const uint64_t * u = M.m.w + (size_t)(i / rpw);
+            const unsigned   sh = (unsigned)(i % rpw) * n;
+            uint64_t         q = 0;
+            for (uint32_t a = 0; a < e; a++)
+                q |= ((u[a * M.words] >> sh) & lane) << (8 * a);
+            lo ^= q & (0 - (vi & 1));
+            for (uint32_t b = 1; b < e; b++) {
+                const uint64_t mb = 0 - ((vi >> b) & 1);
+                lo ^= (q << (8 * b)) & mb;
+                hi ^= (q >> (64 - 8 * b)) & mb;
+            }
+            // the row's e planes, e coefficients of v_i
+            if (pl.tick(2 * (uint64_t)e))
+                return PACKMAT_INTERRUPTED;
+        }
+    }
+    // x^t = x^(t - e) sum conway[j] x^j, from the top byte down
+    for (uint32_t t = 2 * e - 1; t-- > e;) {
+        uint64_t &     wt = t < 8 ? lo : hi;
+        const uint64_t x = (wt >> (8 * (t % 8))) & 0xff;
+        wt ^= x << (8 * (t % 8));
+        for (uint32_t j = 0; j < e; j++) {
+            if (!xi.conway[j])
+                continue;
+            const uint32_t s = t - e + j;
+            (s < 8 ? lo : hi) ^= x << (8 * (s % 8));
+        }
+    }
+    for (uint32_t a = 0; a < e; a++)
+        D.m.w[a * D.words] = (lo >> (8 * a)) & lane;
+    return PACKMAT_OK;
+}
+
 // Rows that share units
 template <class V>
 int vec_mul_by(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
@@ -1962,12 +2504,53 @@ int vec_mul(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
     case PACKMAT_GF2:
         if (m.ncols > 32)
             return vec_mul_planes(d, v, m, pl);
+        // e <= 4: few enough planes for the lanes
+        if (m.ncols <= 8 && d.f->degree >= 5 && d.f->degree <= 8)
+            return d.f->degree == 8 ? vec_mul_bytes<8>(d, v, m, pl)
+                                    : vec_mul_bytes<0>(d, v, m, pl);
         return vec_mul_by<VGf2>(d, v, m, pl);
     case PACKMAT_GF3:
         return vec_mul_by<VGf3>(d, v, m, pl);
     default:
         return vec_mul_by<VPk>(d, v, m, pl);
     }
+}
+
+// d = a b for GF2 planes of at most 8 x 8, E = e or 0 for any e: rows as
+// bytes, T_t = sum_(i+j=t) a_i b_j by the columns l of a_i as masks of the
+// rows times row l of b_j in every byte, then T_t, t >= e, reduced
+template <unsigned E>
+EXT_NOINLINE void mul_small(packmat_mat d, packmat_mat a, packmat_mat b)
+{
+    const ExtInfo & xi = ext_info(d.f);
+    const uint32_t  e = E ? E : d.f->degree, T = 2 * e - 1;
+    const uint32_t  n = a.nrows, k = a.ncols, m = b.ncols;
+    const uint64_t  B1 = 0x0101010101010101ull;
+    uint64_t        x[E ? E : EXT_MAX_DEGREE], y[E ? E : EXT_MAX_DEGREE];
+    for (uint32_t t = 0; t < e; t++) {
+        x[t] = rows_to_bytes(a.w[t], n, k);
+        y[t] = rows_to_bytes(b.w[t], k, m);
+    }
+    uint64_t acc[2 * (E ? E : EXT_MAX_DEGREE)] = { 0 };
+    for (uint32_t l = 0; l < k; l++) {
+        uint64_t r[E ? E : EXT_MAX_DEGREE];
+        for (uint32_t j = 0; j < e; j++)
+            r[j] = ((y[j] >> (8 * l)) & 0xff) * B1;
+        for (uint32_t i = 0; i < e; i++) {
+            const uint64_t c = ((x[i] >> l) & B1) * 0xff;
+            for (uint32_t j = 0; j < e; j++)
+                acc[i + j] ^= c & r[j];
+        }
+    }
+    // x^e = sum conway[j] x^j
+    uint64_t cm[E ? E : EXT_MAX_DEGREE];
+    for (uint32_t j = 0; j < e; j++)
+        cm[j] = 0 - (uint64_t)(xi.conway[j] != 0);
+    for (uint32_t t = T; t-- > e;)
+        for (uint32_t j = 0; j < e; j++)
+            acc[t - e + j] ^= acc[t] & cm[j];
+    for (uint32_t t = 0; t < e; t++)
+        d.w[t] = bytes_to_rows(acc[t], n, m);
 }
 
 int product(packmat_mat  d,
@@ -1983,6 +2566,25 @@ int product(packmat_mat  d,
     if (a.nrows == 1 && vec_mul_fused(d.f, b.ncols)) {
         Poll pl(poll, data);
         return vec_mul(d, a, b, pl);
+    }
+    if (small_gf2(a) && small_gf2(b)) {
+        switch (d.f->degree) {
+        case 2:
+            mul_small<2>(d, a, b);
+            break;
+        case 3:
+            mul_small<3>(d, a, b);
+            break;
+        case 4:
+            mul_small<4>(d, a, b);
+            break;
+        case 8:
+            mul_small<8>(d, a, b);
+            break;
+        default:
+            mul_small<0>(d, a, b);
+        }
+        return PACKMAT_OK;
     }
     const Planes D(d), A(a), B(b);
     const Ops &  op = ops(D.pf);
@@ -2020,28 +2622,11 @@ uint64_t gcd(uint64_t a, uint64_t b)
 **
 **  M * v on GF2 planes: d_i = sum_a x^a (row i of plane a) . v, where the
 **  dot product of a row of GF(2) with v is the sum of some v_j, an index
-**  of e bits. Rows that share a unit: tables of the sums of 4 consecutive
-**  v_j, a lookup per 4 cells of a plane row, and Horner's rule over a.
-**  Wider rows bit-sliced: the 2e - 1 parities of the ANDs of plane a of a
-**  row with plane b of v, summed over a + b, then the reduction. The bits
-**  of d gather in words of 64 rows.
+**  of e bits. Rows that share a unit: lanes of k bits, with v x^a in
+**  every lane and parities of lanes. Wider rows bit-sliced: the 2e - 1
+**  parities of the ANDs of plane a of a row with plane b of v, summed over
+**  a + b, then the reduction. The bits of d gather in words of 64 rows.
 */
-
-// Index c times x, for p = 2: the polynomial's low terms if bit e - 1 of
-// c falls off
-struct MulX2 {
-    uint32_t top, mask, low;
-    explicit MulX2(const ExtInfo & x)
-        : top(x.e - 1), mask((1u << x.e) - 1), low(0)
-    {
-        for (uint32_t j = 0; j < x.e; j++)
-            low |= (uint32_t)x.conway[j] << j;
-    }
-    uint32_t operator()(uint32_t c) const
-    {
-        return ((c << 1) & mask) ^ ((0 - (c >> top)) & low);
-    }
-};
 
 // Row i's bits r of d into the words dw of 64 rows, stored at the 64th
 // row and the last; E = e or 0 for any e
@@ -2070,100 +2655,118 @@ struct RowBits {
     }
 };
 
-// The v_j as indices, j < k <= 32: for e <= 8 by transposing bytes of the
-// planes
+// Bit l k of x_c becomes the parity of lane l of x_c, bits [l k, l k + k),
+// for c < e: windows of 1, 2, 4, ... bits, those of the binary expansion
+// of k added at their offsets
 template <unsigned E>
-void cell_indices(const Planes & V, uint32_t k, uint32_t * vj)
+EXT_INLINE void lane_parities(uint64_t * x, uint32_t e, uint32_t k)
 {
-    const uint32_t e = E ? E : V.e;
-    if (e <= 8) {
-        for (uint32_t j0 = 0; j0 < k; j0 += 8) {
-            uint64_t x = 0;
-            for (uint32_t b = 0; b < e; b++)
-                x |= ((V.m.w[b * V.words] >> j0) & 0xff) << (8 * b);
-            x = transpose8(x);
-            for (uint32_t j = 0; j < 8; j++)
-                vj[j0 + j] = (uint32_t)(x >> (8 * j)) & 0xff;
+    uint64_t r[E ? E : EXT_MAX_DEGREE];
+    for (uint32_t c = 0; c < (E ? E : e); c++)
+        r[c] = 0;
+    unsigned off = 0;
+    for (uint32_t w = 1;; w <<= 1) {
+        if (k & w) {
+            for (uint32_t c = 0; c < (E ? E : e); c++)
+                r[c] ^= x[c] >> off;
+            off += w;
         }
-        return;
+        if (2 * w > k)
+            break;
+        for (uint32_t c = 0; c < (E ? E : e); c++)
+            x[c] ^= x[c] >> w;
     }
-    for (uint32_t j = 0; j < k; j++) {
-        uint32_t c = 0;
-        for (uint32_t b = 0; b < e; b++)
-            c |= (uint32_t)((V.m.w[b * V.words] >> j) & 1) << b;
-        vj[j] = c;
-    }
+    for (uint32_t c = 0; c < (E ? E : e); c++)
+        x[c] = r[c];
 }
 
-// Rows of at most 32 cells, E = e or 0 for any e: per row the lanes of
-// all planes, then per 4 cells a lookup for each plane
-template <unsigned E>
-int mat_mul_vec_shared(const Planes & D,
-                       const Planes & M,
-                       const Planes & V,
-                       Poll &         pl)
-{
-    const uint32_t e = E ? E : D.e, k = M.m.ncols;
-    const uint64_t nr = M.m.nrows;
-    const MulX2    mulx(ext_info(D.m.f));
-    // the tables of the sums of the v_j, 4c <= j < 4c + 4; v_j = 0 for
-    // j >= k
-    uint32_t vj[32] = { 0 };
-    cell_indices<E>(V, k, vj);
-    const uint32_t C = (k + 3) / 4;
-    uint32_t       t[8][16];
-    for (uint32_t c = 0; c < C; c++) {
-        const uint32_t * x = vj + 4 * c;
-        uint32_t *       y = t[c];
-        y[0] = 0;
-        y[1] = x[0];
-        y[2] = x[1];
-        y[3] = x[0] ^ x[1];
-        for (unsigned m = 0; m < 4; m++)
-            y[4 + m] = x[2] ^ y[m];
-        for (unsigned m = 0; m < 8; m++)
-            y[8 + m] = x[3] ^ y[m];
+// Bits l k of x, l < rpw, gathered to bits l; for k >= 8 by one product,
+// whose terms meet at no position since rpw <= k
+struct LaneGather {
+    uint32_t k, rpw, top;
+    uint64_t magic;
+
+    LaneGather(uint32_t ncols, uint32_t r)
+        : k(ncols), rpw(r), top(0), magic(0)
+    {
+        if (k < 8)
+            return;
+        // bits (k - 1) j, j < rpw, moved up to top - (k - 1) l
+        top = (rpw - 1) * k;
+        for (uint32_t l = 0; l < rpw; l++)
+            magic = magic << (k - 1) | 1;
+        magic <<= rpw - 1;
     }
-    const uint32_t rpw = layout_rpw(64, k);
-    const uint64_t lane = bit_range(0, k);
-    RowBits<E>     out(D);
-    // e <= 8: the indices of 8 rows as bytes, transposed into plane bits
-    uint64_t rows8 = 0;
-    uint64_t i = 0;
-    for (size_t u = 0; i < nr; u++) {
-        uint64_t w[E ? E : EXT_MAX_DEGREE];
-        for (uint32_t a = 0; a < e; a++)
-            w[a] = M.m.w[a * M.words + u];
-        for (uint32_t l = 0; l < rpw && i < nr; l++, i++) {
-            uint64_t x[E ? E : EXT_MAX_DEGREE];
-            uint32_t s[E ? E : EXT_MAX_DEGREE];
-            for (uint32_t a = 0; a < e; a++) {
-                x[a] = (w[a] >> (l * k)) & lane;
-                s[a] = 0;
-            }
-            for (uint32_t c = 0; c < C; c++)
-                for (uint32_t a = 0; a < e; a++)
-                    s[a] ^= t[c][(x[a] >> (4 * c)) & 15];
-            uint32_t r = s[e - 1];
-            for (uint32_t a = e - 1; a-- > 0;)
-                r = mulx(r) ^ s[a];
-            if (E == 0 || E > 8) {
-                out.put(i, r, nr);
-            }
-            else {
-                rows8 |= (uint64_t)r << (8 * (i % 8));
-                if (i % 8 == 7 || i + 1 == nr) {
-                    const uint64_t y = transpose8(rows8);
-                    for (uint32_t a = 0; a < e; a++)
-                        D.m.w[a * D.words + i / 64] |= ((y >> (8 * a)) & 0xff)
-                                                       << (i / 8 % 8 * 8);
-                    rows8 = 0;
-                }
-            }
-            // the lanes and a lookup per 4 cells of each
-            if (pl.tick((uint64_t)e * (1 + C)))
-                return PACKMAT_INTERRUPTED;
+
+    EXT_INLINE uint64_t operator()(uint64_t x) const
+    {
+        if (magic)
+            return ((x * magic) >> top) & bit_range(0, rpw);
+        // a running shift: loops over l k get hoisted and vectorised
+        uint64_t r = 0;
+        uint32_t sh = (rpw - 1) * k;
+        for (uint32_t l = rpw; l-- > 0; sh -= k)
+            r = r << 1 | ((x >> sh) & 1);
+        return r;
+    }
+};
+
+// Rows of at most 32 cells, E = e or 0 for any e. Word u of plane a of M
+// holds rows u rpw + l, l < rpw, in lanes of k bits. With W_a = x^a v, the
+// coefficient of x^c of d_i is the parity of lane i of R_c = sum_a M_a AND
+// (plane c of W_a), whose planes stand in every lane: the reduction by the
+// polynomial is done once, on W.
+template <unsigned E>
+EXT_NOINLINE int mat_mul_vec_lanes(const Planes & D,
+                                   const Planes & M,
+                                   const Planes & V,
+                                   Poll &         pl)
+{
+    const ExtInfo & xi = ext_info(D.m.f);
+    const uint32_t  e = E ? E : D.e, k = M.m.ncols;
+    const uint64_t  nr = M.m.nrows;
+    const uint32_t  rpw = layout_rpw(64, k);
+    PACKMAT_ASSERT(k >= 1 && k <= 32);
+    // bits l k, l < rpw, by doubling
+    uint64_t low = 1;
+    for (uint32_t have = 1; have < rpw; have *= 2)
+        low |= low << (have * k);
+    low &= bit_range(0, (rpw - 1) * k + 1);
+    const LaneGather gather(k, rpw);
+    // W[a][c]: x^(a + 1) = x x^a, x^e = sum conway[j] x^j
+    uint64_t W[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE];
+    for (uint32_t c = 0; c < e; c++)
+        W[0][c] = (V.m.w[c * V.words] & bit_range(0, k)) * low;
+    for (uint32_t a = 1; a < e; a++) {
+        const uint64_t top = W[a - 1][e - 1];
+        for (uint32_t c = 0; c < e; c++)
+            W[a][c] = (c ? W[a - 1][c - 1] : 0) ^ (xi.conway[c] ? top : 0);
+    }
+    const uint64_t * m = M.m.w;
+    uint64_t *       d = D.m.w;
+    const size_t     mw = M.words, dwords = D.words;
+    for (uint64_t u = 0, i0 = 0; i0 < nr; u++, i0 += rpw) {
+        uint64_t r[E ? E : EXT_MAX_DEGREE];
+        for (uint32_t c = 0; c < e; c++)
+            r[c] = 0;
+        for (uint32_t a = 0; a < e; a++) {
+            const uint64_t w = m[a * mw + u];
+            for (uint32_t c = 0; c < e; c++)
+                r[c] ^= w & W[a][c];
         }
+        lane_parities<E>(r, e, k);
+        const unsigned sh = (unsigned)(i0 % 64);
+        const size_t   dw = (size_t)(i0 / 64);
+        for (uint32_t c = 0; c < e; c++) {
+            const uint64_t bits = gather(r[c] & low);
+            d[c * dwords + dw] |= bits << sh;
+            // rows past word dw, if any; the bits of absent rows are zero
+            if (sh + rpw > 64 && (bits >> (64 - sh)) != 0)
+                d[c * dwords + dw + 1] |= bits >> (64 - sh);
+        }
+        // e^2 ANDs of a word of M, e parities
+        if (pl.tick((uint64_t)e * (e + 1)))
+            return PACKMAT_INTERRUPTED;
     }
     return PACKMAT_OK;
 }
@@ -2216,15 +2819,15 @@ int mat_mul_vec_gf2(packmat_mat d, packmat_mat m, packmat_mat v, Poll & pl)
     if (m.ncols <= 32) {
         switch (D.e) {
         case 2:
-            return mat_mul_vec_shared<2>(D, M, V, pl);
+            return mat_mul_vec_lanes<2>(D, M, V, pl);
         case 3:
-            return mat_mul_vec_shared<3>(D, M, V, pl);
+            return mat_mul_vec_lanes<3>(D, M, V, pl);
         case 4:
-            return mat_mul_vec_shared<4>(D, M, V, pl);
+            return mat_mul_vec_lanes<4>(D, M, V, pl);
         case 8:
-            return mat_mul_vec_shared<8>(D, M, V, pl);
+            return mat_mul_vec_lanes<8>(D, M, V, pl);
         default:
-            return mat_mul_vec_shared<0>(D, M, V, pl);
+            return mat_mul_vec_lanes<0>(D, M, V, pl);
         }
     }
     switch (D.e) {
@@ -2268,6 +2871,89 @@ inline void reduce_digits(const ExtInfo & xi, uint32_t * s, uint32_t * d)
         d[k] = s[k];
 }
 
+// Ones in each byte of x
+inline uint64_t byte_counts(uint64_t x)
+{
+    x -= (x >> 1) & 0x5555555555555555ull;
+    x = (x & 0x3333333333333333ull) + ((x >> 2) & 0x3333333333333333ull);
+    return (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0full;
+}
+
+// Bit 0 of byte l of x to bit l; x has no other bits. The partial products
+// meet at no position below 64.
+inline uint64_t gather_bytes(uint64_t x)
+{
+    return (x * 0x0102040810204080ull) >> 56;
+}
+
+// True if the word of 8 rows from row i0 on fills the last of 64 rows or
+// holds the last row
+inline bool sh_last(uint64_t i0, uint64_t nr)
+{
+    return i0 % 64 == 56 || i0 + 8 >= nr;
+}
+
+// Rows of 8 cells, a byte each, 8 rows a word: the products of
+// mat_mul_vec_gf3 for all 8, with counts and residues mod 3 by bytes
+template <unsigned E>
+EXT_NOINLINE int
+mat_mul_vec_gf3_bytes(const Planes & D,
+                      const Planes & M,
+                      const uint64_t (*w1)[E ? E : EXT_MAX_DEGREE],
+                      const uint64_t (*w2)[E ? E : EXT_MAX_DEGREE],
+                      Poll & pl)
+{
+    const uint32_t e = E ? E : D.e;
+    const uint64_t nr = M.m.nrows;
+    const uint64_t B1 = 0x0101010101010101ull;
+    // W in every byte
+    uint64_t x1[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE],
+        x2[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE];
+    for (uint32_t a = 0; a < e; a++)
+        for (uint32_t c = 0; c < e; c++) {
+            x1[a][c] = (w1[a][c] & 0xff) * B1;
+            x2[a][c] = (w2[a][c] & 0xff) * B1;
+        }
+    uint64_t o1[E ? E : EXT_MAX_DEGREE], o2[E ? E : EXT_MAX_DEGREE];
+    for (uint32_t c = 0; c < e; c++)
+        o1[c] = o2[c] = 0;
+    for (uint64_t u = 0, i0 = 0; i0 < nr; u++, i0 += 8) {
+        for (uint32_t c = 0; c < e; c++) {
+            uint64_t p1 = 0, p2 = 0;
+            for (uint32_t a = 0; a < e; a++) {
+                const uint64_t * w = M.m.w + a * M.words + 2 * u;
+                const uint64_t   z1 = (w[0] & x1[a][c]) | (w[1] & x2[a][c]);
+                const uint64_t   z2 = (w[0] & x2[a][c]) | (w[1] & x1[a][c]);
+                Gf3::add(p1, p2, p1, p2, z1, z2);
+            }
+            // per byte p1 + 2 p2 <= 24, then mod 3 as 4 = 1 mod 3
+            uint64_t t = byte_counts(p1) + 2 * byte_counts(p2);
+            t = (t & 3 * B1) + ((t >> 2) & 0x3f * B1);
+            t = (t & 3 * B1) + ((t >> 2) & 0x3f * B1);
+            t = (t & 3 * B1) + ((t >> 2) & 0x3f * B1);
+            t -= 3 * (((t + 0x7d * B1) >> 7) & B1);
+            const unsigned sh = (unsigned)(i0 % 64);
+            o1[c] |= gather_bytes(t & B1) << sh;
+            o2[c] |= gather_bytes((t >> 1) & B1) << sh;
+        }
+        if (sh_last(i0, nr)) {
+            uint64_t * dw = D.m.w + 2 * (i0 / 64);
+            for (uint32_t c = 0; c < e; c++) {
+                dw[c * D.words] = o1[c];
+                dw[c * D.words + 1] = o2[c];
+                o1[c] = o2[c] = 0;
+            }
+        }
+        // e^2 products of words, e counts
+        if (pl.tick((uint64_t)e * (1 + e)))
+            return PACKMAT_INTERRUPTED;
+    }
+    return PACKMAT_OK;
+}
+
+// With W_a = x^a v, the coefficient of x^c of d_i is the sum of the cells
+// of sum_a (plane a of row i) * (plane c of W_a), cellwise products in
+// GF(3): no reduction and 2e popcounts per row
 template <unsigned E>
 int mat_mul_vec_gf3(const Planes & D,
                     const Planes & M,
@@ -2279,35 +2965,63 @@ int mat_mul_vec_gf3(const Planes & D,
     const uint64_t  nr = M.m.nrows;
     const uint32_t  rpw = layout_rpw(64, k);
     const uint64_t  lane = bit_range(0, k);
-    uint64_t        v0[EXT_MAX_DEGREE], vn[EXT_MAX_DEGREE];
-    for (uint32_t b = 0; b < e; b++) {
-        v0[b] = V.m.w[b * V.words];
-        vn[b] = v0[b] | V.m.w[b * V.words + 1];
+    // the ones and the nonzero cells of W[a][c]; x^e = -sum conway[j] x^j
+    uint64_t w1[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE],
+        w2[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE];
+    for (uint32_t c = 0; c < e; c++) {
+        w1[0][c] = V.m.w[c * V.words];
+        w2[0][c] = V.m.w[c * V.words + 1];
     }
+    for (uint32_t a = 1; a < e; a++) {
+        const uint64_t t1 = w1[a - 1][e - 1], t2 = w2[a - 1][e - 1];
+        for (uint32_t c = 0; c < e; c++) {
+            uint64_t x1 = c ? w1[a - 1][c - 1] : 0,
+                     x2 = c ? w2[a - 1][c - 1] : 0;
+            // + (3 - conway[c]) top: 2 top is -top, the planes swapped
+            if (xi.conway[c] == 2)
+                Gf3::add(x1, x2, x1, x2, t1, t2);
+            else if (xi.conway[c] == 1)
+                Gf3::add(x1, x2, x1, x2, t2, t1);
+            w1[a][c] = x1;
+            w2[a][c] = x2;
+        }
+    }
+    // the bits of d for 64 rows, stored at the 64th row and the last
+    uint64_t o1[E ? E : EXT_MAX_DEGREE], o2[E ? E : EXT_MAX_DEGREE];
+    for (uint32_t c = 0; c < e; c++)
+        o1[c] = o2[c] = 0;
+    if (k == 8)
+        return mat_mul_vec_gf3_bytes<E>(D, M, w1, w2, pl);
     uint64_t i = 0;
     for (size_t u = 0; i < nr; u++) {
         for (uint32_t l = 0; l < rpw && i < nr; l++, i++) {
-            uint64_t r0[EXT_MAX_DEGREE], rn[EXT_MAX_DEGREE];
+            uint64_t r1[E ? E : EXT_MAX_DEGREE], r2[E ? E : EXT_MAX_DEGREE];
             for (uint32_t a = 0; a < e; a++) {
                 const uint64_t * w = M.m.w + a * M.words + 2 * u;
-                r0[a] = (w[0] >> (l * k)) & lane;
-                rn[a] = r0[a] | ((w[1] >> (l * k)) & lane);
+                r1[a] = (w[0] >> (l * k)) & lane;
+                r2[a] = (w[1] >> (l * k)) & lane;
             }
-            uint32_t s[2 * (E ? E : EXT_MAX_DEGREE)];
-            for (uint32_t t = 0; t + 1 < 2 * e; t++)
-                s[t] = 0;
-            for (uint32_t a = 0; a < e; a++)
-                for (uint32_t b = 0; b < e; b++) {
-                    const uint64_t nz = rn[a] & vn[b];
-                    s[a + b] +=
-                        popcount64(nz) + popcount64(nz & (r0[a] ^ v0[b]));
-                }
-            uint32_t dg[EXT_MAX_DEGREE];
-            reduce_digits<E>(xi, s, dg);
-            uint64_t * dw = D.m.w + 2 * (i / 64);
             for (uint32_t c = 0; c < e; c++) {
-                dw[c * D.words] |= (uint64_t)(dg[c] & 1) << (i % 64);
-                dw[c * D.words + 1] |= (uint64_t)(dg[c] >> 1) << (i % 64);
+                // the cellwise products summed over a, then their cells
+                uint64_t p1 = 0, p2 = 0;
+                for (uint32_t a = 0; a < e; a++) {
+                    const uint64_t z1 =
+                        (r1[a] & w1[a][c]) | (r2[a] & w2[a][c]);
+                    const uint64_t z2 =
+                        (r1[a] & w2[a][c]) | (r2[a] & w1[a][c]);
+                    Gf3::add(p1, p2, p1, p2, z1, z2);
+                }
+                const uint32_t s = (popcount64(p1) + 2 * popcount64(p2)) % 3;
+                o1[c] |= (uint64_t)(s & 1) << (i % 64);
+                o2[c] |= (uint64_t)(s >> 1) << (i % 64);
+            }
+            if (i % 64 == 63 || i + 1 == nr) {
+                uint64_t * dw = D.m.w + 2 * (i / 64);
+                for (uint32_t c = 0; c < e; c++) {
+                    dw[c * D.words] = o1[c];
+                    dw[c * D.words + 1] = o2[c];
+                    o1[c] = o2[c] = 0;
+                }
             }
             // the lanes and e^2 dot products of units
             if (pl.tick((uint64_t)e * (1 + e)))
