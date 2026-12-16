@@ -27,8 +27,7 @@
 **  - Inverse of at most 32 rows over GF(2^e) or GF(q), q <= 256, on cells.
 **
 **  Products of matrices are e^2 products of planes, or from 20 rows and
-**  columns (32 for e > 8) Karatsuba's: the product of x^i
-*A_i and x^j B_j
+**  columns (32 for e > 8) Karatsuba's: the product of x^i A_i and x^j B_j
 **  goes to plane i + j if i + j < e, else into a sum that is reduced by the
 **  coefficients of x^(i+j).
 */
@@ -3239,7 +3238,7 @@ int mat_mul_vec_gf3(const Planes & D,
     const uint64_t  nr = M.m.nrows;
     const uint32_t  rpw = layout_rpw(64, k);
     const uint64_t  lane = bit_range(0, k);
-    // the ones and the nonzero cells of W[a][c]; x^e = -sum conway[j] x^j
+    // the ones and the twos of W[a][c]; x^e = -sum conway[j] x^j
     uint64_t w1[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE],
         w2[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE];
     for (uint32_t c = 0; c < e; c++) {

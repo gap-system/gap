@@ -919,7 +919,9 @@ void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
 // (at most cpw/2 columns, rows that share units): at least once per 2^16
 // words of M, each read for its row. Wide M over GF2 planes: M * v ANDs
 // each word of M with e planes of v, v * M adds a row for about e/2 of
-// the coefficients of v_i; at least half of that.
+// the coefficients of v_i; at least half of that. v * M by bytes (GF2
+// planes, 5 <= e <= 8, at most 8 columns) counts 2e a row of M, 42 a word
+// at 3 columns; at least 20.
 void test_product_polls()
 {
     const struct {
@@ -927,12 +929,13 @@ void test_product_polls()
         uint32_t rows, cols;
         unsigned mv, vm;    // ops per word of M, times 2, for M * v, v * M
     } cases[] = {
-        { 0, 1u << 17, 32, 2, 2 }, { 0, 1u << 20, 3, 2, 2 },
-        { 8, 1u << 15, 32, 2, 2 }, { 8, 1u << 17, 3, 2, 2 },
-        { 2, 1u << 16, 32, 2, 2 }, { 2, 1u << 19, 3, 2, 2 },
-        { 4, 1u << 17, 8, 2, 2 },  { 4, 1u << 18, 3, 2, 2 },
-        { 2, 1u << 18, 8, 2, 2 },  { 14, 1u << 16, 20, 2, 2 },
-        { 13, 600, 600, 16, 8 },   { 8, 1000, 1000, 8, 4 },
+        { 0, 1u << 17, 32, 2, 2 },  { 0, 1u << 20, 3, 2, 2 },
+        { 8, 1u << 15, 32, 2, 2 },  { 8, 1u << 20, 3, 2, 40 },
+        { 2, 1u << 16, 32, 2, 2 },  { 2, 1u << 19, 3, 2, 2 },
+        { 4, 1u << 17, 8, 2, 2 },   { 4, 1u << 18, 3, 2, 2 },
+        { 2, 1u << 18, 8, 2, 2 },   { 14, 1u << 16, 20, 2, 2 },
+        { 14, 1u << 20, 3, 2, 40 }, { 13, 600, 600, 16, 8 },
+        { 8, 1000, 1000, 8, 4 },
     };
     for (const auto & c : cases) {
         const ExtCtx  X(FIELDS[c.t]);
@@ -1209,6 +1212,22 @@ void test_kara(const Conway & cw)
             CHECK(sc.ok() && d.holds(X, rprod(R, A, B)));
         }
     }
+
+    // one or two zero planes, where Karatsuba still takes fewer products
+    const uint32_t few[][2] = { { full & ~1u, full },
+                                { full, full & ~(1u << (R.e - 1)) },
+                                { full & ~2u, full & ~1u } };
+    for (const auto & mk : few) {
+        snprintf(where, sizeof(where),
+                 "EXT Karatsuba GF(%u^%u): masks %x, %x", R.p, R.e, mk[0],
+                 mk[1]);
+        const ref::Mat A = rmat_planes(R, lo, lo + 1, mk[0]),
+                       B = rmat_planes(R, lo + 1, lo + 2, mk[1]);
+        Obj     a(X, A), b(X, B), d(X, lo, lo + 2);
+        Scratch sc(packmat_mul_scratch(X.f, lo, lo + 1, lo + 2));
+        CHECK(packmat_mul(d.v, a.v, b.v, sc.data(), 0, 0) == PACKMAT_OK);
+        CHECK(sc.ok() && d.holds(X, rprod(R, A, B)));
+    }
 }
 
 // Karatsuba's products poll, and a stop leaves a valid d: GF(8) (six
@@ -1250,6 +1269,128 @@ void test_kara_polls()
             [&]() { return packmat_check_invariants(d.v) && sm.ok(); }, 2);
         CHECK(d.holds(X, rprod(X.R, A, B)));
     }
+}
+
+// e = 2: Karatsuba's polls are those of its plane products (A0 + A1)(B0 +
+// B1), A0 B0 and A1 B1 and its own, once per 2^16 words: of a, b and d on
+// entry, of a plane of a and of b for the sums, of 3 planes of d for the
+// additions. GF(4) 20 x 4000 x 1100 polls on entry and for the sums,
+// 1300 x 20 x 1300 once for all three. Products: test_kara.
+void test_kara2_polls()
+{
+    const ExtCtx     X(FIELDS[0]);
+    const int        kind = packmat_choose_kind(2, 1);
+    vector<uint64_t> pm(packmat_field_size(kind, 2, 0) / 8 + 1);
+    packmat_field *  pf = reinterpret_cast<packmat_field *>(&pm[0]);
+    CHECK(packmat_field_init(pf, kind, 2, 0) == PACKMAT_OK);
+
+    // the planes of a cell c0 + 2 c1 in `mask`, summed
+    auto plane = [&](Buf & b, const ref::Mat & M, unsigned mask) {
+        packmat_mat v = b.view(pf, M.nrows, M.ncols);
+        packmat_zero(v);
+        for (uint32_t i = 0; i < M.nrows; i++)
+            for (uint32_t j = 0; j < M.ncols; j++) {
+                const uint64_t c = M.at(i, j) & mask;
+                packmat_mat_set(v, i, j, (c ^ (c >> 1)) & 1);
+            }
+        return v;
+    };
+    const struct {
+        uint32_t m, k, n;
+        unsigned own;
+    } shapes[] = { { 20, 4000, 1100, 2 }, { 1300, 20, 1300, 1 } };
+    for (const auto & sh : shapes) {
+        snprintf(where, sizeof(where),
+                 "EXT Karatsuba polls GF(%u^%u): %u x %u x %u", X.R.p, X.R.e,
+                 sh.m, sh.k, sh.n);
+        const ref::Mat A = rmat(X.R, sh.m, sh.k), B = rmat(X.R, sh.k, sh.n);
+        unsigned       polls = sh.own;
+        for (unsigned mask : { 3u, 1u, 2u }) {
+            Buf ab((size_t)packmat_matrix_words(pf, sh.m, sh.k)),
+                bb((size_t)packmat_matrix_words(pf, sh.k, sh.n)),
+                db((size_t)packmat_matrix_words(pf, sh.m, sh.n));
+            Scratch ps(packmat_mul_scratch(pf, sh.m, sh.k, sh.n));
+            Poller  q = { 0, 0 };
+            CHECK(packmat_mul(db.view(pf, sh.m, sh.n), plane(ab, A, mask),
+                              plane(bb, B, mask), ps.data(), count_poll,
+                              &q) == PACKMAT_OK);
+            polls += q.calls;
+        }
+
+        Obj     a(X, A), b(X, B), d(X, sh.m, sh.n);
+        Scratch sm(packmat_mul_scratch(X.f, sh.m, sh.k, sh.n));
+        stops(
+            "mul",
+            [&](Poller * p) {
+                return packmat_mul(d.v, a.v, b.v, sm.data(), count_poll, p);
+            },
+            [&]() { return packmat_check_invariants(d.v) && sm.ok(); },
+            polls);
+    }
+}
+
+// v[from, to) += s w and *= s from every unit on, within one unit and over
+// 1 to 5 units: the short rows past the first unit, both sides of their
+// switch (GF2, GF3: one unit; PK: 4)
+void test_vec_ranges(const Conway & cw)
+{
+    const ExtCtx   X(cw);
+    const RefGF &  R = X.R;
+    const uint32_t cpw = X.f->cpw, nc = 6 * cpw + 5;
+    const uint32_t starts[] = { 0, 1, cpw, cpw + 3, 2 * cpw + 1 };
+    const uint32_t lens[] = { 1,           5,           cpw - 3,
+                              cpw,         2 * cpw - 1, 3 * cpw,
+                              4 * cpw - 1, 4 * cpw,     4 * cpw + 1 };
+    const ref::Mat V = rmat(R, 1, nc);
+    Obj            v(X, V);
+    for (uint32_t from : starts)
+        for (uint32_t len : lens) {
+            const uint32_t to = from + len < nc ? from + len : nc;
+            snprintf(where, sizeof(where),
+                     "EXT ranges GF(%u^%u): [%u, %u) of %u", R.p, R.e, from,
+                     to, nc);
+            ref::Mat U = rmat(R, 1, nc);
+            Obj      u(X, U);
+            for (int k = 0; k < NUM_SCALARS; k++) {
+                const uint64_t s = pick_scalar(R, k);
+                packmat_vec_addmul(u.v, v.v, s, from, to);
+                for (uint32_t q = from; q < to; q++)
+                    U.at(0, q) = R.add(U.at(0, q), R.mul(s, V.at(0, q)));
+                CHECK(u.holds(X, U));
+                packmat_vec_addmul(u.v, u.v, s, from, to);
+                for (uint32_t q = from; q < to; q++)
+                    U.at(0, q) = R.mul(U.at(0, q), R.add(1, s));
+                CHECK(u.holds(X, U));
+                packmat_vec_scale(u.v, s, from, to);
+                for (uint32_t q = from; q < to; q++)
+                    U.at(0, q) = R.mul(U.at(0, q), s);
+                CHECK(u.holds(X, U));
+                if (s == 0)
+                    for (uint32_t q = 0; q < nc; q++)
+                        packmat_vec_set(u.v, q, U.at(0, q) = R.random());
+            }
+        }
+}
+
+// n x k by k x m, n != m included: the small GF2 products (at most 8 x 8)
+// and both sides of them
+void test_mul_shapes(const Conway & cw)
+{
+    const ExtCtx   X(cw);
+    const uint32_t sizes[] = { 1, 2, 5, 8, 9 };
+    for (uint32_t n : sizes)
+        for (uint32_t k : sizes)
+            for (uint32_t m : sizes) {
+                snprintf(where, sizeof(where),
+                         "EXT products GF(%u^%u): %u x %u x %u", X.R.p, X.R.e,
+                         n, k, m);
+                const ref::Mat A = rmat(X.R, n, k), B = rmat(X.R, k, m);
+                Obj            a(X, A), b(X, B), d(X, n, m);
+                Scratch        s(packmat_mul_scratch(X.f, n, k, m));
+                CHECK(packmat_mul(d.v, a.v, b.v, s.data(), 0, 0) ==
+                      PACKMAT_OK);
+                CHECK(s.ok() && d.holds(X, rprod(X.R, A, B)));
+            }
 }
 
 // v * M on all planes at once over more than one block of columns of its
@@ -1312,6 +1453,10 @@ void test_ext()
         test_inverse_switch(FIELDS[t]);
     for (size_t t = 0; t < NUM_FIELDS; t++)
         test_kara(FIELDS[t]);
+    for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_mul_shapes(FIELDS[t]);
+    for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_vec_ranges(FIELDS[t]);
     test_vec_mul_blocks();
 
     // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
@@ -1342,4 +1487,5 @@ void test_ext()
     test_zero_polls();
     test_product_polls();
     test_kara_polls();
+    test_kara2_polls();
 }
