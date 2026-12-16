@@ -26,9 +26,10 @@
 **  - GF2 planes of at most 8 x 8: transposition and products in words.
 **  - Inverse of at most 32 rows over GF(2^e) or GF(q), q <= 256, on cells.
 **
-**  Products of matrices are e^2 products of planes: the product of x^i A_i
-**  and x^j B_j goes to plane i + j if i + j < e, else into a sum that is
-**  reduced by the coefficients of x^(i+j).
+**  Products of matrices are e^2 products of planes, or from 20 rows and
+**  columns (32 for e > 8) Karatsuba's: the product of x^i A_i and x^j B_j
+**  goes to plane i + j if i + j < e, else into a sum that is reduced by the
+**  coefficients of x^(i+j).
 */
 
 #include "ext.h"
@@ -2132,16 +2133,25 @@ inline bool vec_mul_fused(const packmat_field * f, uint32_t n)
     return n <= pf->cpw / 2 || (pf->kind == PACKMAT_GF2 && f->degree >= 4);
 }
 
-// Two planes of the result, a product and a sum, then the scratch of a
-// product of planes; none for v * M on all planes at once
+inline bool kara_shape(uint32_t e, uint32_t m, uint32_t k, uint32_t n);
+size_t
+kara_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n);
+
+// Two planes of the result, a product and a sum, or what Karatsuba takes,
+// then the scratch of a product of planes; none for v * M on all planes at
+// once
 size_t
 mul_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
 {
     const packmat_field * pf = ext_plane(f);
     if (m == 0 || k == 0 || n == 0 || (m == 1 && vec_mul_fused(f, n)))
         return 0;
-    return add_bytes(words_bytes(2 * field_words(pf, m, n)),
-                     ops(pf).mul_scratch(pf, m, k, n));
+    size_t own = words_bytes(2 * field_words(pf, m, n));
+    if (kara_shape(f->degree, m, k, n)) {
+        const size_t x = kara_scratch(f, m, k, n);
+        own = x > own ? x : own;
+    }
+    return add_bytes(own, ops(pf).mul_scratch(pf, m, k, n));
 }
 
 // Which planes of m are nonzero; the caller counts the scan as work
@@ -2553,6 +2563,294 @@ EXT_NOINLINE void mul_small(packmat_mat d, packmat_mat a, packmat_mat b)
         d.w[t] = bytes_to_rows(acc[t], n, m);
 }
 
+/****************************************************************************
+**
+**  Karatsuba: (sum_i x^i A_i)(sum_j x^j B_j) by K(e) products of sums of
+**  planes, K(1) = 1, K(3) = 6, K(m) = 2 K(ceil(m/2)) + K(floor(m/2)): 3
+**  for e = 2, 6 for 3, 9 for 4, 27 for 8, 81 for 16, against e^2. Each
+**  product goes into the planes of d at once, times the coefficients of
+**  its terms reduced by the polynomial, so the terms x^t, t >= e, are
+**  never stored.
+*/
+
+const uint32_t KARA_MAX = 81;
+
+struct KaraPlan {
+    uint32_t n;                                      // products
+    uint16_t a[KARA_MAX], b[KARA_MAX];               // planes summed
+    int8_t   g[2 * EXT_MAX_DEGREE - 1][KARA_MAX];    // coefficient of x^t
+};
+
+// Appends the products of (sum_{i<m} x^i A_i)(sum_{j<m} x^j B_j), A_i the
+// sum of the planes in ma[i], B_j of those in mb[j], with their terms at
+// x^(off + t)
+void kara_plan(KaraPlan &       K,
+               const uint16_t * ma,
+               const uint16_t * mb,
+               uint32_t         m,
+               uint32_t         off)
+{
+    if (m == 1) {
+        const uint32_t k = K.n++;
+        K.a[k] = ma[0];
+        K.b[k] = mb[0];
+        for (uint32_t t = 0; t < 2 * EXT_MAX_DEGREE - 1; t++)
+            K.g[t][k] = 0;
+        K.g[off][k] = 1;
+        return;
+    }
+    if (m == 3) {
+        // six products: A_i B_i and (A_i + A_j)(B_i + B_j), i < j < 3,
+        // whose terms are x^(i + j) less those of A_i B_i and A_j B_j, and
+        // x^2 has A_1 B_1 again
+        static const int8_t G[6][5] = {
+            { 1, -1, -1, 0, 0 }, { 0, -1, 1, -1, 0 }, { 0, 0, -1, -1, 1 },
+            { 0, 1, 0, 0, 0 },   { 0, 0, 1, 0, 0 },   { 0, 0, 0, 1, 0 },
+        };
+        static const uint8_t I[6] = { 0, 1, 2, 0, 0, 1 },
+                             J[6] = { 0, 1, 2, 1, 2, 2 };
+        for (unsigned r = 0; r < 6; r++) {
+            const uint32_t k = K.n++;
+            K.a[k] = (uint16_t)(ma[I[r]] | ma[J[r]]);
+            K.b[k] = (uint16_t)(mb[I[r]] | mb[J[r]]);
+            for (uint32_t t = 0; t < 2 * EXT_MAX_DEGREE - 1; t++)
+                K.g[t][k] = 0;
+            for (unsigned t = 0; t < 5; t++)
+                K.g[off + t][k] = G[r][t];
+        }
+        return;
+    }
+    // low h coefficients and high l <= h: L + x^h (M - L - H) + x^2h H,
+    // with M = (A_L + A_H)(B_L + B_H)
+    const uint32_t h = (m + 1) / 2, l = m - h;
+    const uint32_t k0 = K.n;
+    kara_plan(K, ma, mb, h, off);
+    const uint32_t k1 = K.n;
+    kara_plan(K, ma + h, mb + h, l, off + 2 * h);
+    const uint32_t k2 = K.n;
+    uint16_t       sa[EXT_MAX_DEGREE], sb[EXT_MAX_DEGREE];
+    for (uint32_t i = 0; i < h; i++) {
+        sa[i] = ma[i] | (i < l ? ma[h + i] : 0);
+        sb[i] = mb[i] | (i < l ? mb[h + i] : 0);
+    }
+    kara_plan(K, sa, sb, h, off + h);
+    // the terms of L and H, which have none elsewhere yet, at x^h less
+    for (uint32_t k = k0; k < k2; k++) {
+        const uint32_t from = k < k1 ? off : off + 2 * h;
+        const uint32_t len = k < k1 ? 2 * h - 1 : 2 * l - 1;
+        int8_t         x[2 * EXT_MAX_DEGREE - 1];
+        for (uint32_t t = 0; t < len; t++)
+            x[t] = K.g[from + t][k];
+        for (uint32_t t = 0; t < len; t++)
+            K.g[off + h + t][k] = (int8_t)(K.g[off + h + t][k] - x[t]);
+    }
+}
+
+// d += a on planes: GF2's add vectorises only for distinct operands, its
+// addmul by 1 does (1,719 against 4,874 instructions at 200 x 200), M8's
+// addmul costs 3 adds
+inline void acc_add(const Ops & op, packmat_mat d, packmat_mat a)
+{
+    if (d.f->kind == PACKMAT_GF2)
+        op.addmul(d, a, 1);
+    else
+        op.add(d, d, a);
+}
+
+// Products of the plan for e whose sums have a nonzero plane of a and of
+// b, ma and mb masks of them
+inline uint32_t kara_count(uint32_t e, uint32_t ma, uint32_t mb)
+{
+    KaraPlan K;
+    uint16_t m[EXT_MAX_DEGREE];
+    for (uint32_t i = 0; i < EXT_MAX_DEGREE; i++)
+        m[i] = (uint16_t)(1u << i);
+    K.n = 0;
+    kara_plan(K, m, m, e, 0);
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < K.n; k++)
+        n += (K.a[k] & ma) && (K.b[k] & mb);
+    return n;
+}
+
+// Karatsuba where its products are fewer than those of nonzero planes,
+// for factors whose products cost more than its plan and sums: from 20
+// rows and columns, from 32 for e > 8 (kb23 on the Mac: GF(1024) at 16
+// 1.35 the instructions of the plain products, at 32 0.64)
+inline bool kara_shape(uint32_t e, uint32_t m, uint32_t k, uint32_t n)
+{
+    const uint32_t lo = e > 8 ? 32 : 20;
+    return m >= lo && k >= lo && n >= lo;
+}
+
+// Scratch for kara_product: a sum of planes of a and of b and a product;
+// for e = 2 one plane for the sum of a and later a product, one for b's
+size_t
+kara_scratch(const packmat_field * f, uint32_t m, uint32_t k, uint32_t n)
+{
+    const packmat_field * pf = ext_plane(f);
+    const size_t          wa = (size_t)field_words(pf, m, k),
+                 wb = (size_t)field_words(pf, k, n),
+                 wd = (size_t)field_words(pf, m, n);
+    const size_t words =
+        f->degree == 2 ? (wa > wd ? wa : wd) + wb : wa + wb + wd;
+    return words_bytes(words);
+}
+
+// The plan for e, with delta[c][k] the coefficient of plane c of d for
+// product k: the terms of product k reduced by the polynomial
+struct KaraReduced {
+    KaraPlan K;
+    uint32_t delta[EXT_MAX_DEGREE][KARA_MAX];
+
+    explicit KaraReduced(const packmat_field * f)
+    {
+        const ExtArith ar(f);
+        const uint32_t e = ar.e, p = ar.p;
+        uint16_t       m[EXT_MAX_DEGREE];
+        for (uint32_t i = 0; i < EXT_MAX_DEGREE; i++)
+            m[i] = (uint16_t)(1u << i);
+        K.n = 0;
+        kara_plan(K, m, m, e, 0);
+        // the digits of x^t
+        uint32_t r[2 * EXT_MAX_DEGREE - 1][EXT_MAX_DEGREE];
+        for (uint32_t t = 0; t + 1 < 2 * e; t++) {
+            if (t < e)
+                for (uint32_t c = 0; c < e; c++)
+                    r[t][c] = c == t;
+            else
+                ar.digits(ar.exp[t], r[t]);
+        }
+        for (uint32_t c = 0; c < e; c++)
+            for (uint32_t k = 0; k < K.n; k++) {
+                int64_t x = 0;
+                for (uint32_t t = 0; t + 1 < 2 * e; t++)
+                    x += (int64_t)K.g[t][k] * r[t][c];
+                x %= (int64_t)p;
+                delta[c][k] = (uint32_t)(x < 0 ? x + p : x);
+            }
+    }
+};
+
+// d = a b by the Karatsuba plan, nza and nzb the masks of the nonzero
+// planes. d is zero on entry.
+int kara_product(packmat_mat  d,
+                 packmat_mat  a,
+                 packmat_mat  b,
+                 uint32_t     nza,
+                 uint32_t     nzb,
+                 void *       scratch,
+                 Poll &       pl,
+                 packmat_poll poll,
+                 void *       data)
+{
+    const Planes      D(d), A(a), B(b);
+    const Ops &       op = ops(D.pf);
+    const KaraReduced R(d.f);
+    const KaraPlan &  K = R.K;
+    const uint32_t    e = D.e;
+    uint64_t *        s = static_cast<uint64_t *>(scratch);
+    const packmat_mat sa = packmat_mat_view(D.pf, s, a.nrows, a.ncols);
+    const packmat_mat sb =
+        packmat_mat_view(D.pf, s + A.words, b.nrows, b.ncols);
+    const packmat_mat pr =
+        packmat_mat_view(D.pf, s + A.words + B.words, d.nrows, d.ncols);
+    void * ps = s + A.words + B.words + D.words;
+    // the sum of the planes in mask x of P into t, or the plane itself
+    auto sum = [&](const Planes & P, uint32_t x, packmat_mat t,
+                   packmat_mat & out) {
+        const unsigned i = ctz64(x);
+        x &= x - 1;
+        if (x == 0) {
+            out = P[i];
+            return;
+        }
+        const unsigned j = ctz64(x);
+        x &= x - 1;
+        op.add(t, P[i], P[j]);
+        while (x) {
+            acc_add(op, t, P[ctz64(x)]);
+            x &= x - 1;
+        }
+        out = t;
+    };
+    for (uint32_t k = 0; k < K.n; k++) {
+        const uint32_t xa = K.a[k] & nza, xb = K.b[k] & nzb;
+        if (xa == 0 || xb == 0)
+            continue;
+        packmat_mat fa, fb;
+        sum(A, xa, sa, fa);
+        sum(B, xb, sb, fb);
+        const int st = op.mul(pr, fa, fb, ps, poll, data);
+        if (st != PACKMAT_OK)
+            return st;
+        uint32_t adds = 0;
+        for (uint32_t c = 0; c < e; c++) {
+            const uint32_t x = R.delta[c][k];
+            if (x == 1)
+                acc_add(op, D[c], pr);
+            else if (x)
+                op.addmul(D[c], pr, x);
+            adds += x != 0;
+        }
+        // the sums and the additions to d
+        if (pl.tick((uint64_t)popcount64(xa) * A.words +
+                    (uint64_t)popcount64(xb) * B.words +
+                    (uint64_t)adds * D.words))
+            return PACKMAT_INTERRUPTED;
+    }
+    return PACKMAT_OK;
+}
+
+// e = 2 in two planes of scratch: x^2 = -c1 x - c0, so with P0 = A0 B0,
+// P1 = A1 B1 and P2 = (A0 + A1)(B0 + B1), d0 = P0 - c0 P1 and d1 = P2 - P0
+// - (1 + c1) P1
+int kara_product2(packmat_mat  d,
+                  packmat_mat  a,
+                  packmat_mat  b,
+                  void *       scratch,
+                  Poll &       pl,
+                  packmat_poll poll,
+                  void *       data)
+{
+    const Planes      D(d), A(a), B(b);
+    const Ops &       op = ops(D.pf);
+    const ExtInfo &   xi = ext_info(d.f);
+    const uint32_t    p = xi.p;
+    uint64_t *        s = static_cast<uint64_t *>(scratch);
+    const size_t      w1 = A.words > D.words ? A.words : D.words;
+    const packmat_mat t1a = packmat_mat_view(D.pf, s, a.nrows, a.ncols);
+    const packmat_mat t1d = packmat_mat_view(D.pf, s, d.nrows, d.ncols);
+    const packmat_mat t2 = packmat_mat_view(D.pf, s + w1, b.nrows, b.ncols);
+    void *            ps = s + w1 + B.words;
+    op.add(t1a, A[0], A[1]);
+    op.add(t2, B[0], B[1]);
+    int st = op.mul(D[1], t1a, t2, ps, poll, data);
+    if (st != PACKMAT_OK)
+        return st;
+    if (pl.tick(A.words + B.words))
+        return PACKMAT_INTERRUPTED;
+    st = op.mul(D[0], A[0], B[0], ps, poll, data);
+    if (st != PACKMAT_OK)
+        return st;
+    if (p == 2)
+        acc_add(op, D[1], D[0]);
+    else
+        op.sub(D[1], D[1], D[0]);
+    st = op.mul(t1d, A[1], B[1], ps, poll, data);
+    if (st != PACKMAT_OK)
+        return st;
+    const uint32_t c0 = (p - xi.conway[0]) % p,
+                   c1 = (2 * p - 1 - xi.conway[1]) % p;
+    if (c0)
+        op.addmul(D[0], t1d, c0);
+    if (c1)
+        op.addmul(D[1], t1d, c1);
+    if (pl.tick(3 * D.words))
+        return PACKMAT_INTERRUPTED;
+    return PACKMAT_OK;
+}
+
 int product(packmat_mat  d,
             packmat_mat  a,
             packmat_mat  b,
@@ -2594,6 +2892,19 @@ int product(packmat_mat  d,
     Poll pl(poll, data);
     if (pl.tick(num_words(d) + num_words(a) + num_words(b)))
         return PACKMAT_INTERRUPTED;
+    if (kara_shape(D.e, a.nrows, a.ncols, b.ncols)) {
+        // Karatsuba if it needs fewer products than the nonzero planes
+        uint32_t ma = 0, mb = 0;
+        for (uint32_t i = 0; i < D.e; i++) {
+            ma |= (uint32_t)nza[i] << i;
+            mb |= (uint32_t)nzb[i] << i;
+        }
+        const uint32_t school = popcount64(ma) * popcount64(mb);
+        if (ma == (1u << D.e) - 1 && mb == ma && D.e == 2)
+            return kara_product2(d, a, b, scratch, pl, poll, data);
+        if (D.e > 2 && kara_count(D.e, ma, mb) < school)
+            return kara_product(d, a, b, ma, mb, scratch, pl, poll, data);
+    }
     uint64_t *        s = static_cast<uint64_t *>(scratch);
     const packmat_mat tmp = packmat_mat_view(D.pf, s, d.nrows, d.ncols);
     const packmat_mat acc =

@@ -439,9 +439,12 @@ void packmat_transpose(packmat_mat dst, packmat_mat src);
 // PACKMAT_INTERRUPTED with some valid object in dst.
 
 // Bytes of scratch for packmat_mul of an m x k by a k x n matrix, and for
-// packmat_vec_mul_mat with m = 1. At most 256 KiB, for EXT plus two planes
-// of the result; 0 if the product needs none (small or thin shapes), and
-// then scratch may be NULL.
+// packmat_vec_mul_mat with m = 1. At most 256 KiB; for EXT plus the larger
+// of two planes of the result and, if m, k, n >= 20 (32 for e > 8), the
+// planes of Karatsuba: one of each factor and of the result (e = 2: the
+// larger of one of the first factor and of the result, and one of the
+// second). 0 if the product needs none (small or thin shapes), and then
+// scratch may be NULL.
 size_t packmat_mul_scratch(const packmat_field * f,
                            uint32_t              m,
                            uint32_t              k,
