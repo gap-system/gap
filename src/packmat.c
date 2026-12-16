@@ -2037,13 +2037,13 @@ static Obj FuncPACKMAT_MULT_MATRIX(Obj self, Obj M, Obj s)
 // 1, from is 0 for the whole vector
 static void AddVectorFull(Obj dst, Obj src, Obj s, Obj from, Obj to)
 {
+    // three flag tests, where PackedBits of both would take six
     const char * name = "AddVector";
-    const int    bits = PackedBits(dst);
-    if (!(bits & PK_VEC))
+    if (!IS_PACKED_VEC(dst))
         RequireArgumentEx(name, dst, "<dst>", "must be a packed vector");
-    if (!(bits & PK_MUT))
+    if (!IsMutablePacked(dst))
         RequireArgumentEx(name, dst, "<dst>", "must be a mutable vector");
-    if (!(PackedBits(src) & PK_VEC))
+    if (!IS_PACKED_VEC(src))
         RequireArgumentEx(name, src, "<src>", "must be a packed vector");
     const Obj  tdata = SameData(name, dst, src);
     const UInt len = CONST_DIMS(dst)[0];
