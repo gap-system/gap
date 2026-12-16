@@ -1144,6 +1144,114 @@ void test_inverse_switch(const Conway & cw)
     }
 }
 
+// Random entries whose coefficients of x^c are zero for c outside mask
+ref::Mat rmat_planes(const RefGF & R, uint32_t nr, uint32_t nc, uint32_t mask)
+{
+    ref::Mat m(nr, nc);
+    for (size_t k = 0; k < m.e.size(); k++) {
+        uint64_t x = 0;
+        for (uint32_t c = R.e; c-- > 0;)
+            x = x * R.p + (((mask >> c) & 1) ? rnd() % R.p : 0);
+        m.e[k] = x;
+    }
+    return m;
+}
+
+// Karatsuba (from 20 rows and columns, 32 for e > 8): both sides of the
+// switch, factors of other shapes, factors with zero planes (Karatsuba
+// over the nonzero ones, or the plain products if fewer); scratch exactly
+// as packmat.h says: the larger of two planes of the result and, for
+// Karatsuba, a plane of each factor and of the result (e = 2: the larger
+// of a plane of a and of the result, and one of b), plus the plane kind's
+void test_kara(const Conway & cw)
+{
+    const ExtCtx     X(cw);
+    const RefGF &    R = X.R;
+    const int        kind = packmat_choose_kind(R.p, 1);
+    vector<uint64_t> pm(packmat_field_size(kind, R.p, 0) / 8 + 1);
+    packmat_field *  pf = reinterpret_cast<packmat_field *>(&pm[0]);
+    CHECK(packmat_field_init(pf, kind, R.p, 0) == PACKMAT_OK);
+    const uint32_t full = (1u << R.e) - 1, lo = R.e > 8 ? 32 : 20;
+    const struct {
+        uint32_t m, k, n;
+    } shapes[] = { { lo - 1, lo - 1, lo - 1 }, { lo, lo, lo },
+                   { lo, lo - 1, lo },         { lo, 2 * lo + 5, lo + 13 },
+                   { 2 * lo, lo, lo + 1 },     { lo, lo + 2, 2 * lo + 5 } };
+    const uint32_t masks[][2] = {
+        { full, full },
+        { 1, full },
+        { full, 1 },
+        { 1u | (1u << (R.e - 1)), full },
+        { full & 0x5555, full >> 1 },
+    };
+    for (const auto & sh : shapes) {
+        snprintf(where, sizeof(where),
+                 "EXT Karatsuba GF(%u^%u): %u x %u x %u", R.p, R.e, sh.m,
+                 sh.k, sh.n);
+        const bool   kara = sh.m >= lo && sh.k >= lo && sh.n >= lo;
+        const size_t wa = packmat_matrix_words(X.f, sh.m, sh.k) / R.e,
+                     wb = packmat_matrix_words(X.f, sh.k, sh.n) / R.e,
+                     wd = packmat_matrix_words(X.f, sh.m, sh.n) / R.e;
+        size_t words = 2 * wd;
+        if (kara) {
+            const size_t x =
+                R.e == 2 ? (wa > wd ? wa : wd) + wb : wa + wb + wd;
+            words = x > words ? x : words;
+        }
+        CHECK(packmat_mul_scratch(X.f, sh.m, sh.k, sh.n) ==
+              8 * words + packmat_mul_scratch(pf, sh.m, sh.k, sh.n));
+        for (const auto & mk : masks) {
+            const ref::Mat A = rmat_planes(R, sh.m, sh.k, mk[0]),
+                           B = rmat_planes(R, sh.k, sh.n, mk[1]);
+            Obj     a(X, A), b(X, B), d(X, sh.m, sh.n);
+            Scratch sc(packmat_mul_scratch(X.f, sh.m, sh.k, sh.n));
+            CHECK(packmat_mul(d.v, a.v, b.v, sc.data(), 0, 0) == PACKMAT_OK);
+            CHECK(sc.ok() && d.holds(X, rprod(R, A, B)));
+        }
+    }
+}
+
+// Karatsuba's products poll, and a stop leaves a valid d: GF(8) (six
+// products), GF(256) (27); and its sums and additions to d, more than 100
+// passes over planes for GF(256), poll too: 600 x 20 by 20 x 600, whose
+// products are the smaller part
+void test_kara_polls()
+{
+    {
+        const ExtCtx X(FIELDS[8]);
+        snprintf(where, sizeof(where), "EXT Karatsuba thin polls GF(%u^%u)",
+                 X.R.p, X.R.e);
+        const ref::Mat A = rmat(X.R, 600, 20), B = rmat(X.R, 20, 600);
+        Obj            a(X, A), b(X, B), d(X, 600, 600);
+        Scratch        sm(packmat_mul_scratch(X.f, 600, 20, 600));
+        const uint64_t wd = packmat_matrix_words(X.f, 600, 600) / X.R.e;
+        stops(
+            "mul",
+            [&](Poller * p) {
+                return packmat_mul(d.v, a.v, b.v, sm.data(), count_poll, p);
+            },
+            [&]() { return packmat_check_invariants(d.v) && sm.ok(); },
+            (unsigned)(100 * wd >> 16));
+        CHECK(d.holds(X, rprod(X.R, A, B)));
+    }
+    for (size_t t : { (size_t)1, (size_t)8 }) {
+        const ExtCtx X(FIELDS[t]);
+        snprintf(where, sizeof(where), "EXT Karatsuba polls GF(%u^%u)", X.R.p,
+                 X.R.e);
+        const uint32_t n = 400;
+        const ref::Mat A = rmat(X.R, n, n), B = rmat(X.R, n, n);
+        Obj            a(X, A), b(X, B), d(X, n, n);
+        Scratch        sm(packmat_mul_scratch(X.f, n, n, n));
+        stops(
+            "mul",
+            [&](Poller * p) {
+                return packmat_mul(d.v, a.v, b.v, sm.data(), count_poll, p);
+            },
+            [&]() { return packmat_check_invariants(d.v) && sm.ok(); }, 2);
+        CHECK(d.holds(X, rprod(X.R, A, B)));
+    }
+}
+
 // v * M on all planes at once over more than one block of columns of its
 // sums: GF(16), GF(256), GF(2^16)
 void test_vec_mul_blocks()
@@ -1202,6 +1310,8 @@ void test_ext()
     }
     for (size_t t = 0; t < NUM_FIELDS; t++)
         test_inverse_switch(FIELDS[t]);
+    for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_kara(FIELDS[t]);
     test_vec_mul_blocks();
 
     // M * v over several chunks: GF(4), GF(9), GF(25), GF(121)
@@ -1231,4 +1341,5 @@ void test_ext()
     test_kron_polls();
     test_zero_polls();
     test_product_polls();
+    test_kara_polls();
 }
