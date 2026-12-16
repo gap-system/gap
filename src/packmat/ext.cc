@@ -27,7 +27,8 @@
 **  - Inverse of at most 32 rows over GF(2^e) or GF(q), q <= 256, on cells.
 **
 **  Products of matrices are e^2 products of planes, or from 20 rows and
-**  columns (32 for e > 8) Karatsuba's: the product of x^i A_i and x^j B_j
+**  columns (32 for e > 8) Karatsuba's: the product of x^i
+*A_i and x^j B_j
 **  goes to plane i + j if i + j < e, else into a sum that is reduced by the
 **  coefficients of x^(i+j).
 */
@@ -1637,19 +1638,13 @@ void neg(packmat_mat d, packmat_mat a)
 
 void scale(packmat_mat d, packmat_mat a, uint64_t s);
 
-// d += s a; d may be a. The vectors of short_vec go first, without the
+// d += s a; d may be a. The vectors of short_vec go first, before the
 // frame of the other routes.
-EXT_NOINLINE void addmul_planes(packmat_mat d, packmat_mat a, uint64_t s);
-
 void addmul(packmat_mat d, packmat_mat a, uint64_t s)
 {
-    if (s >= char_of(d.f) && d.w != a.w && short_vec_shape(d))
+    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) && d.w != a.w &&
+        short_vec_shape(d))
         return short_vec<true>(d, a, s);
-    addmul_planes(d, a, s);
-}
-
-void addmul_planes(packmat_mat d, packmat_mat a, uint64_t s)
-{
     if (s == 0)
         return;
     if (d.w == a.w) {
@@ -1696,17 +1691,11 @@ void addmul_planes(packmat_mat d, packmat_mat a, uint64_t s)
                 op.addmul(D[k], A[j], M.a[k][j]);
 }
 
-EXT_NOINLINE void scale_planes(packmat_mat d, packmat_mat a, uint64_t s);
-
 void scale(packmat_mat d, packmat_mat a, uint64_t s)
 {
-    if (s >= char_of(d.f) && short_vec_shape(d))
+    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) &&
+        short_vec_shape(d))
         return short_vec<false>(d, a, s);
-    scale_planes(d, a, s);
-}
-
-void scale_planes(packmat_mat d, packmat_mat a, uint64_t s)
-{
     const Planes D(d), A(a, D);
     if (s < char_of(d.f)) {
         const Ops & op = ops(D.pf);
@@ -1818,22 +1807,14 @@ EXT_NOINLINE void pk_addmul_row(const Planes & D,
 // plane by plane, others through the sparse rows of GF2 and GF3 planes and
 // the units of PK planes of short rows, else plane by plane, in place by
 // the Gauss-Jordan steps of M_s
-EXT_NOINLINE void scale_row_planes(
-    packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to);
-
 void scale_row(
     packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
 {
-    if (from < to && s >= char_of(m.f) &&
+    // the short rows first, before the frame of the others
+    if (to - from - 1 < 64 && s >= char_of(m.f) &&
         short_row(ext_plane(m.f), m.f->degree, from, to))
         return short_mul(
             m.f, s, UnitsScaleRow{ Planes(m, Planes::Row()), i, from, to });
-    scale_row_planes(m, i, s, from, to);
-}
-
-void scale_row_planes(
-    packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
-{
     if (from >= to || s == 1)
         return;
     const Planes P(m, Planes::Row());
@@ -1871,14 +1852,6 @@ void scale_row_planes(
     apply_row(P, i, ip, from, to);
 }
 
-EXT_NOINLINE void addmul_row_planes(packmat_mat d,
-                                    uint32_t    i,
-                                    packmat_mat a,
-                                    uint32_t    j,
-                                    uint64_t    s,
-                                    uint32_t    from,
-                                    uint32_t    to);
-
 // Row j of a is read only, unless it is row i of d
 void addmul_row(packmat_mat d,
                 uint32_t    i,
@@ -1888,23 +1861,13 @@ void addmul_row(packmat_mat d,
                 uint32_t    from,
                 uint32_t    to)
 {
-    if (from < to && s >= char_of(d.f) && (d.w != a.w || i != j) &&
+    // the short rows first, before the frame of the others
+    if (to - from - 1 < 64 && s >= char_of(d.f) && (d.w != a.w || i != j) &&
         short_row(ext_plane(d.f), d.f->degree, from, to))
         return short_mul(d.f, s,
                          UnitsAddmulRow{ Planes(d, Planes::Row()),
                                          Planes(a, Planes::Row()), i, j, from,
                                          to });
-    addmul_row_planes(d, i, a, j, s, from, to);
-}
-
-void addmul_row_planes(packmat_mat d,
-                       uint32_t    i,
-                       packmat_mat a,
-                       uint32_t    j,
-                       uint64_t    s,
-                       uint32_t    from,
-                       uint32_t    to)
-{
     if (from >= to || s == 0)
         return;
     if (d.w == a.w && i == j) {
@@ -3262,9 +3225,9 @@ mat_mul_vec_gf3_bytes(const Planes & D,
     return PACKMAT_OK;
 }
 
-// With W_a = x^a v, the coefficient of x^c of d_i is the sum of the cells
-// of sum_a (plane a of row i) * (plane c of W_a), cellwise products in
-// GF(3): no reduction and 2e popcounts per row
+// With W_a = x^a v, the coefficient of x^c of d_i is the sum over a of the
+// dot products of plane a of row i with plane c of W_a: no reduction per
+// row
 template <unsigned E>
 int mat_mul_vec_gf3(const Planes & D,
                     const Planes & M,
@@ -3297,32 +3260,33 @@ int mat_mul_vec_gf3(const Planes & D,
             w2[a][c] = x2;
         }
     }
+    if (k == 8)
+        return mat_mul_vec_gf3_bytes<E>(D, M, w1, w2, pl);
+    uint64_t wn[E ? E : EXT_MAX_DEGREE][E ? E : EXT_MAX_DEGREE];
+    for (uint32_t a = 0; a < e; a++)
+        for (uint32_t c = 0; c < e; c++)
+            wn[a][c] = w1[a][c] | w2[a][c];
     // the bits of d for 64 rows, stored at the 64th row and the last
     uint64_t o1[E ? E : EXT_MAX_DEGREE], o2[E ? E : EXT_MAX_DEGREE];
     for (uint32_t c = 0; c < e; c++)
         o1[c] = o2[c] = 0;
-    if (k == 8)
-        return mat_mul_vec_gf3_bytes<E>(D, M, w1, w2, pl);
     uint64_t i = 0;
     for (size_t u = 0; i < nr; u++) {
         for (uint32_t l = 0; l < rpw && i < nr; l++, i++) {
-            uint64_t r1[E ? E : EXT_MAX_DEGREE], r2[E ? E : EXT_MAX_DEGREE];
+            uint64_t r1[E ? E : EXT_MAX_DEGREE], rn[E ? E : EXT_MAX_DEGREE];
             for (uint32_t a = 0; a < e; a++) {
                 const uint64_t * w = M.m.w + a * M.words + 2 * u;
                 r1[a] = (w[0] >> (l * k)) & lane;
-                r2[a] = (w[1] >> (l * k)) & lane;
+                rn[a] = r1[a] | ((w[1] >> (l * k)) & lane);
             }
             for (uint32_t c = 0; c < e; c++) {
-                // the cellwise products summed over a, then their cells
-                uint64_t p1 = 0, p2 = 0;
+                // cells nonzero in both count 1 if equal, 2 if not
+                uint32_t s = 0;
                 for (uint32_t a = 0; a < e; a++) {
-                    const uint64_t z1 =
-                        (r1[a] & w1[a][c]) | (r2[a] & w2[a][c]);
-                    const uint64_t z2 =
-                        (r1[a] & w2[a][c]) | (r2[a] & w1[a][c]);
-                    Gf3::add(p1, p2, p1, p2, z1, z2);
+                    const uint64_t nz = rn[a] & wn[a][c];
+                    s += popcount64(nz) + popcount64(nz & (r1[a] ^ w1[a][c]));
                 }
-                const uint32_t s = (popcount64(p1) + 2 * popcount64(p2)) % 3;
+                s %= 3;
                 o1[c] |= (uint64_t)(s & 1) << (i % 64);
                 o2[c] |= (uint64_t)(s >> 1) << (i % 64);
             }
