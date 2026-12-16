@@ -588,22 +588,38 @@ struct BitMul {
 
     // y_k = sum of the x_j of row k, through tables of all sums of the
     // planes NB g, ..., NB g + NB - 1, those from e on zero; FULL if e is
-    // G NB
+    // G NB. The tables are filled in Gray code order, each entry the last
+    // one plus one plane, so that no entry is read back while filling.
     template <unsigned G, unsigned NB, bool FULL>
     EXT_INLINE void apply_t(const U::T * x, U::T * y) const
     {
         uint64_t t[G][1 << NB];
         for (unsigned g = 0; g < G; g++) {
+            uint64_t v = 0;
             t[g][0] = 0;
-            for (unsigned m = 1; m < (1u << NB); m++) {
-                const unsigned j = NB * g + ctz64(m);
-                t[g][m] = t[g][m & (m - 1)] ^ (FULL || j < e ? x[j].a : 0);
+            for (unsigned i = 1; i < (1u << NB); i++) {
+                const unsigned j = NB * g + ctz64(i);
+                v ^= FULL || j < e ? x[j].a : 0;
+                t[g][i ^ (i >> 1)] = v;
             }
         }
         for (uint32_t k = 0; k < e; k++) {
             uint64_t z = 0;
             for (unsigned g = 0; g < G; g++)
                 z ^= t[g][(row[k] >> (NB * g)) & ((1u << NB) - 1)];
+            y[k].a = z;
+        }
+    }
+
+    // e = E without masks: each row's bits as masks, in registers; no
+    // table, whose entries a lookup would read back at once
+    template <unsigned E>
+    EXT_INLINE void apply_r(const U::T * x, U::T * y) const
+    {
+        for (uint32_t k = 0; k < E; k++) {
+            uint64_t z = 0;
+            for (uint32_t j = 0; j < E; j++)
+                z ^= x[j].a & (0 - (uint64_t)((row[k] >> j) & 1));
             y[k].a = z;
         }
     }
@@ -629,13 +645,13 @@ struct BitMul {
             if (masks)
                 apply_m<2>(x, y);
             else
-                apply_t<1, 2, true>(x, y);
+                apply_r<2>(x, y);
             return;
         case 3:
             if (masks)
                 apply_m<3>(x, y);
             else
-                apply_t<1, 3, true>(x, y);
+                apply_r<3>(x, y);
             return;
         case 4:
             apply_t<1, 4, true>(x, y);
@@ -661,6 +677,58 @@ struct BitMul {
         U::add(p, y);
     }
 };
+
+// BitMul through its masks at e = E, for loops over units: the masks are
+// locals and the loop has no switch on e
+template <unsigned E>
+struct BitMasks {
+    typedef Unit1         U;
+    static const uint32_t e = E;
+    uint64_t              mask[E][E];
+
+    explicit BitMasks(const BitMul & B)
+    {
+        for (uint32_t k = 0; k < E; k++)
+            for (uint32_t j = 0; j < E; j++)
+                mask[k][j] = B.mask[k][j];
+    }
+
+    EXT_INLINE void apply(const U::T * x, U::T * y) const
+    {
+        for (uint32_t k = 0; k < E; k++) {
+            uint64_t z = 0;
+            for (uint32_t j = 0; j < E; j++)
+                z ^= x[j].a & mask[k][j];
+            y[k].a = z;
+        }
+    }
+
+    static void add(uint64_t * p, const U::T & y)
+    {
+        U::add(p, y);
+    }
+};
+
+template <unsigned E>
+const uint32_t BitMasks<E>::e;
+
+// op of B's masks at e = 2, 3, 8; out of line, so that the callers keep
+// their frames for the paths without masks
+template <class Op>
+EXT_NOINLINE void with_bit_masks(const BitMul & B, const Op & op)
+{
+    switch (B.e) {
+    case 2:
+        op(BitMasks<2>(B));
+        return;
+    case 3:
+        op(BitMasks<3>(B));
+        return;
+    default:
+        op(BitMasks<8>(B));
+    }
+}
+
 
 // PK planes: the multiples 0, ..., p - 1 of each x_j, then each y_k the
 // sum of the multiples M_s[k][j] of the x_j, without a branch
@@ -765,8 +833,11 @@ EXT_INLINE void unit_add(uint64_t *                 d,
 template <class Mul>
 void units_scale(const Planes & D, const Planes & A, const Mul & M)
 {
-    for (size_t w = 0; w < D.words; w += Mul::U::UW)
-        unit_set(D.m.w, A.m.w, D.words, M, w, ~(uint64_t)0);
+    uint64_t * const       d = D.m.w;
+    const uint64_t * const a = A.m.w;
+    const size_t           words = D.words;
+    for (size_t w = 0; w < words; w += Mul::U::UW)
+        unit_set(d, a, words, M, w, ~(uint64_t)0);
 }
 
 // d += M a over whole objects; d is not a
@@ -775,10 +846,13 @@ void units_addmul(const Planes & D, const Planes & A, const Mul & M)
 {
     typedef typename Mul::U U;
     typename U::T           x[EXT_MAX_DEGREE];
-    for (size_t w = 0; w < D.words; w += U::UW) {
-        for (uint32_t j = 0; j < D.e; j++)
-            x[j] = U::load(A.m.w + j * A.words + w, ~(uint64_t)0);
-        unit_add(D.m.w, D.words, M, w, x);
+    uint64_t * const        d = D.m.w;
+    const uint64_t * const  a = A.m.w;
+    const size_t            words = D.words;
+    for (size_t w = 0; w < words; w += U::UW) {
+        for (uint32_t j = 0; j < M.e; j++)
+            x[j] = U::load(a + j * words + w, ~(uint64_t)0);
+        unit_add(d, words, M, w, x);
     }
 }
 
@@ -788,8 +862,10 @@ void units_scale_row(
     const Planes & P, uint32_t i, const Mul & M, uint32_t from, uint32_t to)
 {
     const RowUnits<typename Mul::U> r(P.m.ncols, i, from, to);
+    uint64_t * const                p = P.m.w;
+    const size_t                    words = P.words;
     for (size_t u = r.u0; u <= r.u1; u++)
-        unit_set(P.m.w, P.m.w, P.words, M, u * Mul::U::UW, r.mask(u));
+        unit_set(p, p, words, M, u * Mul::U::UW, r.mask(u));
 }
 
 // Cells [from, to) of row i of d += M times those of row j of a; the rows
@@ -809,21 +885,64 @@ void units_addmul_row(const Planes & D,
     if (rd.shared) {
         const RowUnits<U> ra(A.m.ncols, j, from, to);
         const uint64_t    m = bit_range(from * U::B, to * U::B);
-        for (uint32_t t = 0; t < A.e; t++)
+        for (uint32_t t = 0; t < M.e; t++)
             x[t] = U::move(A.m.w + t * A.words + ra.u0 * U::UW, ra.shift, m,
                            rd.shift);
         unit_add(D.m.w, D.words, M, rd.u0 * U::UW, x);
         return;
     }
-    const RowUnits<U> ra(A.m.ncols, j, from, to);
-    for (size_t u = rd.u0; u <= rd.u1; u++) {
+    const RowUnits<U>      ra(A.m.ncols, j, from, to);
+    uint64_t * const       d = D.m.w;
+    const uint64_t * const a = A.m.w;
+    const size_t           dwords = D.words, awords = A.words;
+    for (size_t u = rd.u0, v = ra.u0; u <= rd.u1; u++, v++) {
         const uint64_t m = rd.mask(u);
-        for (uint32_t t = 0; t < A.e; t++)
-            x[t] = U::load(
-                A.m.w + t * A.words + (ra.u0 + (u - rd.u0)) * U::UW, m);
-        unit_add(D.m.w, D.words, M, u * U::UW, x);
+        for (uint32_t t = 0; t < M.e; t++)
+            x[t] = U::load(a + t * awords + v * U::UW, m);
+        unit_add(d, dwords, M, u * U::UW, x);
     }
 }
+
+// The loops above as operands of with_bit_masks. They copy the planes: a
+// reference would let the callers' planes escape, and GAP builds with
+// -fno-strict-aliasing, so every store would make them reload them.
+struct UnitsScale {
+    const Planes D, A;
+    template <class Mul>
+    void operator()(const Mul & M) const
+    {
+        units_scale(D, A, M);
+    }
+};
+
+struct UnitsAddmul {
+    const Planes D, A;
+    template <class Mul>
+    void operator()(const Mul & M) const
+    {
+        units_addmul(D, A, M);
+    }
+};
+
+struct UnitsScaleRow {
+    const Planes P;
+    uint32_t     i, from, to;
+    template <class Mul>
+    void operator()(const Mul & M) const
+    {
+        units_scale_row(P, i, M, from, to);
+    }
+};
+
+struct UnitsAddmulRow {
+    const Planes D, A;
+    uint32_t     i, j, from, to;
+    template <class Mul>
+    void operator()(const Mul & M) const
+    {
+        units_addmul_row(D, i, A, j, M, from, to);
+    }
+};
 
 /****************************************************************************
 **
@@ -909,19 +1028,27 @@ void sparse_add(uint64_t *            d,
 template <class U>
 void sparse_scale(const Planes & D, const Planes & A, const Sparse & M)
 {
-    for (size_t w = 0; w < D.words; w += U::UW)
-        sparse_set<U>(D.m.w, A.m.w, D.words, D.e, M, w, ~(uint64_t)0);
+    uint64_t * const       d = D.m.w;
+    const uint64_t * const a = A.m.w;
+    const size_t           words = D.words;
+    const uint32_t         e = D.e;
+    for (size_t w = 0; w < words; w += U::UW)
+        sparse_set<U>(d, a, words, e, M, w, ~(uint64_t)0);
 }
 
 // d += M a over whole objects; d is not a
 template <class U>
 void sparse_addmul(const Planes & D, const Planes & A, const Sparse & M)
 {
-    typename U::T x[EXT_MAX_DEGREE];
-    for (size_t w = 0; w < D.words; w += U::UW) {
-        for (uint32_t j = 0; j < D.e; j++)
-            x[j] = U::load(A.m.w + j * A.words + w, ~(uint64_t)0);
-        sparse_add<U>(D.m.w, D.words, D.e, M, w, x);
+    typename U::T          x[EXT_MAX_DEGREE];
+    uint64_t * const       d = D.m.w;
+    const uint64_t * const a = A.m.w;
+    const size_t           words = D.words;
+    const uint32_t         e = D.e;
+    for (size_t w = 0; w < words; w += U::UW) {
+        for (uint32_t j = 0; j < e; j++)
+            x[j] = U::load(a + j * words + w, ~(uint64_t)0);
+        sparse_add<U>(d, words, e, M, w, x);
     }
 }
 
@@ -934,8 +1061,11 @@ void sparse_scale_row(const Planes & P,
                       uint32_t       to)
 {
     const RowUnits<U> r(P.m.ncols, i, from, to);
+    uint64_t * const  p = P.m.w;
+    const size_t      words = P.words;
+    const uint32_t    e = P.e;
     for (size_t u = r.u0; u <= r.u1; u++)
-        sparse_set<U>(P.m.w, P.m.w, P.words, P.e, M, u * U::UW, r.mask(u));
+        sparse_set<U>(p, p, words, e, M, u * U::UW, r.mask(u));
 }
 
 // Cells [from, to) of row i of d += M times those of row j of a; the rows
@@ -960,13 +1090,16 @@ void sparse_addmul_row(const Planes & D,
         sparse_add<U>(D.m.w, D.words, D.e, M, rd.u0 * U::UW, x);
         return;
     }
-    const RowUnits<U> ra(A.m.ncols, j, from, to);
-    for (size_t u = rd.u0; u <= rd.u1; u++) {
+    const RowUnits<U>      ra(A.m.ncols, j, from, to);
+    uint64_t * const       d = D.m.w;
+    const uint64_t * const a = A.m.w;
+    const size_t           dwords = D.words, awords = A.words;
+    const uint32_t         e = D.e;
+    for (size_t u = rd.u0, v = ra.u0; u <= rd.u1; u++, v++) {
         const uint64_t m = rd.mask(u);
-        for (uint32_t t = 0; t < A.e; t++)
-            x[t] = U::load(
-                A.m.w + t * A.words + (ra.u0 + (u - rd.u0)) * U::UW, m);
-        sparse_add<U>(D.m.w, D.words, D.e, M, u * U::UW, x);
+        for (uint32_t t = 0; t < e; t++)
+            x[t] = U::load(a + t * awords + v * U::UW, m);
+        sparse_add<U>(d, dwords, e, M, u * U::UW, x);
     }
 }
 
@@ -1140,7 +1273,11 @@ void addmul(packmat_mat d, packmat_mat a, uint64_t s)
         return;
     }
     if (D.pf->kind == PACKMAT_GF2 && bit_mul(D.e, D.words)) {
-        units_addmul(D, A, BitMul(d.f, s, D.words > 1));
+        const BitMul B(d.f, s, D.words > 1);
+        if (B.masks)
+            with_bit_masks(B, UnitsAddmul{ D, A });
+        else
+            units_addmul(D, A, B);
         return;
     }
     if (D.pf->kind == PACKMAT_GF2) {
@@ -1178,7 +1315,11 @@ void scale(packmat_mat d, packmat_mat a, uint64_t s)
         return;
     }
     if (D.pf->kind == PACKMAT_GF2 && bit_mul(D.e, D.words)) {
-        units_scale(D, A, BitMul(d.f, s, D.e <= 3 || D.words > 1));
+        const BitMul B(d.f, s, D.e <= 3 || D.words > 1);
+        if (B.masks)
+            with_bit_masks(B, UnitsScale{ D, A });
+        else
+            units_scale(D, A, B);
         return;
     }
     if (D.pf->kind == PACKMAT_GF2) {
@@ -1280,7 +1421,11 @@ void scale_row(
     const Planes P(m, Planes::Row());
     if (s != 0 && P.pf->kind == PACKMAT_GF2 &&
         bit_mul(P.e, row_units(from, to))) {
-        units_scale_row(P, i, BitMul(m.f, s, to - from > 64), from, to);
+        const BitMul B(m.f, s, to - from > 64);
+        if (B.masks)
+            with_bit_masks(B, UnitsScaleRow{ P, i, from, to });
+        else
+            units_scale_row(P, i, B, from, to);
         return;
     }
     if (s < char_of(m.f)) {
@@ -1325,8 +1470,11 @@ void addmul_row(packmat_mat d,
     }
     const Planes D(d, Planes::Row()), A(a, Planes::Row());
     if (D.pf->kind == PACKMAT_GF2 && bit_mul(D.e, row_units(from, to))) {
-        units_addmul_row(D, i, A, j, BitMul(d.f, s, to - from > 64), from,
-                         to);
+        const BitMul B(d.f, s, to - from > 64);
+        if (B.masks)
+            with_bit_masks(B, UnitsAddmulRow{ D, A, i, j, from, to });
+        else
+            units_addmul_row(D, i, A, j, B, from, to);
         return;
     }
     const Ops & op = ops(D.pf);
