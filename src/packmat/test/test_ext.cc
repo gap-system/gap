@@ -57,6 +57,11 @@ const Conway FIELDS[] = {
     { 2, 16, { 1, 0, 1, 1, 0, 1 } },
     { 2, 5, { 1, 0, 1 } },
     { 2, 10, { 1, 1, 1, 1, 0, 1, 1 } },
+    { 2, 6, { 1, 1, 0, 1, 1 } },
+    { 2, 7, { 1, 1 } },
+    { 3, 4, { 2, 0, 0, 2 } },
+    { 5, 3, { 3, 3 } },
+    { 7, 3, { 4, 0, 6 } },
 };
 // clang-format on
 const size_t NUM_FIELDS = sizeof(FIELDS) / sizeof(FIELDS[0]);
@@ -926,6 +931,7 @@ void test_product_polls()
         { 8, 1u << 15, 32, 2, 2 }, { 8, 1u << 17, 3, 2, 2 },
         { 2, 1u << 16, 32, 2, 2 }, { 2, 1u << 19, 3, 2, 2 },
         { 4, 1u << 17, 8, 2, 2 },  { 4, 1u << 18, 3, 2, 2 },
+        { 2, 1u << 18, 8, 2, 2 },  { 14, 1u << 16, 20, 2, 2 },
         { 13, 600, 600, 16, 8 },   { 8, 1000, 1000, 8, 4 },
     };
     for (const auto & c : cases) {
@@ -1174,11 +1180,20 @@ void test_ext()
         for (uint32_t c : edges)
             if (c > 9)
                 cols.push_back(c);
-        const uint32_t rows[] = { 0, 1, 2, 3, 7, 9 };
+        const uint32_t rows[] = { 0, 1, 2, 3, 7, 8, 9 };
         for (uint32_t r : rows)
             for (uint32_t c : cols)
                 ext_shape(X, r, c);
         ext_shape(X, cpw + 1, cpw / 2);
+        // vectors and rows of 64 cells or more (short paths); M * v with
+        // lanes of 20, 8 and 5 cells past 64 rows, v * M with v past 64
+        ext_shape(X, 1, 64);
+        ext_shape(X, 1, 65);
+        ext_shape(X, 2, 64);
+        ext_shape(X, 70, 20);
+        ext_shape(X, 70, 5);
+        ext_shape(X, 129, 8);
+        ext_shape(X, 129, 3);
         ext_shape(X, 33, 33);
         if (X.R.q <= 256) {
             ext_shape(X, 70, 40);
