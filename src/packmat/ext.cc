@@ -72,6 +72,15 @@ struct Planes {
 
     explicit Planes(packmat_mat v)
         : pf(ext_plane(v.f)), e(v.f->degree),
+          words((size_t)field_words(pf, v.nrows, v.ncols)), m(v)
+    {
+    }
+
+    // For row operations: words by plane_words. The loops over whole
+    // objects compile to fewer instructions with field_words.
+    struct Row {};
+    Planes(packmat_mat v, Row)
+        : pf(ext_plane(v.f)), e(v.f->degree),
           words(plane_words(pf, v.nrows, v.ncols)), m(v)
     {
     }
@@ -528,8 +537,10 @@ inline uint64_t transpose8(uint64_t x)
 // as much as the unit
 #if defined(__GNUC__)
 #define EXT_INLINE inline __attribute__((always_inline))
+#define EXT_NOINLINE __attribute__((noinline))
 #else
 #define EXT_INLINE inline
+#define EXT_NOINLINE
 #endif
 
 // Multiplication by s on GF2 planes: plane k of s v is the sum of the
@@ -541,14 +552,14 @@ struct BitMul {
     uint32_t      row[EXT_MAX_DEGREE];
     // with masks: mask[k][j] all ones iff row k has bit j
     bool     masks;
-    uint64_t mask[EXT_MAX_DEGREE][EXT_MAX_DEGREE];
+    uint64_t mask[8][8];
 
-    // with masks if wanted, except for e = 4
+    // with masks if wanted, for e <= 3 and e = 8
     BitMul(const packmat_field * f, uint64_t s, bool want_masks)
     {
         const ExtArith ar(f);
         e = ar.e;
-        masks = want_masks && e != 4;
+        masks = want_masks && (e <= 3 || e == 8);
         uint32_t l = ar.log[s];
         if (e <= 8) {
             // column j in byte j, transposed
@@ -573,9 +584,6 @@ struct BitMul {
                 row[k] |= ((c >> k) & 1) << j;
             l = l + 1 == ar.q1 ? 0 : l + 1;
         }
-        for (uint32_t k = 0; k < e && masks; k++)
-            for (uint32_t j = 0; j < e; j++)
-                mask[k][j] = 0 - (uint64_t)((row[k] >> j) & 1);
     }
 
     // y_k = sum of the x_j of row k, through tables of all sums of the
@@ -600,16 +608,15 @@ struct BitMul {
         }
     }
 
-    // e = E, or any e for E = 0: through the masks, in registers. A table
-    // per unit is fewer operations, but each unit rewrites it, and its
-    // loads may wait: over more than one unit the masks pay.
+    // e = E: through the masks, in registers. A table per unit is fewer
+    // operations, but each unit rewrites it, and its loads may wait: over
+    // more than one unit the masks pay.
     template <unsigned E>
     EXT_INLINE void apply_m(const U::T * x, U::T * y) const
     {
-        const uint32_t n = E ? E : e;
-        for (uint32_t k = 0; k < n; k++) {
+        for (uint32_t k = 0; k < E; k++) {
             uint64_t z = 0;
-            for (uint32_t j = 0; j < n; j++)
+            for (uint32_t j = 0; j < E; j++)
                 z ^= x[j].a & mask[k][j];
             y[k].a = z;
         }
@@ -640,61 +647,12 @@ struct BitMul {
                 apply_t<2, 4, true>(x, y);
             return;
         default:
-            if (masks)
-                apply_m<0>(x, y);
-            else if (e < 8)
+            if (e < 8)
                 apply_t<2, 4, false>(x, y);
             else if (e <= 12)
                 apply_t<3, 4, false>(x, y);
             else
                 apply_t<4, 4, false>(x, y);
-        }
-    }
-
-    static void add(uint64_t * p, const U::T & y)
-    {
-        U::add(p, y);
-    }
-};
-
-// Multiplication by s on GF3 and PK planes: the nonzero entries of M_s by
-// row, M_s[k][j[k][t]] = c[k][t] for t < n[k]
-struct SparseMul {
-    uint32_t e;
-    uint8_t  n[EXT_MAX_DEGREE];
-    uint8_t  j[EXT_MAX_DEGREE][EXT_MAX_DEGREE];
-    uint8_t  c[EXT_MAX_DEGREE][EXT_MAX_DEGREE];
-
-    // without a branch on the entries, which are random in elimination
-    SparseMul(const packmat_field * f, uint64_t s) : e(f->degree)
-    {
-        MulMat M;
-        mul_matrix(f, s, M);
-        for (uint32_t k = 0; k < e; k++) {
-            unsigned t = 0;
-            for (uint32_t i = 0; i < e; i++) {
-                j[k][t] = (uint8_t)i;
-                c[k][t] = (uint8_t)M.a[k][i];
-                t += M.a[k][i] != 0;
-            }
-            n[k] = (uint8_t)t;
-        }
-    }
-};
-
-struct Gf3Mul : SparseMul {
-    typedef Unit3 U;
-
-    Gf3Mul(const packmat_field * f, uint64_t s) : SparseMul(f, s)
-    {
-    }
-
-    EXT_INLINE void apply(const U::T * x, U::T * y) const
-    {
-        for (uint32_t k = 0; k < e; k++) {
-            y[k] = U::zero();
-            for (uint32_t t = 0; t < n[k]; t++)
-                U::addmul(y[k], x[j[k][t]], c[k][t]);
         }
     }
 
@@ -717,6 +675,18 @@ struct PkMul {
     {
         MulMat M;
         mul_matrix(f, s, M);
+        init(M);
+    }
+
+    // M = M_s
+    PkMul(const packmat_field * f, const MulMat & M)
+        : e(f->degree), p(ext_info(f).p), P(Pk::ps(*ext_plane(f)))
+    {
+        init(M);
+    }
+
+    void init(const MulMat & M)
+    {
         for (uint32_t k = 0; k < e; k++)
             for (uint32_t j = 0; j < e; j++)
                 a[k][j] = (uint8_t)M.a[k][j];
@@ -745,11 +715,16 @@ struct PkMul {
     }
 };
 
-// PK planes take their units for rows of one unit; wider ones are
-// faster plane by plane
+// PK planes take their units for rows of one unit, and for objects of one
+// unit; wider ones are faster plane by plane
 inline bool pk_units(const Planes & P)
 {
     return P.pf->kind == PACKMAT_PK && P.m.ncols <= UnitPk::CPW;
+}
+
+inline bool pk_unit(const Planes & P)
+{
+    return P.pf->kind == PACKMAT_PK && P.words == 1;
 }
 
 // Units at word w of planes of `words` words: d = M a in the cells of m;
@@ -848,6 +823,165 @@ void units_addmul_row(const Planes & D,
                 A.m.w + t * A.words + (ra.u0 + (u - rd.u0)) * U::UW, m);
         unit_add(D.m.w, D.words, M, u * U::UW, x);
     }
+}
+
+/****************************************************************************
+**
+**  GF3 planes, and GF2 planes that bit_mul leaves: the nonzero entries of
+**  M_s by row, M[k][j[k][t]] = c[k][t] for t < n[k], each row of the
+**  result summed and stored in turn
+*/
+
+struct Sparse {
+    uint8_t n[EXT_MAX_DEGREE];
+    uint8_t j[EXT_MAX_DEGREE][EXT_MAX_DEGREE];
+    uint8_t c[EXT_MAX_DEGREE][EXT_MAX_DEGREE];
+
+    // without a branch on the entries, which are random in elimination
+    Sparse(const packmat_field * f, uint64_t s)
+    {
+        MulMat M;
+        mul_matrix(f, s, M);
+        init(M, f->degree);
+    }
+
+    Sparse(const MulMat & M, uint32_t e)
+    {
+        init(M, e);
+    }
+
+    void init(const MulMat & M, uint32_t e)
+    {
+        for (uint32_t k = 0; k < e; k++) {
+            unsigned t = 0;
+            for (uint32_t i = 0; i < e; i++) {
+                j[k][t] = (uint8_t)i;
+                c[k][t] = (uint8_t)M.a[k][i];
+                t += M.a[k][i] != 0;
+            }
+            n[k] = (uint8_t)t;
+        }
+    }
+};
+
+// Units at word w of planes of `words` words: d_k = sum_j M[k][j] a_j in
+// the cells of m; d may be a
+template <class U>
+void sparse_set(uint64_t *       d,
+                const uint64_t * a,
+                size_t           words,
+                uint32_t         e,
+                const Sparse &   M,
+                size_t           w,
+                uint64_t         m)
+{
+    typename U::T x[EXT_MAX_DEGREE];
+    for (uint32_t j = 0; j < e; j++)
+        x[j] = U::load(a + j * words + w, m);
+    for (uint32_t k = 0; k < e; k++) {
+        typename U::T y = U::zero();
+        for (uint32_t t = 0; t < M.n[k]; t++)
+            U::addmul(y, x[M.j[k][t]], M.c[k][t]);
+        U::put(d + k * words + w, y, m);
+    }
+}
+
+// Units at word w of planes of `words` words: d_k += sum_j M[k][j] x_j
+template <class U>
+void sparse_add(uint64_t *            d,
+                size_t                words,
+                uint32_t              e,
+                const Sparse &        M,
+                size_t                w,
+                const typename U::T * x)
+{
+    for (uint32_t k = 0; k < e; k++) {
+        if (M.n[k] == 0)
+            continue;
+        typename U::T y = U::zero();
+        for (uint32_t t = 0; t < M.n[k]; t++)
+            U::addmul(y, x[M.j[k][t]], M.c[k][t]);
+        U::add(d + k * words + w, y);
+    }
+}
+
+// d = M a over whole objects; d may be a
+template <class U>
+void sparse_scale(const Planes & D, const Planes & A, const Sparse & M)
+{
+    for (size_t w = 0; w < D.words; w += U::UW)
+        sparse_set<U>(D.m.w, A.m.w, D.words, D.e, M, w, ~(uint64_t)0);
+}
+
+// d += M a over whole objects; d is not a
+template <class U>
+void sparse_addmul(const Planes & D, const Planes & A, const Sparse & M)
+{
+    typename U::T x[EXT_MAX_DEGREE];
+    for (size_t w = 0; w < D.words; w += U::UW) {
+        for (uint32_t j = 0; j < D.e; j++)
+            x[j] = U::load(A.m.w + j * A.words + w, ~(uint64_t)0);
+        sparse_add<U>(D.m.w, D.words, D.e, M, w, x);
+    }
+}
+
+// Cells [from, to) of row i of m = M times them
+template <class U>
+void sparse_scale_row(const Planes & P,
+                      uint32_t       i,
+                      const Sparse & M,
+                      uint32_t       from,
+                      uint32_t       to)
+{
+    const RowUnits<U> r(P.m.ncols, i, from, to);
+    for (size_t u = r.u0; u <= r.u1; u++)
+        sparse_set<U>(P.m.w, P.m.w, P.words, P.e, M, u * U::UW, r.mask(u));
+}
+
+// Cells [from, to) of row i of d += M times those of row j of a; the rows
+// differ if d is a
+template <class U>
+void sparse_addmul_row(const Planes & D,
+                       uint32_t       i,
+                       const Planes & A,
+                       uint32_t       j,
+                       const Sparse & M,
+                       uint32_t       from,
+                       uint32_t       to)
+{
+    typename U::T     x[EXT_MAX_DEGREE];
+    const RowUnits<U> rd(D.m.ncols, i, from, to);
+    if (rd.shared) {
+        const RowUnits<U> ra(A.m.ncols, j, from, to);
+        const uint64_t    m = bit_range(from, to);
+        for (uint32_t t = 0; t < A.e; t++)
+            x[t] = U::move(A.m.w + t * A.words + ra.u0 * U::UW, ra.shift, m,
+                           rd.shift);
+        sparse_add<U>(D.m.w, D.words, D.e, M, rd.u0 * U::UW, x);
+        return;
+    }
+    const RowUnits<U> ra(A.m.ncols, j, from, to);
+    for (size_t u = rd.u0; u <= rd.u1; u++) {
+        const uint64_t m = rd.mask(u);
+        for (uint32_t t = 0; t < A.e; t++)
+            x[t] = U::load(
+                A.m.w + t * A.words + (ra.u0 + (u - rd.u0)) * U::UW, m);
+        sparse_add<U>(D.m.w, D.words, D.e, M, u * U::UW, x);
+    }
+}
+
+// GF2 planes over `units` units take BitMul for e <= 3, for e = 4 and 8
+// up to 16 units (rows of up to 1024 cells), for other e on one unit;
+// else the sparse rows, whose setup costs more and whose units less
+inline bool bit_mul(uint32_t e, uint64_t units)
+{
+    return e <= 3 || units <= 1 || ((e == 4 || e == 8) && units <= 16);
+}
+
+// Units of 64 cells that cells [from, to) of a row touch, from < to
+inline uint32_t row_units(uint32_t from, uint32_t to)
+{
+    return (to - 1) / 64 - from / 64 + 1;
 }
 
 /****************************************************************************
@@ -1005,15 +1139,19 @@ void addmul(packmat_mat d, packmat_mat a, uint64_t s)
             op.addmul(D[j], A[j], s);
         return;
     }
-    if (D.pf->kind == PACKMAT_GF2) {
+    if (D.pf->kind == PACKMAT_GF2 && bit_mul(D.e, D.words)) {
         units_addmul(D, A, BitMul(d.f, s, D.words > 1));
         return;
     }
-    if (D.pf->kind == PACKMAT_GF3) {
-        units_addmul(D, A, Gf3Mul(d.f, s));
+    if (D.pf->kind == PACKMAT_GF2) {
+        sparse_addmul<Unit1>(D, A, Sparse(d.f, s));
         return;
     }
-    if (pk_units(D)) {
+    if (D.pf->kind == PACKMAT_GF3) {
+        sparse_addmul<Unit3>(D, A, Sparse(d.f, s));
+        return;
+    }
+    if (pk_unit(D)) {
         units_addmul(D, A, PkMul(d.f, s));
         return;
     }
@@ -1039,15 +1177,19 @@ void scale(packmat_mat d, packmat_mat a, uint64_t s)
             op.scale(D[j], A[j], s);
         return;
     }
-    if (D.pf->kind == PACKMAT_GF2) {
+    if (D.pf->kind == PACKMAT_GF2 && bit_mul(D.e, D.words)) {
         units_scale(D, A, BitMul(d.f, s, D.e <= 3 || D.words > 1));
         return;
     }
-    if (D.pf->kind == PACKMAT_GF3) {
-        units_scale(D, A, Gf3Mul(d.f, s));
+    if (D.pf->kind == PACKMAT_GF2) {
+        sparse_scale<Unit1>(D, A, Sparse(d.f, s));
         return;
     }
-    if (pk_units(D)) {
+    if (D.pf->kind == PACKMAT_GF3) {
+        sparse_scale<Unit3>(D, A, Sparse(d.f, s));
+        return;
+    }
+    if (pk_unit(D)) {
         units_scale(D, A, PkMul(d.f, s));
         return;
     }
@@ -1106,30 +1248,59 @@ uint64_t dot(packmat_mat a, packmat_mat b)
 **  Rows and columns
 */
 
-// GF2 and GF3 planes, and PK planes of short rows, take every nonzero s
-// through their units, the others s in GF(p) plane by plane
+// Out of line: PkMul's frame would cost the other routes of scale_row and
+// addmul_row instructions
+EXT_NOINLINE void pk_scale_row(
+    const Planes & P, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
+{
+    units_scale_row(P, i, PkMul(P.m.f, s), from, to);
+}
+
+// M = M_s
+EXT_NOINLINE void pk_addmul_row(const Planes & D,
+                                uint32_t       i,
+                                const Planes & A,
+                                uint32_t       j,
+                                const MulMat & M,
+                                uint32_t       from,
+                                uint32_t       to)
+{
+    units_addmul_row(D, i, A, j, PkMul(D.m.f, M), from, to);
+}
+
+// GF2 planes through BitMul where bit_mul says so; else scalars of GF(p)
+// plane by plane, others through the sparse rows of GF2 and GF3 planes and
+// the units of PK planes of short rows, else plane by plane, in place by
+// the Gauss-Jordan steps of M_s
 void scale_row(
     packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
 {
     if (from >= to || s == 1)
         return;
-    const Planes P(m);
-    if (s != 0 && P.pf->kind == PACKMAT_GF2) {
+    const Planes P(m, Planes::Row());
+    if (s != 0 && P.pf->kind == PACKMAT_GF2 &&
+        bit_mul(P.e, row_units(from, to))) {
         units_scale_row(P, i, BitMul(m.f, s, to - from > 64), from, to);
-        return;
-    }
-    if (s != 0 && P.pf->kind == PACKMAT_GF3) {
-        units_scale_row(P, i, Gf3Mul(m.f, s), from, to);
-        return;
-    }
-    if (s != 0 && pk_units(P)) {
-        units_scale_row(P, i, PkMul(m.f, s), from, to);
         return;
     }
     if (s < char_of(m.f)) {
         const Ops & op = ops(P.pf);
         for (uint32_t j = 0; j < P.e; j++)
             op.scale_row(P[j], i, s, from, to);
+        return;
+    }
+    if (P.pf->kind == PACKMAT_GF2 || P.pf->kind == PACKMAT_GF3) {
+        MulMat M;
+        mul_matrix(m.f, s, M);
+        const Sparse S(M, P.e);
+        if (P.pf->kind == PACKMAT_GF2)
+            sparse_scale_row<Unit1>(P, i, S, from, to);
+        else
+            sparse_scale_row<Unit3>(P, i, S, from, to);
+        return;
+    }
+    if (pk_units(P)) {
+        pk_scale_row(P, i, s, from, to);
         return;
     }
     InPlace ip;
@@ -1152,18 +1323,10 @@ void addmul_row(packmat_mat d,
         scale_row(d, i, ExtArith(d.f).add(1, s), from, to);
         return;
     }
-    const Planes D(d), A(a);
-    if (D.pf->kind == PACKMAT_GF2) {
+    const Planes D(d, Planes::Row()), A(a, Planes::Row());
+    if (D.pf->kind == PACKMAT_GF2 && bit_mul(D.e, row_units(from, to))) {
         units_addmul_row(D, i, A, j, BitMul(d.f, s, to - from > 64), from,
                          to);
-        return;
-    }
-    if (D.pf->kind == PACKMAT_GF3) {
-        units_addmul_row(D, i, A, j, Gf3Mul(d.f, s), from, to);
-        return;
-    }
-    if (pk_units(D)) {
-        units_addmul_row(D, i, A, j, PkMul(d.f, s), from, to);
         return;
     }
     const Ops & op = ops(D.pf);
@@ -1174,6 +1337,20 @@ void addmul_row(packmat_mat d,
     }
     MulMat M;
     mul_matrix(d.f, s, M);
+    if (D.pf->kind == PACKMAT_GF2) {
+        const Sparse S(M, D.e);
+        sparse_addmul_row<Unit1>(D, i, A, j, S, from, to);
+        return;
+    }
+    if (D.pf->kind == PACKMAT_GF3) {
+        const Sparse S(M, D.e);
+        sparse_addmul_row<Unit3>(D, i, A, j, S, from, to);
+        return;
+    }
+    if (pk_units(D)) {
+        pk_addmul_row(D, i, A, j, M, from, to);
+        return;
+    }
     for (uint32_t k = 0; k < D.e; k++)
         for (uint32_t t = 0; t < D.e; t++)
             if (M.a[k][t])
@@ -2150,6 +2327,25 @@ bool scale_block(const Planes & D,
     return false;
 }
 
+// The same by the sparse rows of M_s, units U
+template <class U>
+bool sparse_block(const Planes & D,
+                  uint32_t       r0,
+                  uint32_t       rows,
+                  const Sparse & M,
+                  uint32_t       c0,
+                  uint32_t       c1,
+                  Poll &         pl,
+                  uint64_t       row)
+{
+    for (uint32_t r = r0; r < r0 + rows; r++) {
+        sparse_scale_row<U>(D, r, M, c0, c1);
+        if (pl.tick(row))
+            return true;
+    }
+    return false;
+}
+
 // Each nonzero a[i,j] gives a block: copies of the planes of b, then
 // scaled
 int kronecker(packmat_mat  d,
@@ -2184,12 +2380,16 @@ int kronecker(packmat_mat  d,
                                   packmat_range(0, bc));
             const uint32_t r0 = i * br, c0 = j * bc, c1 = (j + 1) * bc;
             bool           stop;
-            if (s >= p && D.pf->kind == PACKMAT_GF2)
+            if (s >= p && D.pf->kind == PACKMAT_GF2 &&
+                bit_mul(D.e, row_units(c0, c1)))
                 stop = scale_block(D, r0, br, BitMul(d.f, s, bc > 64), c0, c1,
                                    pl, row);
+            else if (s >= p && D.pf->kind == PACKMAT_GF2)
+                stop = sparse_block<Unit1>(D, r0, br, Sparse(d.f, s), c0, c1,
+                                           pl, row);
             else if (s >= p && D.pf->kind == PACKMAT_GF3)
-                stop =
-                    scale_block(D, r0, br, Gf3Mul(d.f, s), c0, c1, pl, row);
+                stop = sparse_block<Unit3>(D, r0, br, Sparse(d.f, s), c0, c1,
+                                           pl, row);
             else if (s >= p && pk_units(D))
                 stop = scale_block(D, r0, br, PkMul(d.f, s), c0, c1, pl, row);
             else {
@@ -2474,33 +2674,26 @@ int ext_invert(packmat_mat  m,
 namespace {
 
 // Cell (i, j) of every plane: cell c of the unit at word w, and the words
-// of a plane. cpw is a power of two, so only rows that share units divide.
+// of a plane, for planes of CPW cells a unit of UW words
+template <unsigned CPW, unsigned UW>
 struct CellAt {
     size_t   w, words;
     unsigned c;
 
-    CellAt(const packmat_field * pf,
-           uint32_t              nrows,
-           uint32_t              ncols,
-           uint32_t              i,
-           uint32_t              j)
+    CellAt(uint32_t nrows, uint32_t ncols, uint32_t i, uint32_t j)
     {
-        const uint32_t cpw = pf->cpw;
-        const size_t   uw = pf->kind == PACKMAT_GF3 ? 2 : 1;
-        if (ncols <= cpw / 2) {
-            const uint32_t r = cpw / ncols;
-            w = (size_t)(i / r) * uw;
+        if (ncols <= CPW / 2) {
+            const uint32_t r = CPW / ncols;
+            w = (size_t)(i / r) * UW;
             c = (i % r) * ncols + j;
-            words = (size_t)(((uint64_t)nrows + r - 1) / r) * uw;
+            words = (size_t)(((uint64_t)nrows + r - 1) / r) * UW;
         }
         else {
-            const unsigned lg = ctz64(cpw);
-            const size_t stride = (ncols >> lg) + ((ncols & (cpw - 1)) != 0);
-            w = ((size_t)i * stride + (j >> lg)) * uw;
-            c = j & (cpw - 1);
-            words = (size_t)nrows * stride * uw;
+            const size_t stride = ncols / CPW + (ncols % CPW != 0);
+            w = ((size_t)i * stride + j / CPW) * UW;
+            c = j % CPW;
+            words = (size_t)nrows * stride * UW;
         }
-        PACKMAT_ASSERT(words == field_words(pf, nrows, ncols));
     }
 };
 
@@ -2533,22 +2726,28 @@ void put_cell(uint64_t * w,
 uint64_t ext_mat_get(packmat_mat m, uint32_t i, uint32_t j)
 {
     const packmat_field * pf = ext_plane(m.f);
-    const uint32_t        e = m.f->degree;
-    const CellAt          a(pf, m.nrows, m.ncols, i, j);
-    const uint64_t *      w = m.w + a.w;
+    const uint32_t        e = m.f->degree, nr = m.nrows, nc = m.ncols;
     switch (pf->kind) {
     case PACKMAT_GF2: {
-        uint64_t x = 0;
+        const CellAt<64, 1> a(nr, nc, i, j);
+        const uint64_t *    w = m.w + a.w;
+        uint64_t            x = 0;
         for (uint32_t t = e; t-- > 0;)
             x = x << 1 | Cells1::get(w + t * a.words, a.c);
         return x;
     }
-    case PACKMAT_GF3:
-        return get_cell<Cells3>(w, a.words, e, 3, a.c);
-    case PACKMAT_PK:
-        return get_cell<CellsB<4>>(w, a.words, e, pf->n, a.c);
-    default:
-        return get_cell<CellsB<8>>(w, a.words, e, pf->n, a.c);
+    case PACKMAT_GF3: {
+        const CellAt<64, 2> a(nr, nc, i, j);
+        return get_cell<Cells3>(m.w + a.w, a.words, e, 3, a.c);
+    }
+    case PACKMAT_PK: {
+        const CellAt<16, 1> a(nr, nc, i, j);
+        return get_cell<CellsB<4>>(m.w + a.w, a.words, e, pf->n, a.c);
+    }
+    default: {
+        const CellAt<8, 1> a(nr, nc, i, j);
+        return get_cell<CellsB<8>>(m.w + a.w, a.words, e, pf->n, a.c);
+    }
     }
 }
 
@@ -2556,22 +2755,29 @@ void ext_mat_set(packmat_mat m, uint32_t i, uint32_t j, uint64_t x)
 {
     PACKMAT_ASSERT(x < m.f->n);
     const packmat_field * pf = ext_plane(m.f);
-    const uint32_t        e = m.f->degree;
-    const CellAt          a(pf, m.nrows, m.ncols, i, j);
-    uint64_t *            w = m.w + a.w;
+    const uint32_t        e = m.f->degree, nr = m.nrows, nc = m.ncols;
     switch (pf->kind) {
-    case PACKMAT_GF2:
+    case PACKMAT_GF2: {
+        const CellAt<64, 1> a(nr, nc, i, j);
+        uint64_t *          w = m.w + a.w;
         for (uint32_t t = 0; t < e; t++, x >>= 1)
             Cells1::put(w + t * a.words, a.c, x & 1);
         return;
-    case PACKMAT_GF3:
-        put_cell<Cells3>(w, a.words, e, 3, a.c, x);
+    }
+    case PACKMAT_GF3: {
+        const CellAt<64, 2> a(nr, nc, i, j);
+        put_cell<Cells3>(m.w + a.w, a.words, e, 3, a.c, x);
         return;
-    case PACKMAT_PK:
-        put_cell<CellsB<4>>(w, a.words, e, pf->n, a.c, x);
+    }
+    case PACKMAT_PK: {
+        const CellAt<16, 1> a(nr, nc, i, j);
+        put_cell<CellsB<4>>(m.w + a.w, a.words, e, pf->n, a.c, x);
         return;
-    default:
-        put_cell<CellsB<8>>(w, a.words, e, pf->n, a.c, x);
+    }
+    default: {
+        const CellAt<8, 1> a(nr, nc, i, j);
+        put_cell<CellsB<8>>(m.w + a.w, a.words, e, pf->n, a.c, x);
+    }
     }
 }
 
