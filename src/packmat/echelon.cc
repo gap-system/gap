@@ -150,15 +150,15 @@ int packmat::generic_echelon(packmat_mat   m,
                                      data);
 }
 
-int packmat::ext_echelon(packmat_mat   m,
-                         packmat_mat * t,
-                         unsigned      flags,
-                         uint32_t *    pivots,
-                         uint32_t *    rank,
-                         uint64_t *    det,
-                         void *,
-                         packmat_poll poll,
-                         void *       data)
+int packmat::ext_row_echelon(packmat_mat   m,
+                             packmat_mat * t,
+                             unsigned      flags,
+                             uint32_t *    pivots,
+                             uint32_t *    rank,
+                             uint64_t *    det,
+                             void *,
+                             packmat_poll poll,
+                             void *       data)
 {
     return row_echelon<ExtScalars>(m, t, flags, pivots, rank, det, poll,
                                    data);

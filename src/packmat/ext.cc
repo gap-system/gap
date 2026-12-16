@@ -25,6 +25,8 @@
 **    M * v as products of plane a of M with plane c of v x^a.
 **  - GF2 planes of at most 8 x 8: transposition and products in words.
 **  - Inverse of at most 32 rows over GF(2^e) or GF(q), q <= 256, on cells.
+**  - Elimination from 32 rows and columns (80 for e > 4) by blocks of
+**    pivots, whose rows update the others by products.
 **
 **  Products of matrices are e^2 products of planes, or from 20 rows and
 **  columns (32 for e > 8) Karatsuba's: the product of x^i A_i and x^j B_j
@@ -37,6 +39,8 @@
 #include "pk.h"
 
 namespace packmat {
+
+uint32_t ext_block_override[2] = { 0, 0 };
 
 namespace {
 
@@ -246,6 +250,7 @@ inline uint32_t char_of(const packmat_field * f)
 
 struct Cells1 {    // GF2
     static const unsigned UW = 1;
+    static const bool     TWO = true;
     static uint64_t       marks(const uint64_t * u)
     {
         return u[0];
@@ -270,6 +275,7 @@ struct Cells1 {    // GF2
 
 struct Cells3 {    // GF3
     static const unsigned UW = 2;
+    static const bool     TWO = false;
     static uint64_t       marks(const uint64_t * u)
     {
         return u[0] | u[1];
@@ -297,6 +303,7 @@ struct Cells3 {    // GF3
 template <unsigned B>    // PK (4), M8 (8)
 struct CellsB {
     static const unsigned UW = 1;
+    static const bool     TWO = false;
     static uint64_t       marks(const uint64_t * u)
     {
         return Cells<B>::nonzero_marks(u[0]);
@@ -3772,12 +3779,958 @@ int invert_cells(packmat_mat  m,
     return PACKMAT_OK;
 }
 
+/****************************************************************************
+**
+**  Elimination by blocks of pivots, for rows of whole units, with the
+**  outputs of echelon.cc's code: the same pivots, row swaps and rows.
+**
+**  A block starts at column c0 with rank r so far and takes the pivots of
+**  the consecutive columns c0, c0 + 1, ..., at most B of them; it ends at a
+**  column without pivot, which is skipped, or at the last row. The search
+**  finds the pivot of column c0 + j as echelon.cc does, changing rows only
+**  by swaps: a row's entry there, reduced by the block's pivots so far, is
+**  its raw entry minus its raw entries at the earlier pivot columns times
+**  column j of Q, the pivot rows' windows [c0, c0 + B) reduced among
+**  themselves (the identity at the pivot columns). Vector x of QG is [Q_x |
+**  G_x], G = A^-1 for the block A of the raw pivot rows at the pivot
+**  columns, so that Q is G times their windows.
+**
+**  Then every other row that echelon.cc clears, of raw entries z at the
+**  pivot columns, loses z G R, R the raw pivot rows: a pass over at most rc
+**  rows gathers their Z, forms A = Z G, and subtracts the product A R a
+**  chunk of columns at a time, by Karatsuba where it pays. The pivot rows
+**  become X G R in the last pass, as the first rows of its A: X = I for the
+**  reduced form and the inverse, X = U without PACKMAT_ECHELON_REDUCED, row
+**  j of U that of Q when j became a pivot, as echelon.cc leaves them. Rank
+**  and determinant leave them as they are. The inverse is Gauss-Jordan in
+**  place: R holds the identity at the pivot columns, so that the pivot rows
+**  get G there, and the other rows, zeroed there first, -z G.
+**
+**  A product whose scratch, which the plane kinds' routes size by shape,
+**  does not fit in the plan's goes by halves of the columns, then by rows.
+**
+**  Polls: a search ticks 1 for each row it reads, swaps, operations of QG,
+**  copies and subtractions their words, a product its words times k / 8;
+**  the products also poll by themselves. Without ECHELON_STOP_ANYWHERE a
+**  stop after the search completes the block first.
+*/
+
+// The cells of a matrix of planes of `words` words, rows of `stride` words
+template <class C>
+struct RowCells {
+    uint64_t * w;
+    size_t     words, stride;
+    uint32_t   e, p, cpw;
+
+    RowCells(const Planes & P, uint32_t cells)
+        : w(P.m.w), words(P.words),
+          stride((size_t)layout_stride(cells, P.m.ncols) * C::UW), e(P.e),
+          p(ext_info(P.m.f).p), cpw(cells)
+    {
+    }
+
+    EXT_INLINE uint64_t get(uint32_t i, uint32_t j) const
+    {
+        return get_at(i * stride + j / cpw * C::UW, j % cpw);
+    }
+
+    // the cell c of the units at word u of the planes
+    EXT_INLINE uint64_t get_at(size_t u, unsigned c) const
+    {
+        uint64_t x = 0;
+        if (C::TWO) {
+            for (uint32_t t = 0; t < e; t++)
+                x |= ((w[u + t * words] >> c) & 1) << t;
+            return x;
+        }
+        for (uint32_t t = e; t-- > 0;)
+            x = x * p + C::get(w + u + t * words, c);
+        return x;
+    }
+};
+
+// Most pivots per block
+const uint32_t BLOCK_MAX = 128;
+
+// The block elimination's buffers, for B pivots a block, chunks of cc
+// columns (whole units) and passes of at most rc rows: QG (B vectors of 2B
+// cells); G, U's rows as recorded, and U or I (B x B); R (B x cc); Z and A
+// (rc x B); T (rc x cc); a vector of B and one of cc cells; and the
+// products' scratch for rc x B by B x B and by B x cc. Words.
+struct BlockPlan {
+    uint32_t B, cc, rc;
+    size_t   qg, g, r, z, t, v, prod;
+
+    size_t words() const
+    {
+        return qg + 3 * g + r + 2 * z + t + v + prod;
+    }
+};
+
+const size_t BLOCK_WORDS = ((size_t)256 << 10) / sizeof(uint64_t);
+
+BlockPlan
+block_size(const packmat_field * f, uint32_t B, uint32_t units, uint32_t rc)
+{
+    BlockPlan P;
+    P.B = B;
+    P.cc = units * ext_plane(f)->cpw;
+    P.rc = rc;
+    P.qg = (size_t)B * field_words(f, 1, 2 * B);
+    P.g = field_words(f, B, B);
+    P.r = field_words(f, B, P.cc);
+    P.z = field_words(f, rc, B);
+    P.t = field_words(f, rc, P.cc);
+    P.v = field_words(f, 1, B) + field_words(f, 1, B > P.cc ? B : P.cc);
+    // the plane kinds' routes change with the rows of a (PK, GF3): the
+    // most over rows 2^k and rc
+    size_t m = 0;
+    for (uint64_t h = 1;; h = 2 * h < rc ? 2 * h : rc) {
+        const size_t a = mul_scratch(f, (uint32_t)h, B, B),
+                     b = mul_scratch(f, (uint32_t)h, B, P.cc);
+        m = a > m ? a : m;
+        m = b > m ? b : m;
+        if (h == rc)
+            break;
+    }
+    if (ext_block_override[1]) {
+        const size_t a = mul_scratch(f, 1, B, B), b = mul_scratch(f, 1, B, P.cc);
+        m = a > b ? a : b;
+    }
+    P.prod = m == SIZE_MAX ? BLOCK_WORDS : (m + 7) / 8;
+    return P;
+}
+
+// Pivots per block: the panel costs about n B row operations of 2B cells,
+// the bulk n^3 / B for its products' tables and copies; on the Mac (kb24),
+// 2 sqrt(d) for the smaller dimension d, 2.5 sqrt(d) for the inverse,
+// whose blocks update all rows, at most 64
+inline uint32_t block_width(uint32_t d, bool inverse)
+{
+    uint32_t r = 0;
+    for (uint32_t bit = 1u << 15; bit; bit >>= 1)
+        if ((uint64_t)(r | bit) * (r | bit) <= d)
+            r |= bit;
+    const uint32_t B = inverse ? (5 * r + 1) / 2 : 2 * r;
+    return B < 8 ? 8 : B > 64 ? 64 : B;
+}
+
+// The plan for nrows x ncols, ncols > cpw / 2, and a t of nrows columns.
+// A pass works on the matrix A of its rows, a chunk on the pivot rows' R
+// at its columns: each product repeats the work of one on A and of the
+// other on R (copies, tables, panels), rows * width * (1/cc + 1/rc) in
+// all. So of rc = all rows and its halves down to B + 1, with the widest
+// cc that then fits in 256 KiB, the one that minimises 1/cc + 1/rc.
+BlockPlan block_plan(const packmat_field * f,
+                     uint32_t              nrows,
+                     uint32_t              ncols,
+                     bool                  inverse)
+{
+    const uint32_t cpw = ext_plane(f)->cpw;
+    const uint32_t d = nrows < ncols ? nrows : ncols;
+    const uint32_t bmax = ext_block_override[0] ? ext_block_override[0]
+                                                : block_width(d, inverse);
+    const uint32_t B = d < bmax ? d : bmax;
+    const uint32_t width = ncols > nrows ? ncols : nrows;
+    const uint32_t units = (width - 1) / cpw + 1;
+    BlockPlan      best = block_size(f, B, 1, B + 1);
+    uint64_t       score = ~(uint64_t)0;    // 2^40 (1/cc + 1/rc)
+    // the last pass takes the B pivot rows too
+    for (uint32_t rc = nrows + B;;) {
+        uint32_t lo = 1, hi = units;
+        if (block_size(f, B, 1, rc).words() <= BLOCK_WORDS) {
+            while (lo < hi) {
+                const uint32_t mid = lo + (hi - lo + 1) / 2;
+                if (block_size(f, B, mid, rc).words() <= BLOCK_WORDS)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            const uint64_t x = ((uint64_t)1 << 40) / ((uint64_t)lo * cpw) +
+                               ((uint64_t)1 << 40) / rc;
+            if (x < score) {
+                score = x;
+                best = block_size(f, B, lo, rc);
+            }
+        }
+        if (rc <= B + 1)
+            break;
+        rc = (rc + 1) / 2 > B + 1 ? (rc + 1) / 2 : B + 1;
+    }
+    return best;
+}
+
+// d -= a on n words of the plane kind pf, whole units
+void plane_sub(const packmat_field * pf,
+               uint64_t *            d,
+               const uint64_t *      a,
+               size_t                n)
+{
+    switch (pf->kind) {
+    case PACKMAT_GF2:
+        for (size_t k = 0; k < n; k++)
+            d[k] ^= a[k];
+        return;
+    case PACKMAT_GF3:
+        Gf3::sub_units(d, d, a, n / 2);
+        return;
+    case PACKMAT_PK:
+        Pk::sub_words(*pf, d, d, a, n);
+        return;
+    default: {
+        const packmat_mat v =
+            packmat_mat_view(pf, d, 1, (uint32_t)n * pf->cpw);
+        ops(pf).sub(v, v,
+                    packmat_mat_view(pf, const_cast<uint64_t *>(a), 1,
+                                     (uint32_t)n * pf->cpw));
+    }
+    }
+}
+
+// Cells [c, c + len) of a plane row zeroed, cells of `bits` bits, `uw`
+// words a unit
+void plane_clear(uint64_t * row,
+                 unsigned   uw,
+                 uint32_t   cpw,
+                 unsigned   bits,
+                 uint32_t   c,
+                 uint32_t   len)
+{
+    while (len > 0) {
+        const uint32_t k = c % cpw, l = cpw - k < len ? cpw - k : len;
+        const uint64_t mask =
+            (l * bits == 64 ? ~(uint64_t)0
+                            : (((uint64_t)1 << (l * bits)) - 1))
+            << (k * bits);
+        uint64_t * u = row + (size_t)(c / cpw) * uw;
+        for (unsigned w = 0; w < uw; w++)
+            u[w] &= ~mask;
+        c += l;
+        len -= l;
+    }
+}
+
+// QG's row operations for a new pivot b, on rows of e planes of `words`
+// words, vw apart: row b += zs[x] row x for x < b, then times inv; then
+// row x += ys[x] row b
+typedef void QgPivot(const packmat_field * f,
+                     uint64_t *            qg,
+                     size_t                vw,
+                     size_t                words,
+                     uint32_t              b,
+                     const uint64_t *      zs,
+                     const uint64_t *      ys,
+                     uint64_t              inv);
+
+template <class Mul>
+EXT_NOINLINE void qg_pivot(const packmat_field * f,
+                           uint64_t *            qg,
+                           size_t                vw,
+                           size_t                words,
+                           uint32_t              b,
+                           const uint64_t *      zs,
+                           const uint64_t *      ys,
+                           uint64_t              inv)
+{
+    uint64_t * rb = qg + b * vw;
+    for (uint32_t x = 0; x < b; x++)
+        if (zs[x])
+            short_vec_pass<true>(rb, qg + x * vw, words, Mul(f, zs[x]));
+    if (inv != 1)
+        short_vec_pass<false>(rb, rb, words, Mul(f, inv));
+    for (uint32_t x = 0; x < b; x++)
+        if (ys[x])
+            short_vec_pass<true>(qg + x * vw, rb, words, Mul(f, ys[x]));
+}
+
+// Any field, by the kind's vector operations
+void qg_pivot_any(const packmat_field * f,
+                  uint64_t *            qg,
+                  size_t                vw,
+                  size_t                words,
+                  uint32_t              b,
+                  const uint64_t *      zs,
+                  const uint64_t *      ys,
+                  uint64_t              inv)
+{
+    const Ops &    op = ops(f);
+    const uint32_t n = (uint32_t)(words / unit_words(ext_plane(f))) *
+                       ext_plane(f)->cpw;
+    auto row = [&](uint32_t x) {
+        return packmat_mat_view(f, qg + x * vw, 1, n);
+    };
+    for (uint32_t x = 0; x < b; x++)
+        if (zs[x])
+            op.addmul(row(b), row(x), zs[x]);
+    if (inv != 1)
+        op.scale(row(b), row(b), inv);
+    for (uint32_t x = 0; x < b; x++)
+        if (ys[x])
+            op.addmul(row(x), row(b), ys[x]);
+}
+
+struct QgPick {
+    QgPivot ** out;
+    template <class Mul>
+    void run(const packmat_field *, uint64_t) const
+    {
+        *out = qg_pivot<Mul>;
+    }
+};
+
+QgPivot * qg_pivot_of(const packmat_field * f)
+{
+    QgPivot * fn = qg_pivot_any;
+    if (short_degree(ext_plane(f), f->degree))
+        with_short_mul(f, 1, QgPick{ &fn });
+    return fn;
+}
+
+// Rows [t, t + n) of a pass's A and T belong to rows [x, x + n) of the
+// matrix
+struct Run {
+    uint32_t t, x, n;
+};
+
+template <class C>
+struct BlockElim {
+    const packmat_field * const f;
+    const packmat_field * const pf;
+    const Ops &                 op;
+    const ExtArith              ar;
+    const uint32_t              e, cpw;
+    const packmat_mat           m;
+    packmat_mat * const         t;
+    const uint32_t              nr, nc;
+    const RowCells<C>           at;
+    const BlockPlan             plan;
+    QgPivot * const             qg_op;
+    uint64_t *                  qw;    // QG: B vectors, vw words apart
+    size_t                      vw, vwords;       // words a vector, a plane
+    uint64_t                    ys[BLOCK_MAX];    // -Q[x][b]
+    packmat_mat                 G, X;             // X: U or I
+    uint64_t *                  uw;               // U's rows as recorded
+    uint64_t *                  rw;
+    uint64_t *                  zw;
+    uint64_t *                  aw;
+    uint64_t *                  tw;
+    uint64_t *                  vv;    // a vector of B cells, then of cc
+    void *                      ps;
+    Poll                        pl;
+    bool                        anywhere, stop, keep, reduced, inverse;
+    uint32_t                    r, c0, b, W;
+    uint64_t                    det;
+    bool                        odd;
+
+    BlockElim(packmat_mat   mm,
+              packmat_mat * tt,
+              bool          inv,
+              void *        scratch,
+              packmat_poll  poll,
+              void *        data)
+        : f(mm.f), pf(ext_plane(mm.f)), op(ops(mm.f)), ar(mm.f),
+          e(mm.f->degree), cpw(ext_plane(mm.f)->cpw), m(mm), t(tt),
+          nr(mm.nrows), nc(mm.ncols), at(Planes(mm), ext_plane(mm.f)->cpw),
+          plan(block_plan(mm.f, mm.nrows, mm.ncols, inv)),
+          qg_op(qg_pivot_of(mm.f)), pl(poll, data), anywhere(false),
+          stop(false), keep(true), reduced(false), inverse(false), r(0),
+          c0(0), b(0), W(0), det(1), odd(false)
+    {
+        const uint32_t B = plan.B;
+        uint64_t *     s = static_cast<uint64_t *>(scratch);
+        qw = s;
+        vw = field_words(f, 1, 2 * B);
+        vwords = field_words(pf, 1, 2 * B);
+        s += plan.qg;
+        G = packmat_mat_view(f, s, B, B);
+        s += plan.g;
+        X = packmat_mat_view(f, s, B, B);
+        s += plan.g;
+        uw = s;
+        s += plan.g;
+        rw = s;
+        s += plan.r;
+        zw = s;
+        s += plan.z;
+        aw = s;
+        s += plan.z;
+        tw = s;
+        s += plan.t;
+        vv = s;
+        s += plan.v;
+        ps = s;
+    }
+
+    // Count w word operations; true if the caller must stop now. Without
+    // `anywhere` a stop waits for the end of the block, without further
+    // polls.
+    bool tick(uint64_t w)
+    {
+        if (!stop && pl.tick(w))
+            stop = true;
+        return stop && anywhere;
+    }
+
+    // Vector x of QG, and its cell c
+    packmat_mat qrow(uint32_t x) const
+    {
+        return packmat_mat_view(f, qw + x * vw, 1, 2 * plan.B);
+    }
+
+    uint64_t qcell(uint32_t x, uint32_t c) const
+    {
+        const uint64_t * u = qw + x * vw + c / cpw * C::UW;
+        const unsigned   k = c % cpw;
+        uint64_t         y = 0;
+        if (C::TWO) {
+            for (uint32_t s = 0; s < e; s++)
+                y |= ((u[s * vwords] >> k) & 1) << s;
+            return y;
+        }
+        for (uint32_t s = e; s-- > 0;)
+            y = y * ar.p + C::get(u + s * vwords, k);
+        return y;
+    }
+
+    // The poll of the products: the caller's, until it asks to stop
+    static int poll_fwd(void * data)
+    {
+        BlockElim * E = static_cast<BlockElim *>(data);
+        if (!E->stop && E->pl.poll(E->pl.data))
+            E->stop = true;
+        return E->stop && E->anywhere;
+    }
+
+    bool fits(uint32_t rows, uint32_t k, uint32_t cols) const
+    {
+        return mul_scratch(f, rows, k, cols) <= plan.prod * sizeof(uint64_t);
+    }
+
+    // d = a x, by rows if the product's scratch does not fit. The products
+    // poll by themselves, and tick their words times k / 8 here, so that
+    // many small ones poll too.
+    int mul(packmat_mat d, packmat_mat a, packmat_mat x)
+    {
+        if (tick((uint64_t)num_words(d) * (a.ncols / 8 + 1) + num_words(a) +
+                 num_words(x)))
+            return PACKMAT_INTERRUPTED;
+        packmat_poll fwd = pl.poll ? poll_fwd : 0;
+        if (fits(a.nrows, a.ncols, x.ncols))
+            return op.mul(d, a, x, ps, fwd, this);
+        const packmat_mat v = packmat_mat_view(f, vv, 1, a.ncols);
+        const packmat_mat w =
+            packmat_mat_view(f, vv + field_words(f, 1, plan.B), 1, x.ncols);
+        PACKMAT_ASSERT(fits(1, a.ncols, x.ncols));
+        packmat_zero(v);
+        for (uint32_t i = 0; i < a.nrows; i++) {
+            op.copy_submatrix(v, a, packmat_range(0, 1), packmat_range(i, 1),
+                              packmat_range(0, a.ncols),
+                              packmat_range(0, a.ncols));
+            const int st = op.mul(w, v, x, ps, fwd, this);
+            if (st != PACKMAT_OK)
+                return st;
+            op.copy_submatrix(d, w, packmat_range(i, 1), packmat_range(0, 1),
+                              packmat_range(0, x.ncols),
+                              packmat_range(0, x.ncols));
+        }
+        return PACKMAT_OK;
+    }
+
+    // The first row from r + b on whose entry at c0 + b, reduced by the
+    // block's pivots, is nonzero, and that entry in *v; nr if none, -1 if
+    // the caller must stop now
+    int64_t search(uint64_t * v)
+    {
+        if (C::TWO && b > 0 && b <= 64)
+            return search_bits(v);
+        const uint32_t c = c0 + b;
+        uint64_t *     q = ys;
+        for (uint32_t x = 0; x < b; x++)
+            q[x] = ar.neg(qcell(x, b));
+        for (uint32_t i = r + b; i < nr; i++) {
+            uint64_t s = at.get(i, c);
+            for (uint32_t x = 0; x < b; x++) {
+                if (q[x] == 0)
+                    continue;
+                const uint64_t z = at.get(i, c0 + x);
+                if (z)
+                    s = ar.add(s, ar.mul(z, q[x]));
+            }
+            if (tick(1))
+                return -1;
+            if (s) {
+                *v = s;
+                return i;
+            }
+        }
+        return nr;
+    }
+
+    // search for GF2 planes and b <= 64: the reduced entry from words, z
+    // the row's bits at the pivot columns in each plane, q those of column
+    // b of Q: sum over planes a, c of the parity of z_a AND q_c times x^(a+c)
+    int64_t search_bits(uint64_t * v)
+    {
+        const uint32_t c = c0 + b;
+        uint64_t       q[EXT_MAX_DEGREE] = { 0 };
+        const size_t   qo = b / 64;
+        const unsigned qs = b % 64;
+        for (uint32_t x = 0; x < b; x++) {
+            const uint64_t * u = qw + x * vw + qo;
+            uint64_t         y = 0;
+            for (uint32_t s = 0; s < e; s++) {
+                const uint64_t bit = (u[s * vwords] >> qs) & 1;
+                q[s] |= bit << x;
+                y |= bit << s;
+            }
+            ys[x] = y;
+        }
+        const size_t   k = c0 / 64, ck = c / 64;
+        const unsigned s0 = c0 % 64, cs = c % 64;
+        const uint64_t mask = bit_range(0, b);
+        for (uint32_t i = r + b; i < nr; i++) {
+            const uint64_t * row = at.w + i * at.stride;
+            uint64_t         z[EXT_MAX_DEGREE], cell = 0, par = 0;
+            for (uint32_t s = 0; s < e; s++) {
+                const uint64_t * w = row + s * at.words;
+                uint64_t         x = w[k] >> s0;
+                if (s0 + b > 64)
+                    x |= w[k + 1] << (64 - s0);
+                z[s] = x & mask;
+                cell |= ((w[ck] >> cs) & 1) << s;
+            }
+            for (uint32_t a = 0; a < e; a++)
+                for (uint32_t d = 0; d < e; d++)
+                    par ^= (uint64_t)(popcount64(z[a] & q[d]) & 1) << (a + d);
+            for (uint32_t k2 = 0; par; k2++, par >>= 1)
+                if (par & 1)
+                    cell ^= ar.exp[k2];
+            if (tick(1))
+                return -1;
+            if (cell) {
+                *v = cell;
+                return i;
+            }
+        }
+        return nr;
+    }
+
+    // Row i, of reduced entry v at column c0 + b, becomes pivot b: swapped
+    // to row r + b, its window and e_b into vector b of QG, reduced by the
+    // vectors before it, normed, and they by it. True if the caller must
+    // stop now.
+    bool add_pivot(uint32_t i, uint64_t v)
+    {
+        const uint32_t R = r + b, B = plan.B;
+        if (i != R) {
+            op.swap_rows(m, i, R);
+            if (t)
+                op.swap_rows(*t, i, R);
+            odd = !odd;
+            if (tick(num_words(m) / nr + (t ? num_words(*t) / nr : 0)))
+                return true;
+        }
+        det = ar.mul(det, v);
+        const packmat_mat u = qrow(b);
+        op.copy_submatrix(u, m, packmat_range(0, 1), packmat_range(R, 1),
+                          packmat_range(0, W), packmat_range(c0, W));
+        ext_mat_set(u, 0, B + b, 1);
+        // ys, from the search, are the vectors' entries at column b, negated
+        uint64_t zs[BLOCK_MAX];
+        for (uint32_t x = 0; x < b; x++)
+            zs[x] = ar.neg(at.get(R, c0 + x));
+        qg_op(f, qw, vw, vwords, b, zs, ys, ar.inv(v));
+        if (keep && !reduced && !inverse)
+            op.copy_submatrix(packmat_mat_view(f, uw, B, B), u,
+                              packmat_range(b, 1), packmat_range(0, 1),
+                              packmat_range(0, B), packmat_range(0, B));
+        b++;
+        return tick((uint64_t)(2 * b + 1) * vw);
+    }
+
+    // Rows [s, s + n) of x -= rows [i, i + n) of T, the first `used`
+    // columns of T at columns cA on, whole units
+    bool subtract(packmat_mat x,
+                  uint32_t    s,
+                  uint32_t    cA,
+                  packmat_mat T,
+                  uint32_t    i,
+                  uint32_t    n,
+                  uint32_t    used)
+    {
+        const size_t uwp = unit_words(pf);
+        const size_t xs = (size_t)layout_stride(cpw, x.ncols) * uwp;
+        const size_t xp = (size_t)field_words(pf, x.nrows, x.ncols);
+        const size_t ts = (size_t)layout_stride(cpw, T.ncols) * uwp;
+        const size_t tp = (size_t)field_words(pf, T.nrows, T.ncols);
+        const size_t off = (size_t)(cA / cpw) * uwp;
+        const size_t w = (size_t)(used / cpw) * uwp;
+        for (uint32_t j = 0; j < e; j++)
+            for (uint32_t k = 0; k < n; k++)
+                plane_sub(pf, x.w + j * xp + (s + k) * xs + off,
+                          T.w + j * tp + (i + k) * ts, w);
+        return tick((uint64_t)e * n * w);
+    }
+
+    // Columns [cA, cB) of x (m or t), cA at a unit: T = A R for the raw
+    // pivot rows R there, with the identity at the pivot columns if
+    // `ident`; with xb > 0 its first b rows become the pivot rows, the
+    // runs lose theirs. Halves of the columns while the product's scratch
+    // does not fit. Not OK only if the caller must stop now.
+    int apply(packmat_mat x,
+              uint32_t    cA,
+              uint32_t    cB,
+              bool        ident,
+              packmat_mat A,
+              uint32_t    xb,
+              const Run * runs,
+              unsigned    nruns)
+    {
+        const uint32_t B = plan.B;
+        const uint32_t width = cB - cA;
+        const uint32_t used = (width + cpw - 1) / cpw * cpw;
+        if (used > cpw && !fits(A.nrows, B, used)) {
+            const uint32_t mid = cA + used / cpw / 2 * cpw;
+            const int st = apply(x, cA, mid, ident, A, xb, runs, nruns);
+            return st != PACKMAT_OK
+                       ? st
+                       : apply(x, mid, cB, ident, A, xb, runs, nruns);
+        }
+        const packmat_mat R = packmat_mat_view(f, rw, B, used);
+        packmat_zero(R);
+        op.copy_submatrix(R, x, packmat_range(0, b), packmat_range(r, b),
+                          packmat_range(0, width), packmat_range(cA, width));
+        if (ident) {
+            const uint32_t lo = c0 > cA ? c0 : cA;
+            const uint32_t hi = c0 + b < cB ? c0 + b : cB;
+            if (lo < hi)
+                op.copy_submatrix(R, X, packmat_range(0, b),
+                                  packmat_range(0, b),
+                                  packmat_range(lo - cA, hi - lo),
+                                  packmat_range(lo - c0, hi - lo));
+        }
+        if (tick((uint64_t)num_words(R)))
+            return PACKMAT_INTERRUPTED;
+        const packmat_mat T = packmat_mat_view(f, tw, A.nrows, used);
+        const int         st = mul(T, A, R);
+        if (st != PACKMAT_OK)
+            return st;
+        if (xb) {
+            op.copy_submatrix(x, T, packmat_range(r, b), packmat_range(0, b),
+                              packmat_range(cA, width),
+                              packmat_range(0, width));
+            if (tick((uint64_t)num_words(T) / A.nrows * b))
+                return PACKMAT_INTERRUPTED;
+        }
+        for (unsigned k = 0; k < nruns; k++)
+            if (subtract(x, runs[k].x, cA, T, runs[k].t, runs[k].n, used))
+                return PACKMAT_INTERRUPTED;
+        return PACKMAT_OK;
+    }
+
+    // A pass: the runs' rows at the pivot columns, after xb rows of X, into
+    // Z, then A = Z G; their cells at the pivot columns zeroed for the
+    // inverse; then the chunks of t and of m from column lo
+    int pass(uint32_t xb, const Run * runs, unsigned nruns, uint32_t rows)
+    {
+        const uint32_t    B = plan.B;
+        const packmat_mat Z = packmat_mat_view(f, zw, rows, B);
+        const packmat_mat A = packmat_mat_view(f, aw, rows, B);
+        // the copies write whole words only if b = B fills them
+        if (b < B || B % cpw)
+            packmat_zero(Z);
+        if (xb)
+            op.copy_submatrix(Z, X, packmat_range(0, b), packmat_range(0, b),
+                              packmat_range(0, b), packmat_range(0, b));
+        for (unsigned k = 0; k < nruns; k++)
+            op.copy_submatrix(Z, m, packmat_range(runs[k].t, runs[k].n),
+                              packmat_range(runs[k].x, runs[k].n),
+                              packmat_range(0, b), packmat_range(c0, b));
+        if (tick((uint64_t)num_words(Z)))
+            return PACKMAT_INTERRUPTED;
+        int st = mul(A, Z, G);
+        if (st != PACKMAT_OK)
+            return st;
+        if (inverse) {
+            const Planes M(m);
+            const size_t s =
+                (size_t)layout_stride(cpw, nc) * unit_words(pf);
+            for (unsigned k = 0; k < nruns; k++)
+                for (uint32_t j = 0; j < e; j++)
+                    for (uint32_t i = 0; i < runs[k].n; i++)
+                        plane_clear(m.w + j * M.words + (runs[k].x + i) * s,
+                                    unit_words(pf), cpw,
+                                    pf->kind == PACKMAT_GF3 ? 1 : pf->bits,
+                                    c0, b);
+        }
+        for (uint32_t c = 0; t && c < t->ncols && st == PACKMAT_OK;
+             c += plan.cc)
+            st = apply(*t, c, t->ncols - c < plan.cc ? t->ncols : c + plan.cc,
+                       false, A, xb, runs, nruns);
+        const uint32_t lo = inverse ? 0 : c0 / cpw * cpw;
+        for (uint32_t c = lo; c < nc && st == PACKMAT_OK; c += plan.cc)
+            st = apply(m, c, nc - c < plan.cc ? nc : c + plan.cc, inverse, A,
+                       xb, runs, nruns);
+        return st;
+    }
+
+    // The block's pivot rows and the rows that echelon.cc clears, in
+    // passes of at most rc rows, the pivot rows' in the last
+    int bulk()
+    {
+        const uint32_t B = plan.B;
+        packmat_zero(G);
+        packmat_zero(X);
+        for (uint32_t x = 0; x < b; x++)
+            op.copy_submatrix(G, qrow(x), packmat_range(x, 1),
+                              packmat_range(0, 1), packmat_range(0, b),
+                              packmat_range(B, b));
+        if (inverse || (keep && reduced)) {
+            for (uint32_t y = 0; y < b; y++)
+                ext_mat_set(X, y, y, 1);
+        }
+        else if (keep)
+            op.copy_submatrix(X, packmat_mat_view(f, uw, B, B),
+                              packmat_range(0, b), packmat_range(0, b),
+                              packmat_range(0, b), packmat_range(0, b));
+        uint32_t seg[2][2];
+        unsigned nseg = 0;
+        if ((reduced || inverse) && r > 0) {
+            seg[nseg][0] = 0;
+            seg[nseg++][1] = r;
+        }
+        if (r + b < nr) {
+            seg[nseg][0] = r + b;
+            seg[nseg++][1] = nr;
+        }
+        const uint32_t xb = keep ? b : 0;
+        // rows of the passes: the last takes xb more
+        uint64_t rest = xb;
+        for (unsigned k = 0; k < nseg; k++)
+            rest += seg[k][1] - seg[k][0];
+        unsigned g = 0;
+        uint32_t s = nseg ? seg[0][0] : 0;
+        while (rest > 0) {
+            const uint32_t room = plan.rc;
+            const bool     last = rest <= room;
+            Run            runs[2];
+            unsigned       nruns = 0;
+            uint32_t       rows = last ? xb : 0;
+            while (g < nseg && rows < room) {
+                const uint32_t n = seg[g][1] - s < room - rows
+                                       ? seg[g][1] - s
+                                       : room - rows;
+                runs[nruns++] = Run{ rows, s, n };
+                rows += n;
+                s += n;
+                if (s == seg[g][1] && ++g < nseg)
+                    s = seg[g][0];
+            }
+            const int st = pass(last ? xb : 0, runs, nruns, rows);
+            if (st != PACKMAT_OK)
+                return st;
+            rest -= rows;
+        }
+        return PACKMAT_OK;
+    }
+
+    int echelon(unsigned   flags,
+                uint32_t * pivots,
+                uint32_t * rank,
+                uint64_t * detp)
+    {
+        reduced = flags & PACKMAT_ECHELON_REDUCED;
+        anywhere = flags & ECHELON_STOP_ANYWHERE;
+        keep = !anywhere || t || pivots;
+        for (uint32_t c = 0; c < nc && r < nr;) {
+            c0 = c;
+            b = 0;
+            W = nc - c0 < plan.B ? nc - c0 : plan.B;
+            memset(qw, 0, plan.qg * sizeof(uint64_t));
+            bool gap = false;
+            while (b < W && r + b < nr) {
+                uint64_t      v = 0;
+                const int64_t i = search(&v);
+                if (i < 0)
+                    return PACKMAT_INTERRUPTED;
+                if (i == nr) {
+                    if (flags & ECHELON_STOP_SINGULAR)
+                        return PACKMAT_SINGULAR;
+                    gap = true;
+                    break;
+                }
+                if (pivots)
+                    pivots[r + b] = c0 + b;
+                if (add_pivot((uint32_t)i, v) || stop)
+                    return PACKMAT_INTERRUPTED;
+            }
+            if (b > 0) {
+                const int st = bulk();
+                if (st != PACKMAT_OK)
+                    return st;
+                if (stop)
+                    return PACKMAT_INTERRUPTED;
+            }
+            r += b;
+            c = c0 + b + (gap ? 1 : 0);
+        }
+        if (rank)
+            *rank = r;
+        if (detp)
+            *detp = r < nr ? 0 : odd ? ar.neg(det) : det;
+        return PACKMAT_OK;
+    }
+
+    // In place, as row_invert; the column swaps are the caller's
+    int invert(uint32_t * perm)
+    {
+        inverse = true;
+        anywhere = true;
+        for (uint32_t k = 0; k < nr; k += b) {
+            r = c0 = k;
+            b = 0;
+            W = nr - k < plan.B ? nr - k : plan.B;
+            memset(qw, 0, plan.qg * sizeof(uint64_t));
+            while (b < W) {
+                uint64_t      v = 0;
+                const int64_t i = search(&v);
+                if (i < 0)
+                    return PACKMAT_INTERRUPTED;
+                if (i == nr)
+                    return PACKMAT_SINGULAR;
+                perm[k + b] = (uint32_t)i;
+                if (add_pivot((uint32_t)i, v))
+                    return PACKMAT_INTERRUPTED;
+            }
+            const int st = bulk();
+            if (st != PACKMAT_OK)
+                return st;
+        }
+        return PACKMAT_OK;
+    }
+};
+
+// Blocks for rows of whole units in m and t, from 32 rows and columns for
+// e <= 4, whose QG takes the short multipliers, else from 80; smaller
+// matrices row by row are faster (kb24 on the Mac: GF(25) at 20 1.14 the
+// cycles of echelon.cc's code for packmat_echelon with t, GF(256) at 64
+// 1.24 for the rank)
+inline bool block_shape(const packmat_field * f, uint32_t nrows, uint32_t ncols)
+{
+    const uint32_t d = nrows < ncols ? nrows : ncols;
+    const uint32_t lo = ext_block_override[0] ? 1 : f->degree > 4 ? 80 : 32;
+    return ncols > ext_plane(f)->cpw / 2 && d >= lo;
+}
+
+template <class C>
+EXT_NOINLINE int block_echelon(packmat_mat   m,
+                               packmat_mat * t,
+                               unsigned      flags,
+                               uint32_t *    pivots,
+                               uint32_t *    rank,
+                               uint64_t *    det,
+                               void *        scratch,
+                               packmat_poll  poll,
+                               void *        data)
+{
+    return BlockElim<C>(m, t, false, scratch, poll, data)
+        .echelon(flags, pivots, rank, det);
+}
+
+template <class C>
+EXT_NOINLINE int
+block_invert(packmat_mat m, uint32_t * perm, void * scratch, Poll & pl)
+{
+    BlockElim<C> E(m, 0, true, scratch, pl.poll, pl.data);
+    const int    st = E.invert(perm);
+    if (st != PACKMAT_OK)
+        return st;
+    // the column swaps of the row swaps, in reverse order: as row swaps
+    // between transpositions of each plane, if more than n / 16 cells a
+    // word of the plane kind (transposing a plane costs about 0.14 cycles
+    // a cell of GF2 at 1000 x 1000 on the Mac, swapping a cell 5)
+    const uint32_t n = m.nrows;
+    uint32_t       moved = 0;
+    for (uint32_t k = 0; k < n; k++)
+        moved += perm[k] != k;
+    const packmat_field * pf = ext_plane(m.f);
+    const Ops &           op = ops(m.f);
+    if ((uint64_t)moved * 16 >= (uint64_t)n * pf->bits) {
+        const Ops &       pop = ops(pf);
+        const Planes      M(m);
+        const packmat_mat s =
+            packmat_mat_view(pf, static_cast<uint64_t *>(scratch), n, n);
+        for (uint32_t j = 0; j < M.e; j++) {
+            pop.transpose(s, M[j]);
+            for (uint32_t k = n; k-- > 0;)
+                if (perm[k] != k)
+                    pop.swap_rows(s, k, perm[k]);
+            pop.transpose(M[j], s);
+            if (E.tick(2 * M.words))
+                return PACKMAT_INTERRUPTED;
+        }
+        return PACKMAT_OK;
+    }
+    for (uint32_t k = m.nrows; k-- > 0;)
+        if (perm[k] != k) {
+            op.swap_cols(m, k, perm[k]);
+            if (E.tick(num_words(m) / m.nrows))
+                return PACKMAT_INTERRUPTED;
+        }
+    return PACKMAT_OK;
+}
+
 }    // namespace
+
+size_t ext_echelon_scratch(const packmat_field * f,
+                           uint32_t              nrows,
+                           uint32_t              ncols)
+{
+    if (!block_shape(f, nrows, ncols))
+        return 0;
+    return words_bytes(block_plan(f, nrows, ncols, false).words());
+}
+
+int ext_echelon(packmat_mat   m,
+                packmat_mat * t,
+                unsigned      flags,
+                uint32_t *    pivots,
+                uint32_t *    rank,
+                uint64_t *    det,
+                void *        scratch,
+                packmat_poll  poll,
+                void *        data)
+{
+    if (!block_shape(m.f, m.nrows, m.ncols) ||
+        (t && t->ncols <= ext_plane(m.f)->cpw / 2))
+        return ext_row_echelon(m, t, flags, pivots, rank, det, scratch, poll,
+                               data);
+    switch (ext_plane(m.f)->kind) {
+    case PACKMAT_GF2:
+        return block_echelon<Cells1>(m, t, flags, pivots, rank, det, scratch,
+                                     poll, data);
+    case PACKMAT_GF3:
+        return block_echelon<Cells3>(m, t, flags, pivots, rank, det, scratch,
+                                     poll, data);
+    case PACKMAT_PK:
+        return block_echelon<CellsB<4>>(m, t, flags, pivots, rank, det,
+                                        scratch, poll, data);
+    default:
+        return block_echelon<CellsB<8>>(m, t, flags, pivots, rank, det,
+                                        scratch, poll, data);
+    }
+}
 
 size_t ext_invert_scratch(const packmat_field * f, uint32_t n)
 {
-    if (!cell_invert(f, n))
-        return 0;
+    if (!cell_invert(f, n)) {
+        if (!block_shape(f, n, n))
+            return 0;
+        // the blocks, then a plane for the column swaps
+        const size_t b = block_plan(f, n, n, true).words(),
+                     p = field_words(ext_plane(f), n, n);
+        return words_bytes(b > p ? b : p);
+    }
     return ((size_t)n * n + (ext_info(f).p == 2 ? 0 : f->n)) *
            sizeof(uint64_t);
 }
@@ -3788,8 +4741,21 @@ int ext_invert(packmat_mat  m,
                packmat_poll poll,
                void *       data)
 {
-    if (!cell_invert(m.f, m.nrows))
-        return ext_row_invert(m, perm, scratch, poll, data);
+    if (!cell_invert(m.f, m.nrows)) {
+        if (!block_shape(m.f, m.nrows, m.nrows))
+            return ext_row_invert(m, perm, scratch, poll, data);
+        Poll pl(poll, data);
+        switch (ext_plane(m.f)->kind) {
+        case PACKMAT_GF2:
+            return block_invert<Cells1>(m, perm, scratch, pl);
+        case PACKMAT_GF3:
+            return block_invert<Cells3>(m, perm, scratch, pl);
+        case PACKMAT_PK:
+            return block_invert<CellsB<4>>(m, perm, scratch, pl);
+        default:
+            return block_invert<CellsB<8>>(m, perm, scratch, pl);
+        }
+    }
     switch (ext_plane(m.f)->kind) {
     case PACKMAT_GF2:
         return invert_cells<Cells1, true>(m, perm, scratch, poll, data);
@@ -3944,7 +4910,7 @@ const Ops ext_ops = { add,
                       product,
                       mat_mul_vec,
                       kronecker,
-                      generic_echelon_scratch,
+                      ext_echelon_scratch,
                       ext_echelon,
                       ext_invert_scratch,
                       ext_invert,

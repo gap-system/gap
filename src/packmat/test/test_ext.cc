@@ -16,6 +16,8 @@
 
 #include "common.h"
 
+#include "../ext.h"
+
 #if defined(PACKMAT_DEBUG) && !defined(_WIN32)
 #define TEST_ASSERTIONS
 #include <signal.h>
@@ -1114,9 +1116,11 @@ void test_row0_view(const Conway & cw)
 
 }    // namespace
 
-// The inverse on cells (n <= 32 and p = 2 or q <= 256) and by rows (n =
-// 33, or odd q > 256), of invertible and of singular matrices. Scratch as
-// packmat.h says: n indices, then on cells n^2 words, plus q for odd p.
+// The inverse on cells (n <= 32 and p = 2 or q <= 256), by blocks (rows
+// of whole units, n >= 32 for e <= 4) and by rows (the others), of
+// invertible and of singular matrices. Scratch as packmat.h says: n
+// indices, then on cells n^2 words, plus q for odd p; by blocks at most
+// 256 KiB or a plane.
 void test_inverse_switch(const Conway & cw)
 {
     const ExtCtx  X(cw);
@@ -1126,9 +1130,19 @@ void test_inverse_switch(const Conway & cw)
                  n);
         const bool   cells = n <= 32 && (R.p == 2 || R.q <= 256);
         const size_t perm = ((size_t)n * sizeof(uint32_t) + 7) & ~(size_t)7;
-        CHECK(packmat_inverse_scratch(X.f, n) ==
-              perm +
-                  (cells ? ((size_t)n * n + (R.p == 2 ? 0 : R.q)) * 8 : 0));
+        const bool   blocks =
+            !cells && n > X.f->cpw / 2 && n >= (R.e > 4 ? 80u : 32u);
+        const size_t plane = packmat_matrix_words(X.f, n, n) / R.e * 8;
+        const size_t sc = packmat_inverse_scratch(X.f, n);
+        if (blocks)
+            CHECK(sc > perm &&
+                  sc <= perm + (plane > ((size_t)256 << 10)
+                                    ? plane
+                                    : ((size_t)256 << 10)));
+        else
+            CHECK(sc == perm + (cells ? ((size_t)n * n +
+                                         (R.p == 2 ? 0 : R.q)) * 8
+                                      : 0));
         for (int singular = 0; singular < 2; singular++) {
             ref::Mat A = rmat(R, n, n);
             if (singular)
@@ -1415,6 +1429,218 @@ void test_vec_mul_blocks()
     }
 }
 
+/****************************************************************************
+**
+**  Elimination by blocks of pivots (ext.cc), at the block sizes of
+**  ext_block_override, which also takes the blocks for small matrices
+*/
+
+namespace {
+
+// Echelon forms with and without t, reduced or not, rank, determinant and
+// inverse of A against the reference, each with exact scratch
+void elim_all(const ExtCtx & X, const ref::Mat & A)
+{
+    const RefGF &  R = X.R;
+    const uint32_t nr = A.nrows, nc = A.ncols, dmin = nr < nc ? nr : nc;
+    for (int red = 0; red < 2; red++) {
+        const REchelon E = recholon(R, A, red);
+        for (int wt = 0; wt < 2; wt++) {
+            Obj              a(X, A), t(X, ref::identity(nr, nr));
+            vector<uint32_t> piv(dmin + 1, ~0u);
+            uint32_t         rank = ~0u;
+            Scratch          sc(packmat_echelon_scratch(X.f, nr, nc));
+            CHECK(packmat_echelon(a.v, wt ? &t.v : 0,
+                                  red ? PACKMAT_ECHELON_REDUCED : 0,
+                                  wt ? &piv[0] : 0, &rank, 0, sc.data(), 0,
+                                  0) == PACKMAT_OK &&
+                  sc.ok());
+            CHECK(rank == E.piv.size());
+            CHECK(a.holds(X, E.m));
+            CHECK(packmat_check_invariants(a.v));
+            if (wt) {
+                piv.resize(rank <= dmin ? rank : 0);
+                CHECK(piv == E.piv);
+                CHECK(t.holds(X, E.t));
+                CHECK(packmat_check_invariants(t.v));
+            }
+        }
+    }
+    const REchelon E = recholon(R, A, true);
+    Obj            c(X, A);
+    {
+        Scratch  sc(packmat_rank_scratch(X.f, nr, nc));
+        uint32_t q = ~0u;
+        CHECK(packmat_rank(c.v, &q, sc.data(), 0, 0) == PACKMAT_OK &&
+              q == E.piv.size() && sc.ok());
+    }
+    if (nr != nc)
+        return;
+    {
+        Scratch  sc(packmat_determinant_scratch(X.f, nr));
+        uint64_t det = ~0ull;
+        CHECK(packmat_determinant(c.v, &det, sc.data(), 0, 0) ==
+                  PACKMAT_OK &&
+              sc.ok() && det == E.det);
+    }
+    Obj       d(X, nr, nr);
+    Scratch   sc(packmat_inverse_scratch(X.f, nr));
+    const int st = packmat_inverse(d.v, c.v, sc.data(), 0, 0);
+    CHECK(sc.ok() && packmat_check_invariants(d.v));
+    CHECK(st == (E.det ? PACKMAT_OK : PACKMAT_SINGULAR));
+    if (st == PACKMAT_OK)
+        CHECK(d.holds(X, E.t));
+    CHECK(c.holds(X, A));
+}
+
+// Random entries but zero columns zc (a gap a block ends at), rows that
+// repeat earlier ones from rep on, and the first `lead` rows zero in the
+// first `lead` columns (pivots below, swaps)
+ref::Mat rmat_shaped(const RefGF &            R,
+                     uint32_t                 nr,
+                     uint32_t                 nc,
+                     const vector<uint32_t> & zc,
+                     uint32_t                 rep,
+                     uint32_t                 lead)
+{
+    ref::Mat A = rmat(R, nr, nc);
+    for (uint32_t j : zc)
+        for (uint32_t i = 0; j < nc && i < nr; i++)
+            A.at(i, j) = 0;
+    for (uint32_t i = rep; i < nr; i++)
+        for (uint32_t j = 0; j < nc; j++)
+            A.at(i, j) = A.at(i % (rep ? rep : 1), j);
+    for (uint32_t i = 0; i < lead && i < nr; i++)
+        for (uint32_t j = 0; j < lead && j < nc; j++)
+            A.at(i, j) = 0;
+    return A;
+}
+
+}    // namespace
+
+// Blocks of B = 3, 8 and the rule's: square matrices around multiples of B,
+// tall and wide ones (several passes and chunks with the products' scratch
+// of one row), gaps at a block's first and last column, rank deficits and
+// leading zeros; the switch points of the rule (32 rows, 80 for e > 4)
+void test_blocks(const Conway & cw)
+{
+    const ExtCtx   X(cw);
+    const RefGF &  R = X.R;
+    const uint32_t cpw = X.f->cpw, w = cpw / 2 + 1;
+    for (uint32_t B : { 3u, 8u }) {
+        packmat::ext_block_override[0] = B;
+        for (uint32_t one = 0; one < 2; one++) {
+            packmat::ext_block_override[1] = one;
+            const uint32_t n0 = w > 2 * B + 1 ? w : 2 * B + 1;
+            for (uint32_t n : { n0, n0 + B - 1, n0 + B }) {
+                snprintf(where, sizeof(where),
+                         "EXT blocks GF(%u^%u): B %u, one %u, %u x %u", R.p,
+                         R.e, B, one, n, n);
+                elim_all(X, rmat(R, n, n));
+                elim_all(X, rmat_shaped(R, n, n, { 0, B - 1, B }, 0, 0));
+                elim_all(X, rmat_shaped(R, n, n, { B, 2 * B - 1 }, n - 2, 0));
+                elim_all(X, rmat_shaped(R, n, n, {}, 0, B + 1));
+                elim_all(X, rmat_shaped(R, n, n, {}, B / 2 + 1, 0));
+            }
+            snprintf(where, sizeof(where),
+                     "EXT blocks GF(%u^%u): B %u, one %u, thin and wide",
+                     R.p, R.e, B, one);
+            elim_all(X, rmat(R, 5 * B + 7, w));
+            elim_all(X, rmat(R, B + 2, 3 * cpw + 5));
+            elim_all(X, rmat_shaped(R, B + 2, 3 * cpw + 5, { 1, 2 }, 0, 0));
+        }
+    }
+    packmat::ext_block_override[0] = 0;
+    packmat::ext_block_override[1] = 0;
+    // the rule's sizes and switch points; the plans' passes and chunks
+    for (uint32_t n : { 31u, 32u, 33u, 79u, 80u, 81u }) {
+        if (n < w || (n > 33 && R.e <= 4))
+            continue;
+        snprintf(where, sizeof(where), "EXT blocks GF(%u^%u): rule, %u x %u",
+                 R.p, R.e, n, n);
+        elim_all(X, rmat(R, n, n));
+        elim_all(X, rmat_shaped(R, n, n, { 7 }, n - 3, 2));
+    }
+}
+
+// Polls of the blocks: every stop of rank, of the echelon form with t
+// (T A = the matrix after a stop; not on thin matrices, whose t is large)
+// and of the inverse, on thin, wide and square matrices, with the products'
+// scratch of one row too; at least one poll, and one per 2^17 words of the
+// matrix times its blocks: each block passes over the rows below it
+void test_block_polls()
+{
+    const struct {
+        size_t   t;
+        uint32_t nr, nc, B, one;
+    } cases[] = { { 0, 12000, 40, 8, 0 }, { 0, 40, 12000, 8, 0 },
+                  { 2, 5000, 40, 16, 0 }, { 4, 40, 2500, 8, 0 },
+                  { 7, 150, 150, 16, 1 }, { 9, 120, 120, 8, 0 } };
+    for (const auto & c : cases) {
+        const ExtCtx X(FIELDS[c.t]);
+        packmat::ext_block_override[0] = c.B;
+        packmat::ext_block_override[1] = c.one;
+        snprintf(where, sizeof(where), "EXT block polls GF(%u^%u): %u x %u",
+                 X.R.p, X.R.e, c.nr, c.nc);
+        const ref::Mat A = rmat(X.R, c.nr, c.nc);
+        const uint64_t words = packmat_matrix_words(X.f, c.nr, c.nc);
+        const uint32_t d = c.nr < c.nc ? c.nr : c.nc;
+        const unsigned m17 = (unsigned)((words * (d / c.B) / 4) >> 17);
+        const unsigned min = m17 > 1 ? m17 : 1;
+        Obj            a(X, A);
+        Scratch        sr(packmat_rank_scratch(X.f, c.nr, c.nc));
+        uint32_t       rank;
+        stops(
+            "rank",
+            [&](Poller * p) {
+                return packmat_rank(a.v, &rank, sr.data(), count_poll, p);
+            },
+            [&]() { return sr.ok(); }, min);
+        // rank A = rank A^T: the reference of fewer rows, a smaller t
+        CHECK(rank == recholon(X.R, c.nr > c.nc ? ref::transpose(A) : A,
+                               false)
+                          .piv.size());
+        if (c.nr > 10 * c.nc)
+            continue;
+        Obj      t(X, c.nr, c.nr);
+        Scratch  se(packmat_echelon_scratch(X.f, c.nr, c.nc));
+        unsigned checked = 0;
+        stops(
+            "echelon",
+            [&](Poller * p) {
+                Obj e(X, A);
+                packmat_identity(t.v);
+                uint32_t  r;
+                const int st = packmat_echelon(e.v, &t.v, 0, 0, &r, 0,
+                                               se.data(), count_poll, p);
+                if (st == PACKMAT_INTERRUPTED && checked++ < 3)
+                    CHECK(transforms(X.R, t.v, A, e.v));
+                return st;
+            },
+            [&]() { return packmat_check_invariants(t.v) && se.ok(); },
+            min);
+        if (c.nr == c.nc) {
+            Obj            inv(X, c.nr, c.nr);
+            Scratch        si(packmat_inverse_scratch(X.f, c.nr));
+            const REchelon E = recholon(X.R, A, true);
+            stops(
+                "inverse",
+                [&](Poller * p) {
+                    return packmat_inverse(inv.v, a.v, si.data(), count_poll,
+                                           p);
+                },
+                [&]() {
+                    return packmat_check_invariants(inv.v) && si.ok();
+                },
+                min, E.det ? PACKMAT_OK : PACKMAT_SINGULAR);
+            if (E.det)
+                CHECK(inv.holds(X, E.t));
+        }
+    }
+    packmat::ext_block_override[0] = 0;
+    packmat::ext_block_override[1] = 0;
+}
+
 void test_ext()
 {
     test_contexts();
@@ -1452,6 +1678,8 @@ void test_ext()
     for (size_t t = 0; t < NUM_FIELDS; t++)
         test_inverse_switch(FIELDS[t]);
     for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_blocks(FIELDS[t]);
+    for (size_t t = 0; t < NUM_FIELDS; t++)
         test_kara(FIELDS[t]);
     for (size_t t = 0; t < NUM_FIELDS; t++)
         test_mul_shapes(FIELDS[t]);
@@ -1483,6 +1711,7 @@ void test_ext()
     test_polls(ExtCtx(FIELDS[4]), 150, 900, 250);
     test_polls(ExtCtx(FIELDS[7]), 120, 700, 200);
     test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
+    test_block_polls();
     test_kron_polls();
     test_zero_polls();
     test_product_polls();
