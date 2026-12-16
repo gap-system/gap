@@ -164,10 +164,23 @@ struct ExtScalars {
 };
 
 // echelon.cc: elimination row by row with ExtScalars
-Echelon ext_echelon;
+Echelon ext_row_echelon;
 Invert  ext_row_invert;
 
-// ext.cc: small matrices on cells, else ext_row_invert
+// ext.cc: by blocks of pivots from 32 rows and columns (80 for e > 4) of
+// whole units, else ext_row_echelon
+EchelonScratch ext_echelon_scratch;
+Echelon        ext_echelon;
+
+// For tests and tuning only (not thread-safe): [0] the most pivots per
+// block of ext_echelon and ext_invert if nonzero (at most 128), which then
+// take the blocks for matrices of any size; [1] if nonzero, the products of
+// the blocks get the scratch of one row, so that they go by halves and by
+// rows
+extern uint32_t ext_block_override[2];
+
+// ext.cc: on cells up to 32 rows, else as ext_echelon by blocks or
+// ext_row_invert
 InvertScratch ext_invert_scratch;
 Invert        ext_invert;
 

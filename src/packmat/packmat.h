@@ -495,7 +495,8 @@ int packmat_kronecker(packmat_mat  dst,
 **  transpose if its rows do not share units); for packmat_inverse room
 **  for n indices plus at most 256 KiB (PK adds a copy of n words if n <=
 **  8, GF3 one of n units if n <= 32, EXT n^2 words, plus q for odd q, if n
-**  <= 32 and p = 2 or q <= 256). A query beyond size_t gives SIZE_MAX.
+**  <= 32 and p = 2 or q <= 256; EXT takes a plane of the matrix instead of
+**  the 256 KiB where that is larger). A query beyond size_t gives SIZE_MAX.
 */
 
 // Flags of packmat_echelon
