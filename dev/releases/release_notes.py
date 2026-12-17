@@ -65,6 +65,7 @@ from utils import (
 # heading of a release section in CHANGES.md, e.g. "## GAP 4.13.1 (June 2024)"
 # or "## GAP 4.13.1-beta1 (May 2024)"
 RELEASE_HEADING = re.compile(r"^## GAP (\d+)\.(\d+)\.(\d+)(-\S+)? ", re.MULTILINE)
+PR_LINK = re.compile(r"github\.com/gap-system/gap/pull/(\d+)")
 
 NOT_NEEDED = "release notes: not needed"
 USE_TITLE = "release notes: use title"
@@ -624,6 +625,21 @@ def add_notes(section: str, notes: str) -> str:
     return out.rstrip("\n") + "\n"
 
 
+def listed_earlier(content: str, version: str) -> Set[int]:
+    """Returns the numbers of the PRs listed in the sections of the CHANGES.md
+    `content` for releases before `version`."""
+
+    key = parse_version(version)
+    headings = list(RELEASE_HEADING.finditer(content))
+    numbers: Set[int] = set()
+    for i, m in enumerate(headings):
+        if heading_version(m) >= key:
+            continue
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(content)
+        numbers |= {int(n) for n in PR_LINK.findall(content, m.end(), end)}
+    return numbers
+
+
 def update_changes_md(path: str, new_version: str, section: str) -> None:
     """Insert `section` into the CHANGES.md file at `path`, replacing any existing
     sections for the same version -- including those of its pre-releases, which
@@ -770,11 +786,19 @@ def main(new_version: str) -> None:
     startdate = get_tag_date(basetag)
     print("Base tag was created ", startdate)
 
+    # PRs backported to an earlier stable branch, even those whose
+    # backport-to-X.Y-DONE label has since been deleted
+    changes_md = os.path.join(repo_root(), "CHANGES.md")
+    with open(changes_md, "r", encoding="utf-8") as f:
+        listed = listed_earlier(f.read(), new_version)
+
     print("Downloading PR lists")
     prs = [
         pr
         for pr in get_pr_list(f"merged:>={startdate}")
-        if not is_dependabot_pr(pr) and in_release(pr, new_version, earlier, branched)
+        if not is_dependabot_pr(pr)
+        and pr["number"] not in listed
+        and in_release(pr, new_version, earlier, branched)
     ]
     pending = pending_backports(
         get_pr_list(f'label:"backport-to-{major}.{minor}"'),
@@ -792,7 +816,6 @@ def main(new_version: str) -> None:
         with open(notes_file, "r", encoding="utf-8") as f:
             section = add_notes(section, f.read())
 
-    changes_md = os.path.join(repo_root(), "CHANGES.md")
     update_changes_md(changes_md, new_version, section)
     report_unsorted_prs(prs, pending, new_version)
 

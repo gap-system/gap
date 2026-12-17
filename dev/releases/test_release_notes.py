@@ -543,10 +543,28 @@ def test_branch_point(tmp_path, monkeypatch):
     assert release_notes.branch_point(4, 17) == release_notes.rev_parse("HEAD^")
 
 
+def test_listed_earlier():
+    content = """## GAP 4.17.0-beta1 (December 2026)
+
+- [#3](https://github.com/gap-system/gap/pull/3) Three
+
+## GAP 4.16.1 (August 2026)
+
+- [#1](https://github.com/gap-system/gap/pull/1), [#2](https://github.com/gap-system/gap/pull/2) One
+"""
+    assert release_notes.listed_earlier(content, "4.17.0") == {1, 2}
+    assert release_notes.listed_earlier(content, "4.16.1") == set()
+
+
 def test_main_major_after_branching(tmp_path, monkeypatch, capsys):
-    path = write_changes(tmp_path)
+    path = write_changes(
+        tmp_path,
+        "# GAP - history of changes\n\n## GAP 4.16.1 (August 2026)\n\n"
+        "- [#7](https://github.com/gap-system/gap/pull/7) Change 7\n",
+    )
     queries = {
         "merged:>=2026-05-27": [
+            make_merged_pr(7, "early", ["release notes: use title"]),
             make_merged_pr(
                 5, "late", ["release notes: use title", "backport-to-4.17-DONE"]
             ),
@@ -579,6 +597,7 @@ def test_main_major_after_branching(tmp_path, monkeypatch, capsys):
 
     content = open(path, encoding="utf-8").read()
     assert "Change 5" in content and "Change 2" in content
+    assert content.count("Change 7") == 1
     assert "Change 4" not in content and "Change 3" not in content
     err = capsys.readouterr().err
     assert "pull/3  Change 3" in err
