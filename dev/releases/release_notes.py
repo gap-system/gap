@@ -25,6 +25,12 @@
 # The tag marking the start of the release period must exist: v4.13dev for a
 # major release 4.13.0, and v4.13.0 for a minor release 4.13.1.
 #
+# A major release 4.13.0 covers the PRs merged into master since v4.13dev. Once
+# stable-4.13 has been branched off master, these are cut off at its branch
+# point, the parent of the commit tagged v4.14dev, and the PRs labelled
+# backport-to-4.13-DONE are added; those labelled backport-to-4.13 are reported
+# as pending.
+#
 # The release notes are written directly into CHANGES.md, replacing any section
 # for the same version that is already there. So the script can be run
 # repeatedly while tweaking PR labels and titles:
@@ -44,12 +50,13 @@ import re
 import subprocess
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 from utils import (
     download_with_sha256,
     error,
+    error_message,
     notice,
     verify_command_available,
     warning,
@@ -59,9 +66,12 @@ from utils import (
 # or "## GAP 4.13.1-beta1 (May 2024)"
 RELEASE_HEADING = re.compile(r"^## GAP (\d+)\.(\d+)\.(\d+)(-\S+)? ", re.MULTILINE)
 
+NOT_NEEDED = "release notes: not needed"
 USE_TITLE = "release notes: use title"
 USE_BODY = "release notes: use body"
 TO_BE_ADDED = "release notes: to be added"
+# a PR should carry exactly one of these
+STATUS_LABELS = (NOT_NEEDED, USE_TITLE, USE_BODY, TO_BE_ADDED)
 
 # heading of the PR body section holding the entries for a PR labelled USE_BODY;
 # "## Release notes" is the form used by OSCAR
@@ -288,11 +298,51 @@ def get_tag_date(tag: str) -> str:
     return res.stdout.strip()
 
 
-PR_LIMIT = 500
+def rev_parse(rev: str) -> str:
+    res = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", rev],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        error(f"cannot resolve '{rev}'")
+    return res.stdout.strip()
 
 
-def get_pr_list(date: str, extra: str) -> List[Dict[str, Any]]:
-    query = f'merged:>={date} -label:"release notes: not needed" base:master {extra}'
+def rev_list(revs: str) -> Set[str]:
+    res = subprocess.run(
+        ["git", "rev-list", revs], check=True, capture_output=True, text=True
+    )
+    return set(res.stdout.split())
+
+
+def branch_point(major: int, minor: int) -> Optional[str]:
+    """Returns the commit on master from which `stable-X.Y` was branched, or
+    None if there is no such branch yet. create_stable_branch.py commits "Start
+    work on GAP X.(Y+1)" right on top of it, tagged `vX.(Y+1)dev`."""
+
+    tag = f"v{major}.{minor + 1}dev"
+    if is_existing_tag(tag):
+        return rev_parse(tag + "^{commit}^")
+
+    branch = f"stable-{major}.{minor}"
+    res = subprocess.run(
+        ["git", "for-each-ref", f"refs/heads/{branch}", f"refs/remotes/*/{branch}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if res.stdout.strip():
+        error(f"{branch} exists, but tag {tag} does not; fetch the tags")
+    return None
+
+
+PR_LIMIT = 1000
+
+
+def get_pr_list(query: str) -> List[Dict[str, Any]]:
+    query = f"base:master is:merged {query}"
     print("query: ", query)
     res = subprocess.run(
         [
@@ -302,7 +352,7 @@ def get_pr_list(date: str, extra: str) -> List[Dict[str, Any]]:
             "--search",
             query,
             "--json",
-            "number,title,body,closedAt,labels,mergedAt,author",
+            "number,title,body,closedAt,labels,mergedAt,mergeCommit,author",
             "--limit",
             str(PR_LIMIT),
         ],
@@ -328,6 +378,55 @@ def entry_to_md(entry: Dict[str, Any]) -> str:
 
 def has_label(pr: Dict[str, Any], label: str) -> bool:
     return any(x["name"] == label for x in pr["labels"])
+
+
+def merge_commit(pr: Dict[str, Any]) -> Optional[str]:
+    return (pr.get("mergeCommit") or {}).get("oid")
+
+
+def in_release(
+    pr: Dict[str, Any],
+    version: str,
+    earlier: Set[str],
+    branched: Optional[Set[str]],
+) -> bool:
+    """Returns whether the master PR `pr` is part of `version`.
+
+    For X.Y.0, `earlier` holds the commits of tag vX.Ydev, and `branched` those
+    from there up to the branch point of stable-X.Y, or is None if there is no
+    such branch yet. A minor release X.Y.Z ignores both: the query bounds its
+    PRs by date."""
+
+    major, minor, patchlevel = parse_version(version)
+    done = f"backport-to-{major}.{minor}-DONE"
+    if patchlevel != 0:
+        return has_label(pr, done)
+
+    # listed in the notes of an X.(Y-1).Z release already
+    if has_label(pr, f"backport-to-{major}.{minor - 1}-DONE"):
+        return False
+    commit = merge_commit(pr)
+    if commit in earlier:
+        return False
+    return branched is None or commit in branched or has_label(pr, done)
+
+
+def pending_backports(
+    prs: List[Dict[str, Any]],
+    version: str,
+    earlier: Set[str],
+    branched: Optional[Set[str]],
+) -> List[Dict[str, Any]]:
+    """Returns the PRs labelled for backporting to stable-X.Y which are not
+    part of `version` yet."""
+
+    major, minor, _ = parse_version(version)
+    label = f"backport-to-{major}.{minor}"
+    return [
+        pr
+        for pr in prs
+        if has_label(pr, label) and not in_release(pr, version, earlier, branched)
+    ]
 
 
 def is_dependabot_pr(pr: Dict[str, Any]) -> bool:
@@ -573,9 +672,23 @@ def pr_to_line(pr: Dict[str, Any]) -> str:
     return f"  https://github.com/gap-system/gap/pull/{k}  {pr['title']}"
 
 
-def report_unsorted_prs(prs: List[Dict[str, Any]]) -> None:
-    """Report PRs which need manual attention on stderr."""
+def contradictory_labels(pr: Dict[str, Any]) -> List[str]:
+    """Returns the release notes status labels of `pr` if there are several."""
 
+    labels = [x for x in STATUS_LABELS if has_label(pr, x)]
+    return labels if len(labels) > 1 else []
+
+
+def report_unsorted_prs(
+    prs: List[Dict[str, Any]], pending: List[Dict[str, Any]], version: str
+) -> None:
+    """Report PRs which need manual attention on stderr. `prs` includes those
+    labelled "release notes: not needed"."""
+
+    contradictory = [
+        (pr, labels) for pr in prs + pending if (labels := contradictory_labels(pr))
+    ]
+    prs = [pr for pr in prs if not has_label(pr, NOT_NEEDED)]
     to_be_added = [pr for pr in prs if has_label(pr, TO_BE_ADDED)]
     uncategorized = [
         pr
@@ -610,7 +723,24 @@ def report_unsorted_prs(prs: List[Dict[str, Any]]) -> None:
         for pr, problem in bad_body:
             print(f"{pr_to_line(pr)}  ({problem})", file=sys.stderr)
 
-    if not to_be_added and not uncategorized and not bad_body:
+    if contradictory:
+        error_message(
+            f"{len(contradictory)} PRs with contradictory release notes labels:"
+        )
+        for pr, labels in contradictory:
+            print(f"{pr_to_line(pr)}  ({', '.join(labels)})", file=sys.stderr)
+        error_message(f'Remove all but one of them. Until then, "{NOT_NEEDED}" wins.')
+
+    if pending:
+        major, minor, _ = parse_version(version)
+        warning(
+            f"{len(pending)} PRs labelled backport-to-{major}.{minor} are not "
+            "part of this release, as they have not been backported yet:"
+        )
+        for pr in pending:
+            print(pr_to_line(pr), file=sys.stderr)
+
+    if not to_be_added and not uncategorized and not bad_body and not contradictory:
         notice("All PRs are categorized")
 
 
@@ -618,30 +748,44 @@ def main(new_version: str) -> None:
     verify_command_available("git")
     verify_command_available("gh")
     major, minor, patchlevel = parse_version(new_version)
+    earlier: Set[str] = set()
+    branched: Optional[Set[str]] = None
     if patchlevel == 0:
-        # "major" GAP release which changes just the minor version
-        previous_minor = minor - 1
+        # "major" GAP release which changes just the minor version: the PRs
+        # merged into master since vX.Ydev, up to the branch point of
+        # stable-X.Y if it exists, plus those backported to it
         basetag = f"v{major}.{minor}dev"
-        # *exclude* PRs backported to previous stable-4.X branch
-        extra = f'-label:"backport-to-{major}.{previous_minor}-DONE"'
+        earlier = rev_list(basetag)
+        branch = branch_point(major, minor)
+        if branch:
+            print(f"stable-{major}.{minor} was branched at {branch}")
+            branched = rev_list(f"{basetag}..{branch}")
     else:
-        # "minor" GAP release which changes just the patchlevel
-        previous_patchlevel = patchlevel - 1
-        basetag = f"v{major}.{minor}.{previous_patchlevel}"
-        # *include* PRs backported to current stable-4.X branch
-        extra = f'label:"backport-to-{major}.{minor}-DONE"'
+        # "minor" GAP release which changes just the patchlevel: the PRs
+        # backported to stable-X.Y since X.Y.(Z-1)
+        basetag = f"v{major}.{minor}.{patchlevel - 1}"
 
     print("Base tag is", basetag)
 
     startdate = get_tag_date(basetag)
     print("Base tag was created ", startdate)
 
-    print("Downloading filtered PR list")
-    prs = get_pr_list(startdate, extra)
-    prs = [pr for pr in prs if not is_dependabot_pr(pr)]
-    # print(json.dumps(prs, sort_keys=True, indent=4))
+    print("Downloading PR lists")
+    prs = [
+        pr
+        for pr in get_pr_list(f"merged:>={startdate}")
+        if not is_dependabot_pr(pr) and in_release(pr, new_version, earlier, branched)
+    ]
+    pending = pending_backports(
+        get_pr_list(f'label:"backport-to-{major}.{minor}"'),
+        new_version,
+        earlier,
+        branched,
+    )
 
-    section = release_notes_section(prs, new_version)
+    section = release_notes_section(
+        [pr for pr in prs if not has_label(pr, NOT_NEEDED)], new_version
+    )
     notes_file = notes_path(repo_root(), new_version)
     if os.path.exists(notes_file):
         notice(f"Adding the notes in {notes_file}")
@@ -650,7 +794,7 @@ def main(new_version: str) -> None:
 
     changes_md = os.path.join(repo_root(), "CHANGES.md")
     update_changes_md(changes_md, new_version, section)
-    report_unsorted_prs(prs)
+    report_unsorted_prs(prs, pending, new_version)
 
 
 if __name__ == "__main__":

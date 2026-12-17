@@ -43,9 +43,12 @@ updates go above the generated list of packages:
 ## How are release notes created from the GitHub pull requests?
 
 The release notes are composed from all those merged pull requests that belong
-to the release in question -- that is, are assigned to the release branch or
-have a `backport-to-...-DONE` label for the release. Which of them are listed,
-and how, is determined by their *labels*:
+to the release in question. For `4.13.1`, these are the pull requests labelled
+`backport-to-4.13-DONE` merged since `4.13.0`. For `4.13.0`, they are those
+merged into `master` since the tag `v4.13dev`, except those labelled
+`backport-to-4.12-DONE`; once `stable-4.13` exists, only up to its branch point,
+plus those labelled `backport-to-4.13-DONE` (see [`README.md`](README.md)).
+Which of them are listed, and how, is determined by their *labels*:
 
 - Pull requests with the label `release notes: not needed` are **not** listed.
 
@@ -72,6 +75,10 @@ and how, is determined by their *labels*:
 
 - Pull requests with the label `release notes: highlight` are listed first, in a
   "Highlights" section.
+
+- Pull requests with more than one of the labels `release notes: not needed`,
+  `use title`, `use body` and `to be added` are reported as errors. Until that
+  is fixed, `release notes: not needed` wins.
 
 - Pull requests labelled `release notes: to be added`, and those with none of the
   above labels, are reported by the script but not included. Handle them by

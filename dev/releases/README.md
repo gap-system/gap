@@ -7,8 +7,28 @@
     - This includes the release notes for version `X.Y.Z` being included in `CHANGES.md`;
       see [`README.release_notes.md`](README.release_notes.md) for how to produce them.
 
-If there is no `stable-X.Y` branch yet (i.e. you are trying to release version `X.Y.0`)
-you first have to create that using the `dev/releases/create_stable_branch.py` script.
+If there is no `stable-X.Y` branch yet (i.e. you are trying to release version `X.Y.0`),
+see the next section.
+
+## Releasing `X.Y.0` and its betas
+
+Betas of `X.Y.0`, such as `X.Y.0-beta1`, can be tagged in two ways:
+
+- On `master`, before `stable-X.Y` exists; 4.16.0-beta1 and 4.16.0-beta2 were
+  made this way. In the steps below, use `master` in place of `stable-X.Y`.
+- On `stable-X.Y`; 4.17.0-beta1 was made this way, right after branching.
+
+Either way, create `stable-X.Y` with `dev/releases/create_stable_branch.py Y` before
+the final `X.Y.0`. From then on, changes reach `X.Y.0` only by backporting:
+label their pull requests `backport-to-X.Y`, and `backport-to-X.Y-DONE` once
+they are on `stable-X.Y`.
+
+`release_notes.py X.Y.0` (or `X.Y.0-betaN`) follows this. Before branching, it
+lists the pull requests merged into `master` since the tag `vX.Ydev`. Afterwards,
+it lists those merged up to the branch point (the parent of the commit tagged
+`vX.(Y+1)dev` by `create_stable_branch.py`) plus those labelled
+`backport-to-X.Y-DONE`, and reports those still labelled `backport-to-X.Y` as
+pending.
 
 ## The release process for GAP -- the quick guide
 
