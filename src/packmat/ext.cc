@@ -570,24 +570,28 @@ struct BitMul {
         const ExtArith ar(f);
         e = ar.e;
         masks = want_masks && (e <= 3 || e == 8);
-        uint32_t l = ar.log[s];
         if (e <= 8) {
-            // column j in byte j, transposed
-            uint64_t x = 0;
-            for (uint32_t j = 0; j < e; j++) {
-                x |= (uint64_t)ar.exp[l] << (8 * j);
-                l = l + 1 == ar.q1 ? 0 : l + 1;
+            const uint64_t x = ext_rows(f)[s];
+            if (e < 8) {
+                for (uint32_t k = 0; k < e; k++) {
+                    row[k] = (uint32_t)(x >> (8 * k)) & 0xff;
+                    for (uint32_t j = 0; j < e && masks; j++)
+                        mask[k][j] = 0 - (uint64_t)((row[k] >> j) & 1);
+                }
+                return;
             }
-            x = transpose8(x);
-            for (uint32_t k = 0; k < e; k++) {
+            for (unsigned k = 0; k < 8; k++)
                 row[k] = (uint32_t)(x >> (8 * k)) & 0xff;
-                for (uint32_t j = 0; j < e && masks; j++)
-                    mask[k][j] = 0 - (uint64_t)((row[k] >> j) & 1);
-            }
+            // bit 8 k + j of x, as all ones or zero
+            for (unsigned k = 0; k < 8 && masks; k++)
+                for (unsigned j = 0; j < 8; j++)
+                    mask[k][j] =
+                        (uint64_t)((int64_t)(x << (63 - 8 * k - j)) >> 63);
             return;
         }
         for (uint32_t k = 0; k < e; k++)
             row[k] = 0;
+        uint32_t l = ar.log[s];
         for (uint32_t j = 0; j < e; j++) {
             const uint32_t c = ar.exp[l];
             for (uint32_t k = 0; k < e; k++)
@@ -899,13 +903,8 @@ struct Gf2Mul<E, false> {
     uint64_t              rows;    // row k of M_s in byte k
 
     EXT_INLINE Gf2Mul(const packmat_field * f, uint64_t s)
+        : rows(ext_rows(f)[s])
     {
-        uint32_t c[E];
-        mul_columns<E>(f, s, c);
-        uint64_t x = 0;
-        for (unsigned j = 0; j < E; j++)
-            x |= (uint64_t)c[j] << (8 * j);
-        rows = transpose8(x);
     }
 
     EXT_INLINE void apply(const U::T * x, U::T * y) const
