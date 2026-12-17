@@ -1643,8 +1643,8 @@ void test_block_polls()
 
 // A stop in a search that finds no pivot: the echelon form with t of a
 // 3000 x 3000 matrix over GF(4) whose only nonzero column is column 0
-// polls in the searches of the other columns; every stop returns
-// PACKMAT_INTERRUPTED at its poll, with T A = the matrix
+// polls in the searches of the other columns, ticking 2 a row (b = 0); every
+// stop returns PACKMAT_INTERRUPTED at its poll, with T A = the matrix
 void test_block_stop_gap()
 {
     const ExtCtx   X(FIELDS[0]);
@@ -1682,7 +1682,8 @@ void test_block_stop_gap()
             CHECK(ok);
             return st;
         },
-        [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 100);
+        [&]() { return packmat_check_invariants(t.v) && se.ok(); },
+        (n - 1) * (n - 1) * 2 / (1u << 16));
 }
 
 namespace {
@@ -1707,17 +1708,27 @@ ref::Mat rev_triangular(const RefGF & R, uint32_t n, uint32_t keep)
 // Stops in the searches, the swaps of rows (wide matrices whose pivots are
 // in their lower half), the inverse's swaps of columns (both routes, with
 // work enough for a poll) and the products by rows; every poll stops while
-// there are at most 60
+// there are at most 60. Tall matrices zero but their last 96 rows, whose
+// 64 searches each read the zero rows: at least `min` polls of the rank,
+// for ticks of 2 a row at b = 0, then 6 (GF(4), bitwise) or 2 (b + 1)
+// (GF(9)), in blocks of 16.
 void test_block_poll_places()
 {
     const struct {
         size_t   t;
-        uint32_t nr, nc, keep, B, one;
-    } cases[] = { { 0, 200, 200, 0, 0, 0 },   { 2, 200, 200, 0, 0, 0 },
-                  { 4, 150, 150, 0, 0, 0 },   { 7, 150, 150, 0, 0, 0 },
-                  { 8, 600, 600, 0, 0, 0 },   { 15, 400, 400, 0, 0, 0 },
-                  { 7, 500, 500, 250, 0, 0 }, { 0, 64, 30000, 0, 0, 0 },
-                  { 2, 64, 20000, 0, 0, 0 },  { 0, 200, 200, 0, 8, 1 } };
+        uint32_t nr, nc, keep, B, one, zero, min;
+    } cases[] = { { 0, 200, 200, 0, 0, 0, 0, 1 },
+                  { 2, 200, 200, 0, 0, 0, 0, 1 },
+                  { 4, 150, 150, 0, 0, 0, 0, 1 },
+                  { 7, 150, 150, 0, 0, 0, 0, 1 },
+                  { 8, 600, 600, 0, 0, 0, 0, 1 },
+                  { 15, 400, 400, 0, 0, 0, 0, 1 },
+                  { 7, 500, 500, 250, 0, 0, 0, 1 },
+                  { 0, 64, 30000, 0, 0, 0, 32, 1 },
+                  { 2, 64, 20000, 0, 0, 0, 32, 1 },
+                  { 0, 200, 200, 0, 8, 1, 0, 1 },
+                  { 0, 20000, 64, 0, 0, 0, 19904, 100 },
+                  { 2, 20000, 64, 0, 0, 0, 19904, 300 } };
     for (const auto & c : cases) {
         const ExtCtx  X(FIELDS[c.t]);
         const RefGF & R = X.R;
@@ -1729,7 +1740,7 @@ void test_block_poll_places()
         const bool square = c.nr == c.nc;
         ref::Mat   A =
             square ? rev_triangular(R, c.nr, c.keep) : rmat(R, c.nr, c.nc);
-        for (uint32_t i = 0; !square && i < c.nr / 2; i++)
+        for (uint32_t i = 0; i < c.zero; i++)
             for (uint32_t j = 0; j < c.nc; j++)
                 A.at(i, j) = 0;
         Obj      a(X, A);
@@ -1740,8 +1751,11 @@ void test_block_poll_places()
             [&](Poller * p) {
                 return packmat_rank(a.v, &rank, sr.data(), count_poll, p);
             },
-            [&]() { return sr.ok(); }, 1);
-        CHECK(rank == (square ? c.nr : c.nr / 2));
+            [&]() { return sr.ok(); }, c.min);
+        const uint32_t live = c.nr - c.zero;
+        CHECK(rank == (square ? c.nr : live < c.nc ? live : c.nc));
+        if (c.nr > 10 * c.nc)
+            continue;
         Obj      t(X, c.nr, c.nr);
         Scratch  se(packmat_echelon_scratch(X.f, c.nr, c.nc));
         unsigned checked = 0;
