@@ -796,8 +796,8 @@ int count_poll(void * data)
 }
 
 // op(poll data) returns a status, `done` when it runs to the end; ok()
-// checks the outputs. Every stop from the first to the last poll; at least
-// `min` polls.
+// checks the outputs. Every stop from the first to the last poll, or about
+// 30 of them and the last if there are more than 60; at least `min` polls.
 template <class Op, class Ok>
 void stops(const char * name, Op op, Ok ok, unsigned min, int done = 0)
 {
@@ -810,7 +810,7 @@ void stops(const char * name, Op op, Ok ok, unsigned min, int done = 0)
                 min);
     CHECK(n >= min);
     const unsigned step = n > 60 ? n / 30 : 1;
-    for (unsigned k = 1; k <= n; k += step) {
+    for (unsigned k = 1; k <= n; k = k + step <= n || k == n ? k + step : n) {
         Poller q = { 0, k };
         CHECK(op(&q) == PACKMAT_INTERRUPTED);
         CHECK(q.calls == k);
@@ -1685,6 +1685,156 @@ void test_block_stop_gap()
         [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 100);
 }
 
+namespace {
+
+// The rows of a random upper triangular n x n matrix of nonzero diagonal,
+// last first, with the first `keep` rows in place: each search below
+// `keep` reads the rows down to its pivot, which then moves up
+ref::Mat rev_triangular(const RefGF & R, uint32_t n, uint32_t keep)
+{
+    ref::Mat A(n, n);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t k = i < keep ? i : n - 1 - (i - keep);
+        A.at(i, k) = 1 + rnd() % (R.q - 1);
+        for (uint32_t j = k + 1; j < n; j++)
+            A.at(i, j) = R.random();
+    }
+    return A;
+}
+
+}    // namespace
+
+// Stops in the searches, the swaps of rows (wide matrices whose pivots are
+// in their lower half), the inverse's swaps of columns (both routes, with
+// work enough for a poll) and the products by rows; every poll stops while
+// there are at most 60
+void test_block_poll_places()
+{
+    const struct {
+        size_t   t;
+        uint32_t nr, nc, keep, B, one;
+    } cases[] = { { 0, 200, 200, 0, 0, 0 },   { 2, 200, 200, 0, 0, 0 },
+                  { 4, 150, 150, 0, 0, 0 },   { 7, 150, 150, 0, 0, 0 },
+                  { 8, 600, 600, 0, 0, 0 },   { 15, 400, 400, 0, 0, 0 },
+                  { 7, 500, 500, 250, 0, 0 }, { 0, 64, 30000, 0, 0, 0 },
+                  { 2, 64, 20000, 0, 0, 0 },  { 0, 200, 200, 0, 8, 1 } };
+    for (const auto & c : cases) {
+        const ExtCtx  X(FIELDS[c.t]);
+        const RefGF & R = X.R;
+        packmat::ext_block_override[0] = c.B;
+        packmat::ext_block_override[1] = c.one;
+        snprintf(where, sizeof(where),
+                 "EXT block poll places GF(%u^%u): %u x %u, keep %u, B %u",
+                 R.p, R.e, c.nr, c.nc, c.keep, c.B);
+        const bool square = c.nr == c.nc;
+        ref::Mat   A =
+            square ? rev_triangular(R, c.nr, c.keep) : rmat(R, c.nr, c.nc);
+        for (uint32_t i = 0; !square && i < c.nr / 2; i++)
+            for (uint32_t j = 0; j < c.nc; j++)
+                A.at(i, j) = 0;
+        Obj      a(X, A);
+        Scratch  sr(packmat_rank_scratch(X.f, c.nr, c.nc));
+        uint32_t rank = 0;
+        stops(
+            "rank",
+            [&](Poller * p) {
+                return packmat_rank(a.v, &rank, sr.data(), count_poll, p);
+            },
+            [&]() { return sr.ok(); }, 1);
+        CHECK(rank == (square ? c.nr : c.nr / 2));
+        Obj      t(X, c.nr, c.nr);
+        Scratch  se(packmat_echelon_scratch(X.f, c.nr, c.nc));
+        unsigned checked = 0;
+        stops(
+            "echelon",
+            [&](Poller * p) {
+                Obj e(X, A);
+                packmat_identity(t.v);
+                uint32_t  r;
+                const int st = packmat_echelon(e.v, &t.v, 0, 0, &r, 0,
+                                               se.data(), count_poll, p);
+                if (st == PACKMAT_INTERRUPTED && square && c.nr <= 200 &&
+                    checked++ < 2)
+                    CHECK(transforms(R, t.v, A, e.v));
+                return st;
+            },
+            [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 1);
+        if (!square)
+            continue;
+        Obj     inv(X, c.nr, c.nr), prod(X, c.nr, c.nr);
+        Scratch si(packmat_inverse_scratch(X.f, c.nr));
+        stops(
+            "inverse",
+            [&](Poller * p) {
+                return packmat_inverse(inv.v, a.v, si.data(), count_poll, p);
+            },
+            [&]() { return packmat_check_invariants(inv.v) && si.ok(); }, 1);
+        Scratch sm(packmat_mul_scratch(X.f, c.nr, c.nr, c.nr));
+        CHECK(packmat_mul(prod.v, a.v, inv.v, sm.data(), 0, 0) ==
+                  PACKMAT_OK &&
+              packmat_is_identity(prod.v));
+    }
+    packmat::ext_block_override[0] = 0;
+    packmat::ext_block_override[1] = 0;
+}
+
+// Blocks of 40, 64 and 128 pivots: at b = B = 64 the gathers of Z fill
+// whole words of GF2 and GF3 planes; GF2 planes search by words up to b =
+// 64, by cells after it. M8 planes of degree 3 and 4. A t of other widths
+// and entries becomes T t.
+void test_block_widths()
+{
+    const struct {
+        uint32_t B;
+        size_t   t;
+    } widths[] = { { 40, 0 }, { 40, 2 },  { 64, 0 }, { 64, 2 },
+                   { 64, 5 }, { 128, 0 }, { 128, 8 } };
+    for (const auto & w : widths) {
+        const ExtCtx   X(FIELDS[w.t]);
+        const uint32_t B = w.B, n = 2 * B + 5;
+        packmat::ext_block_override[0] = B;
+        snprintf(where, sizeof(where), "EXT block widths GF(%u^%u): B %u",
+                 X.R.p, X.R.e, B);
+        elim_all(X, rmat(X.R, n, n));
+        elim_all(X, rmat_shaped(X.R, n, n, { B / 2 }, 0, 0));
+    }
+    packmat::ext_block_override[0] = 0;
+
+    // GAP's Conway polynomials
+    const Conway m8[] = { { 13, 3, { 11, 2, 0 } },
+                          { 13, 4, { 2, 12, 3, 0 } } };
+    for (const Conway & cw : m8)
+        test_blocks(cw);
+
+    packmat::ext_block_override[0] = 8;
+    for (size_t k : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 }) {
+        const ExtCtx   X(FIELDS[k]);
+        const RefGF &  R = X.R;
+        const ref::Mat A = rmat_shaped(R, 40, 40, { 5 }, 35, 0);
+        for (uint32_t tc : { 3u, 33u, 37u, 200u })
+            for (int red = 0; red < 2; red++) {
+                snprintf(where, sizeof(where),
+                         "EXT block t GF(%u^%u): %u columns, reduced %d", R.p,
+                         R.e, tc, red);
+                const ref::Mat   T = rmat(R, 40, tc);
+                const REchelon   E = recholon(R, A, red);
+                Obj              a(X, A), t(X, T);
+                vector<uint32_t> piv(41, ~0u);
+                uint32_t         rank = ~0u;
+                Scratch          sc(packmat_echelon_scratch(X.f, 40, 40));
+                CHECK(packmat_echelon(
+                          a.v, &t.v, red ? PACKMAT_ECHELON_REDUCED : 0,
+                          &piv[0], &rank, 0, sc.data(), 0, 0) == PACKMAT_OK &&
+                      sc.ok());
+                piv.resize(rank <= 40 ? rank : 0);
+                CHECK(piv == E.piv);
+                CHECK(a.holds(X, E.m));
+                CHECK(t.holds(X, rprod(R, E.t, T)));
+            }
+    }
+    packmat::ext_block_override[0] = 0;
+}
+
 // Products by rows leave the unused cells of their results zero, which the
 // debug build asserts: blocks of 3 on 70 x 70, one product feeding the next
 void test_block_rows()
@@ -1860,9 +2010,11 @@ void test_ext()
     test_polls(ExtCtx(FIELDS[7]), 120, 700, 200);
     test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
     test_block_polls();
+    test_block_poll_places();
     test_block_stop_gap();
     test_block_rows();
     test_block_reduced_anywhere();
+    test_block_widths();
     test_block_wrap();
     test_kron_polls();
     test_zero_polls();
