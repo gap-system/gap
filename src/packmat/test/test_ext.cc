@@ -397,10 +397,13 @@ void test_contexts()
     CHECK(packmat_choose_kind(2, 0xffffffffu) == PACKMAT_NO_KIND);
     CHECK(packmat_choose_kind(4, 1) == PACKMAT_M8);
 
-    const uint64_t qs[] = { 4, 8, 9, 65536, 63001, 59049 };
+    // GF(2^e), e <= 8, with the rows of M_s
+    const uint64_t qs[] = { 4, 8, 9, 256, 512, 65536, 63001, 59049 };
     for (uint64_t q : qs) {
+        const bool rows = q <= 256 && q % 3 && q % 7;
         CHECK(packmat_field_size(PACKMAT_EXT, q, 1) ==
-              sizeof(packmat_field) + 80 + 3 * ((2 * q + 7) / 8 * 8));
+              sizeof(packmat_field) + 80 + 3 * ((2 * q + 7) / 8 * 8) +
+                  (rows ? 8 * q : 0));
         CHECK(packmat_field_size(PACKMAT_EXT, q, 0) == 0);
     }
     const uint64_t bad[] = { 0,  1,   2,     3,      5,     6,    7,
@@ -463,6 +466,20 @@ void test_contexts()
         uint8_t cw[16];
         CHECK(packmat_field_conway(X.f, cw) == FIELDS[t].e &&
               memcmp(cw, FIELDS[t].c, FIELDS[t].e) == 0);
+        // rows[s]: bit j of byte k the coefficient of x^k in s x^j
+        if (p != 2 || FIELDS[t].e > 8)
+            continue;
+        const uint64_t * rows = packmat::ext_rows(X.f);
+        bool             ok = true;
+        for (uint64_t s = 0; s < X.R.q; s++) {
+            uint64_t r = 0;
+            for (uint32_t j = 0; j < X.R.e; j++)
+                for (uint32_t k = 0; k < X.R.e; k++)
+                    r |= (uint64_t)X.R.dig(X.R.mul(s, X.R.ex[j]), k)
+                         << (8 * k + j);
+            ok = ok && rows[s] == r;
+        }
+        CHECK(ok);
     }
     vector<uint64_t> m6(packmat_field_size(PACKMAT_M8, 6, 0) / 8 + 1);
     packmat_field *  z6 = reinterpret_cast<packmat_field *>(&m6[0]);

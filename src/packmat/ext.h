@@ -63,6 +63,19 @@ inline const uint16_t * ext_exp(const packmat_field * f)
     return ext_log(f) + ext_table_bytes(f->n) / sizeof(uint16_t);
 }
 
+// GF(2^e), e <= 8, also keeps rows[s], the rows of M_s (row k in byte k,
+// bit j the coefficient of x^k in s x^j), for its planes' multipliers
+inline bool ext_has_rows(uint64_t q)
+{
+    return q <= 256 && (q & (q - 1)) == 0;
+}
+
+inline const uint64_t * ext_rows(const packmat_field * f)
+{
+    return reinterpret_cast<const uint64_t *>(
+        ext_exp(f) + ext_table_bytes(f->n) / sizeof(uint16_t));
+}
+
 /****************************************************************************
 **
 **  Field arithmetic on indices

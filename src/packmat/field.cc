@@ -170,7 +170,24 @@ static int ext_tables(packmat_field * f, bool fill)
         exp[q1] = 1;
         rank[0] = 0;
     }
-    return log[0] == 0 && exp[q1] == 1;
+    if (log[0] != 0 || exp[q1] != 1)
+        return 0;
+    if (!ext_has_rows(x.q))
+        return 1;
+    uint64_t * rows = const_cast<uint64_t *>(ext_rows(f));
+    for (uint32_t s = 0; s < x.q; s++) {
+        uint64_t r = 0;
+        for (uint32_t j = 0; s && j < e; j++) {
+            const uint32_t c = exp[(log[s] + j) % q1];
+            for (uint32_t k = 0; k < e; k++)
+                r |= (uint64_t)((c >> k) & 1) << (8 * k + j);
+        }
+        if (fill)
+            rows[s] = r;
+        else if (rows[s] != r)
+            return 0;
+    }
+    return 1;
 }
 
 static uint32_t ext_mu(uint32_t p)
@@ -235,7 +252,8 @@ size_t packmat_field_size(int kind, uint64_t n, int ranked)
     if (ranked)
         bytes += ext_table_bytes(n);
     if (kind == PACKMAT_EXT)
-        bytes += sizeof(ExtInfo) + 2 * ext_table_bytes(n);
+        bytes += sizeof(ExtInfo) + 2 * ext_table_bytes(n) +
+                 (ext_has_rows(n) ? n * sizeof(uint64_t) : 0);
     return bytes;
 }
 
