@@ -1866,6 +1866,64 @@ void test_block_widths()
     packmat::ext_block_override[0] = 0;
 }
 
+// ECHELON_STOP_ANYWHERE with t, which GAP does not pass: t 100 times wider
+// than m, so that most stops come in its chunks
+void test_block_anywhere_t()
+{
+    const ExtCtx X(FIELDS[0]);
+    snprintf(where, sizeof(where), "EXT block anywhere with t GF(4)");
+    const ref::Mat A = rmat(X.R, 200, 200), T = rmat(X.R, 200, 20000);
+    Obj            t(X, T);
+    Scratch        se(packmat_echelon_scratch(X.f, 200, 200));
+    stops(
+        "echelon",
+        [&](Poller * p) {
+            Obj      e(X, A);
+            uint32_t r;
+            return packmat::ext_echelon(e.v, &t.v,
+                                        packmat::ECHELON_STOP_ANYWHERE, 0, &r,
+                                        0, se.data(), count_poll, p);
+        },
+        [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 30);
+}
+
+// The inverse's column swaps alone, 2048 x 2048: over GF(4) by transposed
+// planes, each transpose 2^16 words and so a poll of its own; over GF(121)
+// one column at a time. Every stop; the swaps of perm[k] >= k in reverse
+// order.
+void test_unswap_columns()
+{
+    const uint32_t n = 2048;
+    for (size_t k : { (size_t)0, (size_t)7 }) {
+        const ExtCtx X(FIELDS[k]);
+        snprintf(where, sizeof(where), "EXT unswap columns GF(%u^%u)", X.R.p,
+                 X.R.e);
+        vector<uint32_t> perm(n);
+        for (uint32_t i = 0; i < n; i++)
+            perm[i] = rnd() % 10 ? i : i + (uint32_t)(rnd() % (n - i));
+        ref::Mat A = rmat(X.R, n, n), W = A;
+        for (uint32_t c = n; c-- > 0;)
+            for (uint32_t i = 0; c != perm[c] && i < n; i++) {
+                const uint64_t x = W.at(i, c);
+                W.at(i, c) = W.at(i, perm[c]);
+                W.at(i, perm[c]) = x;
+            }
+        const Obj a(X, A);
+        Obj       m(X, n, n);
+        Scratch   sc(packmat_matrix_words(packmat::ext_plane(X.f), n, n) * 8);
+        stops(
+            "unswap",
+            [&](Poller * p) {
+                packmat_copy(m.v, a.v);
+                packmat::Poll pl(count_poll, p);
+                return packmat::ext_unswap_columns(m.v, &perm[0], sc.data(),
+                                                   pl);
+            },
+            [&]() { return packmat_check_invariants(m.v) && sc.ok(); }, 4);
+        CHECK(m.holds(X, W));
+    }
+}
+
 // Products by rows leave the unused cells of their results zero, which the
 // debug build asserts: blocks of 3 on 70 x 70, one product feeding the next
 void test_block_rows()
@@ -1917,8 +1975,7 @@ void test_block_reduced_anywhere()
 void test_block_wrap()
 {
     const uint32_t top = ~(uint32_t)0;
-    for (size_t k :
-         { (size_t)0, (size_t)2, (size_t)4, (size_t)7, (size_t)8 }) {
+    for (size_t k = 0; k < NUM_FIELDS; k++) {
         const ExtCtx   X(FIELDS[k]);
         const uint32_t cpw = X.f->cpw;
         for (uint32_t gap : { 0u, 1u, 6u, 10u, 64u, 65u, 1000u })
@@ -1934,6 +1991,9 @@ void test_block_wrap()
                     CHECK(B >= 8 && B <= 64);
                     CHECK(rc > B && rc <= (uint64_t)nr + B);
                     CHECK(cc >= cpw && cc % cpw == 0);
+                    // rc halves from nrows + B; halves far above B + 1
+                    // fit
+                    CHECK(wide == 1 || rc > B + 1);
                 }
                 CHECK(packmat_echelon_scratch(X.f, nr, nc) <= 256u << 10);
             }
@@ -2047,6 +2107,8 @@ void test_ext()
     test_block_reduced_anywhere();
     test_block_widths();
     test_block_wrap();
+    test_block_anywhere_t();
+    test_unswap_columns();
     test_kron_polls();
     test_zero_polls();
     test_product_polls();

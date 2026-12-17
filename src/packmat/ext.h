@@ -13,7 +13,8 @@
 **
 **  The context is the header, the rank table (x^l has rank l + 1), then
 **  ExtInfo, then log[q] and exp[q]: index c = x^log[c] for c > 0, exp[l]
-**  the index of x^l for l < q - 1, exp[q - 1] = 1.
+**  the index of x^l for l < q - 1, exp[q - 1] = 1; for GF(2^e), e <= 8,
+**  then rows[q] (ext_rows).
 */
 
 #ifndef PACKMAT_EXT_H
@@ -72,6 +73,7 @@ inline bool ext_has_rows(uint64_t q)
 
 inline const uint64_t * ext_rows(const packmat_field * f)
 {
+    PACKMAT_ASSERT(ext_has_rows(f->n));
     return reinterpret_cast<const uint64_t *>(
         ext_exp(f) + ext_table_bytes(f->n) / sizeof(uint16_t));
 }
@@ -217,6 +219,14 @@ int ext_chunks(uint32_t lo, uint32_t n, uint32_t cc, Fn fn)
     }
     return st;
 }
+
+// The column swaps that undo the row swaps perm[k] != k of an inverse by
+// blocks, in reverse order; scratch for a plane of m. For ext_invert, and
+// tests.
+int ext_unswap_columns(packmat_mat      m,
+                       const uint32_t * perm,
+                       void *           scratch,
+                       Poll &           pl);
 
 // ext.cc: on cells up to 32 rows, else as ext_echelon by blocks or
 // ext_row_invert

@@ -582,7 +582,11 @@ struct BitMul {
             }
             for (unsigned k = 0; k < 8; k++)
                 row[k] = (uint32_t)(x >> (8 * k)) & 0xff;
-            // bit 8 k + j of x, as all ones or zero
+            // bit 8 k + j of x, as all ones or zero, by one signed bitfield
+            // extraction (0 - bit took two instructions, 5% of GF(256) s v
+            // at 200 on munk). C++11 leaves the conversion and the signed
+            // shift implementation-defined; GCC and Clang, like C++20, make
+            // them two's complement.
             for (unsigned k = 0; k < 8 && masks; k++)
                 for (unsigned j = 0; j < 8; j++)
                     mask[k][j] =
@@ -3478,7 +3482,6 @@ int mat_mul_vec(packmat_mat  d,
     return PACKMAT_OK;
 }
 
-
 // Rows [r0, r0 + rows) of D, cells [c0, c1), times M; a poll tick of
 // `row` words per row. True if interrupted.
 template <class Mul>
@@ -3950,7 +3953,10 @@ inline uint32_t block_width(uint32_t d, bool inverse)
 // at its columns: each product repeats the work of one on A and of the
 // other on R (copies, tables, panels), rows * width * (1/cc + 1/rc) in
 // all. So of rc = all rows and its halves down to B + 1, with the widest
-// cc that then fits in 256 KiB, the one that minimises 1/cc + 1/rc.
+// cc that then fits in 256 KiB as bisection finds it, the one that
+// minimises 1/cc + 1/rc. The products' scratch changes with their route,
+// so a wider cc may fit as well (GF(4), B 64, rc 733: 5 and 7 units fit,
+// 6 do not); scanning for it costs more than it gains.
 BlockPlan block_plan(const packmat_field * f,
                      uint32_t              nrows,
                      uint32_t              ncols,
@@ -3990,7 +3996,9 @@ BlockPlan block_plan(const packmat_field * f,
         }
         if (rc <= B + 1)
             break;
-        rc = (rc + 1) / 2 > B + 1 ? (rc + 1) / 2 : B + 1;
+        // rc / 2 rounded up; rc + 1 wraps at the clamped start
+        const uint32_t half = rc / 2 + (rc & 1);
+        rc = half > B + 1 ? half : B + 1;
     }
     return best;
 }
@@ -4696,10 +4704,19 @@ block_invert(packmat_mat m, uint32_t * perm, void * scratch, Poll & pl)
     const int    st = E.invert(perm);
     if (st != PACKMAT_OK)
         return st;
-    // the column swaps of the row swaps, in reverse order: as row swaps
-    // between transpositions of each plane, if more than n / 16 cells a
-    // word of the plane kind (transposing a plane costs about 0.14 cycles
-    // a cell of GF2 at 1000 x 1000 on the Mac, swapping a cell 5)
+    return ext_unswap_columns(m, perm, scratch, E.pl);
+}
+
+}    // namespace
+
+// As row swaps between transpositions of each plane, if more than n / 16
+// cells a word of the plane kind (transposing a plane costs about 0.14
+// cycles a cell of GF2 at 1000 x 1000 on the Mac, swapping a cell 5)
+int ext_unswap_columns(packmat_mat      m,
+                       const uint32_t * perm,
+                       void *           scratch,
+                       Poll &           pl)
+{
     const uint32_t n = m.nrows;
     uint32_t       moved = 0;
     for (uint32_t k = 0; k < n; k++)
@@ -4713,16 +4730,16 @@ block_invert(packmat_mat m, uint32_t * perm, void * scratch, Poll & pl)
             packmat_mat_view(pf, static_cast<uint64_t *>(scratch), n, n);
         for (uint32_t j = 0; j < M.e; j++) {
             pop.transpose(s, M[j]);
-            if (E.tick(M.words))
+            if (pl.tick(M.words))
                 return PACKMAT_INTERRUPTED;
             for (uint32_t k = n; k-- > 0;)
                 if (perm[k] != k) {
                     pop.swap_rows(s, k, perm[k]);
-                    if (E.tick(M.words / n))
+                    if (pl.tick(M.words / n))
                         return PACKMAT_INTERRUPTED;
                 }
             pop.transpose(M[j], s);
-            if (E.tick(M.words))
+            if (pl.tick(M.words))
                 return PACKMAT_INTERRUPTED;
         }
         return PACKMAT_OK;
@@ -4731,13 +4748,11 @@ block_invert(packmat_mat m, uint32_t * perm, void * scratch, Poll & pl)
     for (uint32_t k = n; k-- > 0;)
         if (perm[k] != k) {
             op.swap_cols(m, k, perm[k]);
-            if (E.tick((uint64_t)m.f->degree * n))
+            if (pl.tick((uint64_t)m.f->degree * n))
                 return PACKMAT_INTERRUPTED;
         }
     return PACKMAT_OK;
 }
-
-}    // namespace
 
 void ext_block_plan(const packmat_field * f,
                     uint32_t              nrows,
