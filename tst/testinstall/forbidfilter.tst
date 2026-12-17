@@ -75,6 +75,10 @@ ither the ordinary or the Lie product
 gap> IsOrdinaryMatrix( o ) and not IsLieMatrix( o );
 true
 
+# TODO: enable together with the 'ForbidFilter' calls in lib/mapping.gd and
+# lib/type.g
+#@if false
+
 # general mappings
 gap> map:= IdentityMapping( SymmetricGroup( 3 ) );;
 gap> IsSPGeneralMapping( map );
@@ -97,6 +101,7 @@ an object is stored either as a list or as a record (IsAttributeStoringRep imp\
 lies IsComponentObjectRep)
 gap> IsAttributeStoringRep( o );
 false
+#@fi
 
 #
 gap> STOP_TEST("forbidfilter.tst");
