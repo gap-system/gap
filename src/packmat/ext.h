@@ -179,6 +179,32 @@ Echelon        ext_echelon;
 // rows
 extern uint32_t ext_block_override[2];
 
+// For tests: the plan of ext_echelon's blocks on nrows x ncols (of
+// ext_invert's if inverse), ncols > cpw / 2: pivots per block, rows per
+// pass, columns per chunk
+void ext_block_plan(const packmat_field * f,
+                    uint32_t              nrows,
+                    uint32_t              ncols,
+                    bool                  inverse,
+                    uint32_t *            B,
+                    uint32_t *            rc,
+                    uint32_t *            cc);
+
+// fn(c, d) for the chunks [c, d) of at most cc > 0 columns of [lo, n), in
+// order, until it returns a status other than PACKMAT_OK; that status.
+// Without c += cc, which wraps for n near 2^32.
+template <class Fn>
+int ext_chunks(uint32_t lo, uint32_t n, uint32_t cc, Fn fn)
+{
+    int st = PACKMAT_OK;
+    for (uint32_t c = lo; c < n && st == PACKMAT_OK;) {
+        const uint32_t d = n - c < cc ? n : c + cc;
+        st = fn(c, d);
+        c = d;
+    }
+    return st;
+}
+
 // ext.cc: on cells up to 32 rows, else as ext_echelon by blocks or
 // ext_row_invert
 InvertScratch ext_invert_scratch;
