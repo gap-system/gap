@@ -3809,11 +3809,11 @@ int invert_cells(packmat_mat  m,
 **  A product whose scratch, which the plane kinds' routes size by shape,
 **  does not fit in the plan's goes by halves of the columns, then by rows.
 **
-**  Polls: a search ticks 1 for each row it reads, swaps, operations of QG,
-**  copies and subtractions their words, a product its words times k / 8;
-**  the products also poll by themselves. Without ECHELON_STOP_ANYWHERE a
-**  stop returns at the end of the search or pivot it comes in, or of the
-**  block's bulk.
+**  Polls: a search ticks the cells it reads (GF2 planes: words and
+**  parities), swaps, operations of QG, copies and subtractions their words,
+**  a product its words times k / 8; products of more than one row also
+**  poll by themselves. Without ECHELON_STOP_ANYWHERE a stop returns at the
+**  end of the search or pivot it comes in, or of the block's bulk.
 */
 
 // The cells of a matrix of planes of `words` words, rows of `stride` words
@@ -4214,15 +4214,17 @@ struct BlockElim {
 
     // d = a x, by rows if the product's scratch does not fit. The products
     // poll by themselves, and tick their words times k / 8 here, so that
-    // many small ones poll too.
+    // many small ones poll too. By rows, x has at most max(B, cpw) columns
+    // (apply halves wider ones): such products of one row do not poll, so
+    // each row ticks its share.
     int mul(packmat_mat d, packmat_mat a, packmat_mat x)
     {
-        if (tick((uint64_t)num_words(d) * (a.ncols / 8 + 1) + num_words(a) +
-                 num_words(x)))
-            return PACKMAT_INTERRUPTED;
-        packmat_poll fwd = pl.poll ? poll_fwd : 0;
+        const uint64_t work = (uint64_t)num_words(d) * (a.ncols / 8 + 1) +
+                              num_words(a) + num_words(x);
         if (fits(a.nrows, a.ncols, x.ncols)) {
-            const int st = op.mul(d, a, x, ps, fwd, this);
+            if (tick(work))
+                return PACKMAT_INTERRUPTED;
+            const int st = op.mul(d, a, x, ps, pl.poll ? poll_fwd : 0, this);
             PACKMAT_ASSERT(st != PACKMAT_OK || packmat_check_invariants(d));
             return st;
         }
@@ -4237,12 +4239,14 @@ struct BlockElim {
             op.copy_submatrix(v, a, packmat_range(0, 1), packmat_range(i, 1),
                               packmat_range(0, a.ncols),
                               packmat_range(0, a.ncols));
-            const int st = op.mul(w, v, x, ps, fwd, this);
-            if (st != PACKMAT_OK)
-                return st;
+            const int st = op.mul(w, v, x, ps, 0, 0);
+            PACKMAT_ASSERT(st == PACKMAT_OK);
+            (void)st;
             op.copy_submatrix(d, w, packmat_range(i, 1), packmat_range(0, 1),
                               packmat_range(0, x.ncols),
                               packmat_range(0, x.ncols));
+            if (tick(work / a.nrows + 1))
+                return PACKMAT_INTERRUPTED;
         }
         PACKMAT_ASSERT(packmat_check_invariants(d));
         return PACKMAT_OK;
@@ -4268,7 +4272,8 @@ struct BlockElim {
                 if (z)
                     s = ar.add(s, ar.mul(z, q[x]));
             }
-            if (tick(1))
+            // b + 1 cells of e planes
+            if (tick((uint64_t)(b + 1) * e))
                 return -1;
             if (s) {
                 *v = s;
@@ -4317,7 +4322,8 @@ struct BlockElim {
             for (uint32_t k2 = 0; par; k2++, par >>= 1)
                 if (par & 1)
                     cell ^= ar.exp[k2];
-            if (tick(1))
+            // e words, e^2 parities
+            if (tick((uint64_t)e * (e + 1)))
                 return -1;
             if (cell) {
                 *v = cell;
@@ -4678,19 +4684,25 @@ block_invert(packmat_mat m, uint32_t * perm, void * scratch, Poll & pl)
             packmat_mat_view(pf, static_cast<uint64_t *>(scratch), n, n);
         for (uint32_t j = 0; j < M.e; j++) {
             pop.transpose(s, M[j]);
+            if (E.tick(M.words))
+                return PACKMAT_INTERRUPTED;
             for (uint32_t k = n; k-- > 0;)
-                if (perm[k] != k)
+                if (perm[k] != k) {
                     pop.swap_rows(s, k, perm[k]);
+                    if (E.tick(M.words / n))
+                        return PACKMAT_INTERRUPTED;
+                }
             pop.transpose(M[j], s);
-            if (E.tick(2 * M.words))
+            if (E.tick(M.words))
                 return PACKMAT_INTERRUPTED;
         }
         return PACKMAT_OK;
     }
-    for (uint32_t k = m.nrows; k-- > 0;)
+    // a column swap touches a cell of each plane in every row
+    for (uint32_t k = n; k-- > 0;)
         if (perm[k] != k) {
             op.swap_cols(m, k, perm[k]);
-            if (E.tick(num_words(m) / m.nrows))
+            if (E.tick((uint64_t)m.f->degree * n))
                 return PACKMAT_INTERRUPTED;
         }
     return PACKMAT_OK;
