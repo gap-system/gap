@@ -1643,14 +1643,12 @@ void neg(packmat_mat d, packmat_mat a)
 }
 
 void scale(packmat_mat d, packmat_mat a, uint64_t s);
+void addmul(packmat_mat d, packmat_mat a, uint64_t s);
 
-// d += s a; d may be a. The vectors of short_vec go first, before the
-// frame of the other routes.
-void addmul(packmat_mat d, packmat_mat a, uint64_t s)
+// d += s a; d may be a
+EXT_NOINLINE void
+addmul_planes(const packmat_mat & d, const packmat_mat & a, uint64_t s)
 {
-    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) && d.w != a.w &&
-        short_vec_shape(d))
-        return short_vec<true>(d, a, s);
     if (s == 0)
         return;
     if (d.w == a.w) {
@@ -1697,11 +1695,9 @@ void addmul(packmat_mat d, packmat_mat a, uint64_t s)
                 op.addmul(D[k], A[j], M.a[k][j]);
 }
 
-void scale(packmat_mat d, packmat_mat a, uint64_t s)
+EXT_NOINLINE void
+scale_planes(const packmat_mat & d, const packmat_mat & a, uint64_t s)
 {
-    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) &&
-        short_vec_shape(d))
-        return short_vec<false>(d, a, s);
     const Planes D(d), A(a, D);
     if (s < char_of(d.f)) {
         const Ops & op = ops(D.pf);
@@ -1742,6 +1738,25 @@ void scale(packmat_mat d, packmat_mat a, uint64_t s)
     InPlace ip;
     in_place_plan(d.f, s, ip);
     apply_whole(D, ip);
+}
+
+// The vectors of short_vec first, in functions without the frames of the
+// routes above (a stack guard and six register pairs, about 27
+// instructions); the views go on by reference, so that those take no copy
+void addmul(packmat_mat d, packmat_mat a, uint64_t s)
+{
+    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) && d.w != a.w &&
+        short_vec_shape(d))
+        return short_vec<true>(d, a, s);
+    addmul_planes(d, a, s);
+}
+
+void scale(packmat_mat d, packmat_mat a, uint64_t s)
+{
+    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) &&
+        short_vec_shape(d))
+        return short_vec<false>(d, a, s);
+    scale_planes(d, a, s);
 }
 
 uint64_t weight(packmat_mat m)
@@ -2702,16 +2717,18 @@ struct KaraReduced {
 };
 
 // d = a b by the Karatsuba plan, nza and nzb the masks of the nonzero
-// planes. d is zero on entry.
-int kara_product(packmat_mat  d,
-                 packmat_mat  a,
-                 packmat_mat  b,
-                 uint32_t     nza,
-                 uint32_t     nzb,
-                 void *       scratch,
-                 Poll &       pl,
-                 packmat_poll poll,
-                 void *       data)
+// planes. d is zero on entry. Out of line, as kara_product2: inlined, its
+// locals took product_planes past 4 KiB of frame, whose pages a stack probe
+// then touched on every call (M * N over GF(4) at 20 1.27x).
+EXT_NOINLINE int kara_product(packmat_mat  d,
+                              packmat_mat  a,
+                              packmat_mat  b,
+                              uint32_t     nza,
+                              uint32_t     nzb,
+                              void *       scratch,
+                              Poll &       pl,
+                              packmat_poll poll,
+                              void *       data)
 {
     const Planes      D(d), A(a), B(b);
     const Ops &       op = ops(D.pf);
@@ -2774,13 +2791,13 @@ int kara_product(packmat_mat  d,
 // e = 2 in two planes of scratch: x^2 = -c1 x - c0, so with P0 = A0 B0,
 // P1 = A1 B1 and P2 = (A0 + A1)(B0 + B1), d0 = P0 - c0 P1 and d1 = P2 - P0
 // - (1 + c1) P1
-int kara_product2(packmat_mat  d,
-                  packmat_mat  a,
-                  packmat_mat  b,
-                  void *       scratch,
-                  Poll &       pl,
-                  packmat_poll poll,
-                  void *       data)
+EXT_NOINLINE int kara_product2(packmat_mat  d,
+                               packmat_mat  a,
+                               packmat_mat  b,
+                               void *       scratch,
+                               Poll &       pl,
+                               packmat_poll poll,
+                               void *       data)
 {
     const Planes      D(d), A(a), B(b);
     const Ops &       op = ops(D.pf);
@@ -2820,39 +2837,13 @@ int kara_product2(packmat_mat  d,
     return PACKMAT_OK;
 }
 
-int product(packmat_mat  d,
-            packmat_mat  a,
-            packmat_mat  b,
-            void *       scratch,
-            packmat_poll poll,
-            void *       data)
+EXT_NOINLINE int product_planes(packmat_mat  d,
+                                packmat_mat  a,
+                                packmat_mat  b,
+                                void *       scratch,
+                                packmat_poll poll,
+                                void *       data)
 {
-    packmat_zero(d);
-    if (a.nrows == 0 || a.ncols == 0 || b.ncols == 0)
-        return PACKMAT_OK;
-    if (a.nrows == 1 && vec_mul_fused(d.f, b.ncols)) {
-        Poll pl(poll, data);
-        return vec_mul(d, a, b, pl);
-    }
-    if (small_gf2(a) && small_gf2(b)) {
-        switch (d.f->degree) {
-        case 2:
-            mul_small<2>(d, a, b);
-            break;
-        case 3:
-            mul_small<3>(d, a, b);
-            break;
-        case 4:
-            mul_small<4>(d, a, b);
-            break;
-        case 8:
-            mul_small<8>(d, a, b);
-            break;
-        default:
-            mul_small<0>(d, a, b);
-        }
-        return PACKMAT_OK;
-    }
     const Planes D(d), A(a), B(b);
     const Ops &  op = ops(D.pf);
     bool         nza[EXT_MAX_DEGREE], nzb[EXT_MAX_DEGREE];
@@ -2886,6 +2877,44 @@ int product(packmat_mat  d,
         },
         [&](uint32_t t) { return D[t]; }, nza, nzb, tmp, acc, pl,
         A.words + B.words);
+}
+
+// v * M and small products first, in a function without the frame of the
+// others
+int product(packmat_mat  d,
+            packmat_mat  a,
+            packmat_mat  b,
+            void *       scratch,
+            packmat_poll poll,
+            void *       data)
+{
+    packmat_zero(d);
+    if (a.nrows == 0 || a.ncols == 0 || b.ncols == 0)
+        return PACKMAT_OK;
+    if (a.nrows == 1 && vec_mul_fused(d.f, b.ncols)) {
+        Poll pl(poll, data);
+        return vec_mul(d, a, b, pl);
+    }
+    if (small_gf2(a) && small_gf2(b)) {
+        switch (d.f->degree) {
+        case 2:
+            mul_small<2>(d, a, b);
+            break;
+        case 3:
+            mul_small<3>(d, a, b);
+            break;
+        case 4:
+            mul_small<4>(d, a, b);
+            break;
+        case 8:
+            mul_small<8>(d, a, b);
+            break;
+        default:
+            mul_small<0>(d, a, b);
+        }
+        return PACKMAT_OK;
+    }
+    return product_planes(d, a, b, scratch, poll, data);
 }
 
 uint64_t gcd(uint64_t a, uint64_t b)
@@ -3449,6 +3478,7 @@ int mat_mul_vec(packmat_mat  d,
     }
     return PACKMAT_OK;
 }
+
 
 // Rows [r0, r0 + rows) of D, cells [c0, c1), times M; a poll tick of
 // `row` words per row. True if interrupted.
