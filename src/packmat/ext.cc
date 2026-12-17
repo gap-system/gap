@@ -3812,7 +3812,8 @@ int invert_cells(packmat_mat  m,
 **  Polls: a search ticks 1 for each row it reads, swaps, operations of QG,
 **  copies and subtractions their words, a product its words times k / 8;
 **  the products also poll by themselves. Without ECHELON_STOP_ANYWHERE a
-**  stop after the search completes the block first.
+**  stop returns at the end of the search or pivot it comes in, or of the
+**  block's bulk.
 */
 
 // The cells of a matrix of planes of `words` words, rows of `stride` words
@@ -3932,11 +3933,16 @@ BlockPlan block_plan(const packmat_field * f,
                                                 : block_width(d, inverse);
     const uint32_t B = d < bmax ? d : bmax;
     const uint32_t width = ncols > nrows ? ncols : nrows;
-    const uint32_t units = (width - 1) / cpw + 1;
+    // a chunk fits in at most BLOCK_WORDS units (R takes a word a unit), so
+    // units * cpw stays below 2^32
+    const uint32_t units = (width - 1) / cpw + 1 < BLOCK_WORDS
+                               ? (width - 1) / cpw + 1
+                               : (uint32_t)BLOCK_WORDS;
     BlockPlan      best = block_size(f, B, 1, B + 1);
     uint64_t       score = ~(uint64_t)0;    // 2^40 (1/cc + 1/rc)
     // the last pass takes the B pivot rows too
-    for (uint32_t rc = nrows + B;;) {
+    const uint64_t all = (uint64_t)nrows + B;
+    for (uint32_t rc = all >> 32 ? ~(uint32_t)0 : (uint32_t)all;;) {
         uint32_t lo = 1, hi = units;
         if (block_size(f, B, 1, rc).words() <= BLOCK_WORDS) {
             while (lo < hi) {
@@ -4162,8 +4168,8 @@ struct BlockElim {
     }
 
     // Count w word operations; true if the caller must stop now. Without
-    // `anywhere` a stop waits for the end of the block, without further
-    // polls.
+    // `anywhere` the caller checks `stop` where it may return, and there
+    // are no further polls.
     bool tick(uint64_t w)
     {
         if (!stop && pl.tick(w))
@@ -4215,12 +4221,17 @@ struct BlockElim {
                  num_words(x)))
             return PACKMAT_INTERRUPTED;
         packmat_poll fwd = pl.poll ? poll_fwd : 0;
-        if (fits(a.nrows, a.ncols, x.ncols))
-            return op.mul(d, a, x, ps, fwd, this);
+        if (fits(a.nrows, a.ncols, x.ncols)) {
+            const int st = op.mul(d, a, x, ps, fwd, this);
+            PACKMAT_ASSERT(st != PACKMAT_OK || packmat_check_invariants(d));
+            return st;
+        }
         const packmat_mat v = packmat_mat_view(f, vv, 1, a.ncols);
         const packmat_mat w =
             packmat_mat_view(f, vv + field_words(f, 1, plan.B), 1, x.ncols);
         PACKMAT_ASSERT(fits(1, a.ncols, x.ncols));
+        // the row copies leave d's unused cells as they were
+        packmat_zero(d);
         packmat_zero(v);
         for (uint32_t i = 0; i < a.nrows; i++) {
             op.copy_submatrix(v, a, packmat_range(0, 1), packmat_range(i, 1),
@@ -4233,6 +4244,7 @@ struct BlockElim {
                               packmat_range(0, x.ncols),
                               packmat_range(0, x.ncols));
         }
+        PACKMAT_ASSERT(packmat_check_invariants(d));
         return PACKMAT_OK;
     }
 
@@ -4463,15 +4475,18 @@ struct BlockElim {
                                     pf->kind == PACKMAT_GF3 ? 1 : pf->bits,
                                     c0, b);
         }
-        for (uint32_t c = 0; t && c < t->ncols && st == PACKMAT_OK;
-             c += plan.cc)
-            st = apply(*t, c, t->ncols - c < plan.cc ? t->ncols : c + plan.cc,
-                       false, A, xb, runs, nruns);
-        const uint32_t lo = inverse ? 0 : c0 / cpw * cpw;
-        for (uint32_t c = lo; c < nc && st == PACKMAT_OK; c += plan.cc)
-            st = apply(m, c, nc - c < plan.cc ? nc : c + plan.cc, inverse, A,
-                       xb, runs, nruns);
-        return st;
+        if (t && st == PACKMAT_OK)
+            st =
+                ext_chunks(0, t->ncols, plan.cc, [&](uint32_t c, uint32_t d) {
+                    return apply(*t, c, d, false, A, xb, runs, nruns);
+                });
+        if (st != PACKMAT_OK)
+            return st;
+        return ext_chunks(inverse ? 0 : c0 / cpw * cpw, nc, plan.cc,
+                          [&](uint32_t c, uint32_t d) {
+                              return apply(m, c, d, inverse, A, xb, runs,
+                                           nruns);
+                          });
     }
 
     // The block's pivot rows and the rows that echelon.cc clears, in
@@ -4541,7 +4556,8 @@ struct BlockElim {
     {
         reduced = flags & PACKMAT_ECHELON_REDUCED;
         anywhere = flags & ECHELON_STOP_ANYWHERE;
-        keep = !anywhere || t || pivots;
+        // ops.h: only the non-reduced form's pivot rows may stay unfinished
+        keep = !anywhere || t || pivots || reduced;
         for (uint32_t c = 0; c < nc && r < nr;) {
             c0 = c;
             b = 0;
@@ -4551,7 +4567,7 @@ struct BlockElim {
             while (b < W && r + b < nr) {
                 uint64_t      v = 0;
                 const int64_t i = search(&v);
-                if (i < 0)
+                if (i < 0 || stop)
                     return PACKMAT_INTERRUPTED;
                 if (i == nr) {
                     if (flags & ECHELON_STOP_SINGULAR)
@@ -4681,6 +4697,20 @@ block_invert(packmat_mat m, uint32_t * perm, void * scratch, Poll & pl)
 }
 
 }    // namespace
+
+void ext_block_plan(const packmat_field * f,
+                    uint32_t              nrows,
+                    uint32_t              ncols,
+                    bool                  inverse,
+                    uint32_t *            B,
+                    uint32_t *            rc,
+                    uint32_t *            cc)
+{
+    const BlockPlan P = block_plan(f, nrows, ncols, inverse);
+    *B = P.B;
+    *rc = P.rc;
+    *cc = P.cc;
+}
 
 size_t ext_echelon_scratch(const packmat_field * f,
                            uint32_t              nrows,

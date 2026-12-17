@@ -1641,6 +1641,154 @@ void test_block_polls()
     packmat::ext_block_override[1] = 0;
 }
 
+// A stop in a search that finds no pivot: the echelon form with t of a
+// 3000 x 3000 matrix over GF(4) whose only nonzero column is column 0
+// polls in the searches of the other columns; every stop returns
+// PACKMAT_INTERRUPTED at its poll, with T A = the matrix
+void test_block_stop_gap()
+{
+    const ExtCtx   X(FIELDS[0]);
+    const RefGF &  R = X.R;
+    const uint32_t n = 3000;
+    snprintf(where, sizeof(where), "EXT block stop in a gap GF(4): %u x %u",
+             n, n);
+    ref::Mat A(n, n);
+    for (uint32_t i = 0; i < n; i++)
+        A.at(i, 0) = 1 + rnd() % (R.q - 1);
+    Obj      a(X, A), e(X, n, n), t(X, n, n);
+    Scratch  se(packmat_echelon_scratch(X.f, n, n));
+    unsigned checked = 0;
+    stops(
+        "echelon",
+        [&](Poller * p) {
+            packmat_copy(e.v, a.v);
+            packmat_identity(t.v);
+            uint32_t  r;
+            const int st = packmat_echelon(e.v, &t.v, 0, 0, &r, 0, se.data(),
+                                           count_poll, p);
+            if (st != PACKMAT_INTERRUPTED || checked++ >= 3)
+                return st;
+            // T A, of A zero but column 0
+            const ref::Mat T = entries(t.v), M = entries(e.v);
+            bool           ok = true;
+            for (uint32_t i = 0; i < n && ok; i++) {
+                uint64_t x = 0;
+                for (uint32_t k = 0; k < n; k++)
+                    x = R.add(x, R.mul(T.at(i, k), A.at(k, 0)));
+                ok = M.at(i, 0) == x;
+                for (uint32_t j = 1; j < n && ok; j++)
+                    ok = M.at(i, j) == 0;
+            }
+            CHECK(ok);
+            return st;
+        },
+        [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 100);
+}
+
+// Products by rows leave the unused cells of their results zero, which the
+// debug build asserts: blocks of 3 on 70 x 70, one product feeding the next
+void test_block_rows()
+{
+    packmat::ext_block_override[0] = 3;
+    packmat::ext_block_override[1] = 1;
+    for (size_t k : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 }) {
+        const ExtCtx X(FIELDS[k]);
+        snprintf(where, sizeof(where), "EXT block products by rows GF(%u^%u)",
+                 X.R.p, X.R.e);
+        elim_all(X, rmat(X.R, 70, 70));
+    }
+    packmat::ext_block_override[0] = 0;
+    packmat::ext_block_override[1] = 0;
+}
+
+// The reduced form with ECHELON_STOP_ANYWHERE, without t and pivots,
+// finishes its pivot rows: ops.h lets only the non-reduced form's stay
+void test_block_reduced_anywhere()
+{
+    packmat::ext_block_override[0] = 8;
+    for (size_t k : { (size_t)0, (size_t)2, (size_t)4, (size_t)7 }) {
+        const ExtCtx  X(FIELDS[k]);
+        const RefGF & R = X.R;
+        snprintf(where, sizeof(where), "EXT block reduced anywhere GF(%u^%u)",
+                 R.p, R.e);
+        for (const ref::Mat & A :
+             { rmat(R, 40, 40), rmat_shaped(R, 40, 40, { 3, 9 }, 30, 2),
+               rmat(R, 20, 70) }) {
+            const REchelon E = recholon(R, A, true);
+            Obj            a(X, A);
+            Scratch  sc(packmat::ext_echelon_scratch(X.f, A.nrows, A.ncols));
+            uint32_t rank = ~0u;
+            CHECK(packmat::ext_echelon(a.v, 0,
+                                       PACKMAT_ECHELON_REDUCED |
+                                           packmat::ECHELON_STOP_ANYWHERE,
+                                       0, &rank, 0, sc.data(), 0,
+                                       0) == PACKMAT_OK &&
+                  sc.ok());
+            CHECK(rank == E.piv.size());
+            CHECK(a.holds(X, E.m));
+        }
+    }
+    packmat::ext_block_override[0] = 0;
+}
+
+// Dimensions near 2^32, without matrices: a plan's passes take B + 1 rows
+// or more and its scratch fits in 256 KiB; the chunks of columns end at n
+void test_block_wrap()
+{
+    const uint32_t top = ~(uint32_t)0;
+    for (size_t k :
+         { (size_t)0, (size_t)2, (size_t)4, (size_t)7, (size_t)8 }) {
+        const ExtCtx   X(FIELDS[k]);
+        const uint32_t cpw = X.f->cpw;
+        for (uint32_t gap : { 0u, 1u, 6u, 10u, 64u, 65u, 1000u })
+            for (int wide = 0; wide < 3; wide++) {
+                const uint32_t nr = wide == 1 ? 33 : top - gap;
+                const uint32_t nc = wide == 0 ? 33 : top - gap;
+                snprintf(where, sizeof(where),
+                         "EXT block plan GF(%u^%u): %u x %u", X.R.p, X.R.e,
+                         nr, nc);
+                for (int inv = 0; inv < 2; inv++) {
+                    uint32_t B, rc, cc;
+                    packmat::ext_block_plan(X.f, nr, nc, inv, &B, &rc, &cc);
+                    CHECK(B >= 8 && B <= 64);
+                    CHECK(rc > B && rc <= (uint64_t)nr + B);
+                    CHECK(cc >= cpw && cc % cpw == 0);
+                }
+                CHECK(packmat_echelon_scratch(X.f, nr, nc) <= 256u << 10);
+            }
+    }
+
+    const struct {
+        uint32_t lo, n, cc, chunks;
+    } cases[] = { { 0, 1000, 64, 16 },
+                  { 5, 5, 64, 0 },
+                  { top - 100, top, 64, 2 },
+                  { top - 63, top, 64, 1 },
+                  { 0, top, (1u << 31) + 64, 2 },
+                  { 0, top, top, 1 } };
+    for (const auto & c : cases) {
+        snprintf(where, sizeof(where), "EXT chunks [%u, %u) by %u", c.lo, c.n,
+                 c.cc);
+        uint32_t  count = 0, end = c.lo;
+        const int st =
+            packmat::ext_chunks(c.lo, c.n, c.cc, [&](uint32_t a, uint32_t d) {
+                if (a != end || d <= a || d - a > c.cc || count++ > c.chunks)
+                    return PACKMAT_INTERRUPTED;
+                end = d;
+                return PACKMAT_OK;
+            });
+        CHECK(st == PACKMAT_OK && count == c.chunks && end == c.n);
+    }
+    // a status other than OK ends the chunks
+    uint32_t count = 0;
+    CHECK(packmat::ext_chunks(0, 1000, 64,
+                              [&](uint32_t, uint32_t) {
+                                  return ++count == 2 ? PACKMAT_INTERRUPTED
+                                                      : PACKMAT_OK;
+                              }) == PACKMAT_INTERRUPTED &&
+          count == 2);
+}
+
 void test_ext()
 {
     test_contexts();
@@ -1712,6 +1860,10 @@ void test_ext()
     test_polls(ExtCtx(FIELDS[7]), 120, 700, 200);
     test_polls(ExtCtx(FIELDS[13]), 100, 600, 150);
     test_block_polls();
+    test_block_stop_gap();
+    test_block_rows();
+    test_block_reduced_anywhere();
+    test_block_wrap();
     test_kron_polls();
     test_zero_polls();
     test_product_polls();
