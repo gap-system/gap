@@ -537,6 +537,49 @@ static Obj NewLike(Obj obj, Obj type)
     return res;
 }
 
+// MakeImmutable and immutable copies of a data object reset IsMutable
+// through NEW_TYPE, whose cache keeps one type per hash of the flags in a
+// family. GF(p) and its extension fields share their families, and their
+// packed types have equal flags, so a packed object would get a new type
+// with its context's data instead of the context's immutable type. These
+// two set that type and leave other data objects to objects.c's handlers.
+static void (*MakeImmutableDatObjDefault)(Obj obj);
+static Obj (*CopyObjDatObjDefault)(Obj obj, Int mut);
+
+static void MakeImmutablePacked(Obj obj)
+{
+    const int bits = PackedBits(obj);
+    if (!bits) {
+        MakeImmutableDatObjDefault(obj);
+        return;
+    }
+    const Obj type = ResultType(TDATA(obj), bits & PK_MAT, FALSE);
+#ifdef HPCGAP
+    // also makes the bag public or read-only
+    MakeImmutableDatObjDefault(obj);
+#endif
+    SetTypeDatObj(obj, type);
+}
+
+static Obj CopyObjPacked(Obj obj, Int mut)
+{
+    const int bits = mut ? 0 : PackedBits(obj);
+    if (!bits)
+        return CopyObjDatObjDefault(obj, mut);
+    // the type first: an error must not interrupt the copy
+    const Obj type = ResultType(TDATA(obj), bits & PK_MAT, FALSE);
+#ifdef HPCGAP
+    Obj copy = CopyObjDatObjDefault(obj, mut);
+#else
+    // objects.c's CopyObjDatObj without its ResetFilterObj
+    Obj copy = NewBag(T_DATOBJ, SIZE_OBJ(obj));
+    memcpy(ADDR_OBJ(copy), CONST_ADDR_OBJ(obj), SIZE_OBJ(obj));
+    PrepareCopy(obj, copy);
+#endif
+    SetTypeDatObj(copy, type);
+    return copy;
+}
+
 // Copy of obj with type <type>, which must have the data of obj's type
 static Obj CopyAs(Obj obj, Obj type)
 {
@@ -2957,6 +3000,12 @@ static Int InitKernel(StructInitInfo * module)
                           &IsKernelDataObjectRepFilt);
     ImportFuncFromLibrary("IsMutable", &IsMutableFilt);
     InitGlobalBag(&GenerationObj, "src/packmat.c:GenerationObj");
+
+    // objects.c, whose handlers these call, is initialised before
+    MakeImmutableDatObjDefault = MakeImmutableObjFuncs[T_DATOBJ];
+    MakeImmutableObjFuncs[T_DATOBJ] = MakeImmutablePacked;
+    CopyObjDatObjDefault = CopyObjFuncs[T_DATOBJ];
+    CopyObjFuncs[T_DATOBJ] = CopyObjPacked;
     return 0;
 }
 

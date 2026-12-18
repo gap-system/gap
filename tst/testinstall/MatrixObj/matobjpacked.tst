@@ -1,4 +1,5 @@
 #@local F, F3, M, N, P, Q, R, v, w, u, l, d, h, x, y, L, fam, v2, p, t, z
+#@local M9, v9, C3, C9
 gap> START_TEST( "matobjpacked.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 
@@ -326,16 +327,30 @@ Error, Vector Assignment: <pos> must be in [1..Length(<v>)] (not the integer 4\
 )
 
 #
-# Mutability: MakeImmutable switches the type. GF(3) shares its family with
-# GF(9), whose packed types have the same flags, so GAP's type cache may
-# give a new type with the same data.
+# Mutability: MakeImmutable and Immutable switch to the context's immutable
+# type, also for GF(3) and GF(9) objects made in turn: they share their
+# family, and their packed types have the same flags
 #
 gap> M := NewMatrix( IsPackedMatrixRep, GF(3), 2, [ [ Z(3), Z(3) ] ] );;
 gap> N := ShallowCopy( M );;
 gap> MakeImmutable( N );
 <immutable 1x2 packed matrix over GF(3)>
-gap> IsIdenticalObj( DataType( TypeObj( N ) ),
->        DataType( PackedRepContext( GF(3) ).immutableMatrix ) );
+gap> IsIdenticalObj( TypeObj( N ), PackedRepContext( GF(3) ).immutableMatrix );
+true
+gap> M9 := NewMatrix( IsPackedMatrixRep, GF(9), 2, [ [ Z(9), Z(3) ] ] );;
+gap> v := Vector( IsPackedVectorRep, GF(3), [ Z(3), Z(3) ] );;
+gap> v9 := Vector( IsPackedVectorRep, GF(9), [ Z(9), Z(3) ] );;
+gap> C3 := PackedRepContext( GF(3) );; C9 := PackedRepContext( GF(9) );;
+gap> ForAll( [ 1 .. 2 ], i ->
+>      ForAll( [ [ M, C3.immutableMatrix ], [ M9, C9.immutableMatrix ],
+>                [ v, C3.immutableVector ], [ v9, C9.immutableVector ] ],
+>        function( x )
+>          local c;
+>          c := ShallowCopy( x[1] );
+>          MakeImmutable( c );
+>          return IsIdenticalObj( TypeObj( c ), x[2] ) and
+>                 IsIdenticalObj( TypeObj( Immutable( x[1] ) ), x[2] );
+>        end ) );
 true
 gap> N = M and N[1,2] = Z(3);
 true
