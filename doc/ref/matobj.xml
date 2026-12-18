@@ -61,13 +61,15 @@ The following rules hold.
   <C>M</C> as a list matrix.
 </Item>
 <Item>
-  <E>One interface serves both kinds.</E>
-  Every operation in this chapter, except those for row list matrices
-  in Section <Ref Sect="Operations for Row List Matrix Objects"/>,
-  works for list matrices and list vectors as well.
-  Code written against this interface serves both kinds,
-  as long as each call gets objects of one kind.
-  List matrices and list vectors keep the operations for lists on top.
+  <E>Both kinds share one interface where this is sensible.</E>
+  Whenever it makes sense, the operations in this chapter also work for
+  list matrices and list vectors,
+  except those for row list matrices in Section
+  <Ref Sect="Operations for Row List Matrix Objects"/>.
+  Code that uses only these operations works for both kinds,
+  as long as all arguments of each call are of the same kind.
+  In addition, list matrices and list vectors support all operations for
+  lists.
 </Item>
 <Item>
   <E>A matrix object's base domain and representation are fixed.</E>
@@ -872,9 +874,6 @@ a representation may override them for speed.
   <Ref Attr="ConstructingFilter" Label="for a matrix object"/>;
 </Item>
 <Item>
-  <Ref Oper="Unpack" Label="for a matrix object"/>;
-</Item>
-<Item>
   the constructor <Ref Oper="NewMatrix"/>;
   <Ref Oper="NewZeroMatrix"/> and <Ref Oper="NewIdentityMatrix"/> have
   default methods based on it;
@@ -898,9 +897,6 @@ a representation may override them for speed.
   <Ref Attr="ConstructingFilter" Label="for a vector object"/>;
 </Item>
 <Item>
-  <Ref Oper="Unpack" Label="for a vector object"/>;
-</Item>
-<Item>
   the constructor <Ref Oper="NewVector"/>;
   <Ref Oper="NewZeroVector"/> has a default method based on it;
 </Item>
@@ -917,6 +913,7 @@ Generic methods cover comparison with <C>=</C> and <C>&lt;</C>,
 products of matrix objects with vector objects,
 the constructors with example objects,
 the unary arithmetic operations,
+<Ref Oper="Unpack" Label="for a matrix object"/>,
 <Ref Oper="ExtractSubMatrix"/>, <Ref Oper="CopySubMatrix"/>,
 <Ref Oper="MutableCopyMatrix" Label="for a matrix object"/>, <Ref Oper="RowOfMatrix"/>,
 the row and column operations in Section
