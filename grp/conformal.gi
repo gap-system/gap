@@ -31,16 +31,19 @@ InstallGlobalFunction( ConformalSymplecticGroup, function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return ConformalSymplecticGroupCons( filt, form );
+      return ClassicalGroupByConstructor( ConformalSymplecticGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] )
                            and ( IsRing( arg[2] ) or IsPosInt( arg[2] ) ) then
       # ( [<filt>, ]<d>, <R>, <form> ) or ( [<filt>, ]<d>, <q>, <form> )
-      return ConformalSymplecticGroupCons( filt, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( ConformalSymplecticGroupCons, filt,
+                 arg[1], arg[2], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] )
                          and ( IsRing( arg[2] ) or IsPosInt( arg[2] ) ) then
     # ( [<filt>, ]<d>, <R> ) or ( [<filt>, ]<d>, <q> )
-    return ConformalSymplecticGroupCons( filt, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( ConformalSymplecticGroupCons, filt,
+               arg[1], arg[2] );
   fi;
   Error( "usage: ConformalSymplecticGroup( [<filt>, ]<d>, <R>[, <form>] )\n",
          "or ConformalSymplecticGroup( [<filt>, ]<d>, <q>[, <form>] )\n",
@@ -168,24 +171,29 @@ InstallGlobalFunction( ConformalOrthogonalGroup, function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return ConformalOrthogonalGroupCons( filt, form );
+      return ClassicalGroupByConstructor( ConformalOrthogonalGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] )
                            and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
       # ( [<filt>, ]<d>, <q>, <form> ) or ( [<filt>, ]<d>, <R>, <form> )
-      return ConformalOrthogonalGroupCons( filt, 0, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( ConformalOrthogonalGroupCons, filt,
+                 0, arg[1], arg[2], form );
     elif Length( arg ) = 3 and IsInt( arg[1] ) and IsPosInt( arg[2] )
                            and ( IsPosInt( arg[3] ) or IsRing( arg[3] ) ) then
       # ( [<filt>, ]<e>, <d>, <q>, <form> ) or ( [<filt>, ]<e>, <d>, <R>, <form> )
-      return ConformalOrthogonalGroupCons( filt, arg[1], arg[2], arg[3], form );
+      return ClassicalGroupByConstructor( ConformalOrthogonalGroupCons, filt,
+                 arg[1], arg[2], arg[3], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] )
                          and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
     # ( [<filt>, ]<d>, <q> ) or ( [<filt>, ]<d>, <R> )
-    return ConformalOrthogonalGroupCons( filt, 0, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( ConformalOrthogonalGroupCons, filt,
+               0, arg[1], arg[2] );
   elif Length( arg ) = 3 and IsInt( arg[1] ) and IsPosInt( arg[2] )
                          and ( IsPosInt( arg[3] ) or IsRing( arg[3] ) ) then
     # ( [<filt>, ]<e>, <d>, <q> ) or ( [<filt>, ]<e>, <d>, <R> )
-    return ConformalOrthogonalGroupCons( filt, arg[1], arg[2], arg[3] );
+    return ClassicalGroupByConstructor( ConformalOrthogonalGroupCons, filt,
+               arg[1], arg[2], arg[3] );
   fi;
   Error( "usage: ConformalOrthogonalGroup( [<filt>, ][<e>, ]<d>, <q>[, <form>] )\n",
          "or ConformalOrthogonalGroup( [<filt>, ][<e>, ]<d>, <R>[, <form>] )\n",
@@ -219,7 +227,8 @@ InstallMethod( ConformalOrthogonalGroupCons,
     Error( "<F> must consist of internal finite field elements" );
   fi;
   q:= Size( F );
-  G:= GeneralOrthogonalGroupCons( filter, e, d, F );
+  G:= GeneralOrthogonalGroupCons( filter, e, d, F
+                                  : ConstructingFilter:= fail );
   o:= One( F );
   z:= PrimitiveRoot( F );
   Q:= InvariantQuadraticForm( G ).matrix;
@@ -303,7 +312,7 @@ InstallMethod( ConformalOrthogonalGroupCons,
     SetIsFullSubgroupGLRespectingBilinearFormUpToScalars( g, true );
   fi;
 
-  return g;
+  return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), F, g );
 end );
 
 
@@ -345,14 +354,17 @@ InstallGlobalFunction( ConformalUnitaryGroup, function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return ConformalUnitaryGroupCons( filt, form );
+      return ClassicalGroupByConstructor( ConformalUnitaryGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] ) and IsPosInt( arg[2] ) then
       # ( [<filt>, ]<d>, <q>, <form> )
-      return ConformalUnitaryGroupCons( filt, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( ConformalUnitaryGroupCons, filt,
+                 arg[1], arg[2], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] ) and IsPosInt( arg[2] ) then
     # ( [<filt>, ]<d>, <q> )
-    return ConformalUnitaryGroupCons( filt, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( ConformalUnitaryGroupCons, filt,
+               arg[1], arg[2] );
   fi;
   Error( "usage: ConformalUnitaryGroup( [<filt>, ]<d>, <q>[, <form>] )\n",
          "or ConformalUnitaryGroup( [<filt>, ]<form> )" );
@@ -374,7 +386,7 @@ InstallMethod( ConformalUnitaryGroupCons,
   function( filter, d, q )
   local G, F, z, g, form;
 
-  G:= GeneralUnitaryGroupCons( filter, d, q );
+  G:= GeneralUnitaryGroupCons( filter, d, q : ConstructingFilter:= fail );
   F:= GF( q^2 );
   z:= PrimitiveRoot( F );
 
@@ -395,7 +407,7 @@ InstallMethod( ConformalUnitaryGroupCons,
       rec( matrix:= form.matrix, baseDomain:= F ) );
   SetIsFullSubgroupGLRespectingSesquilinearFormUpToScalars( g, true );
 
-  return g;
+  return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), F, g );
 end );
 
 
