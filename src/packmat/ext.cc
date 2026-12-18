@@ -582,15 +582,12 @@ struct BitMul {
             }
             for (unsigned k = 0; k < 8; k++)
                 row[k] = (uint32_t)(x >> (8 * k)) & 0xff;
-            // bit 8 k + j of x, as all ones or zero, by one signed bitfield
-            // extraction (0 - bit took two instructions, 5% of GF(256) s v
-            // at 200 on munk). C++11 leaves the conversion and the signed
-            // shift implementation-defined; GCC and Clang, like C++20, make
-            // them two's complement.
+            // bit 8 k + j of x, as all ones or zero; in unsigned
+            // arithmetic, as the shift of a negative int64_t and the
+            // conversion to it are implementation-defined in C++11
             for (unsigned k = 0; k < 8 && masks; k++)
                 for (unsigned j = 0; j < 8; j++)
-                    mask[k][j] =
-                        (uint64_t)((int64_t)(x << (63 - 8 * k - j)) >> 63);
+                    mask[k][j] = 0 - ((x >> (8 * k + j)) & 1);
             return;
         }
         for (uint32_t k = 0; k < e; k++)
