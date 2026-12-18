@@ -275,6 +275,8 @@ static Obj FuncREAD_ALL_COMMANDS(
 **  - 'dualSemicolon': whether an OK or 'return' statement ended in ';;'.
 **  - 'symbol': the first scanner symbol, as an integer. Named values are in
 **    'GAPInfo.KernelInfo.ScannerSymbols'; they may change between versions.
+**  - 'time': the CPU time in milliseconds spent reading and executing the
+**    statement, as the REPL assigns to 'time'.
 **  - 'output': if <options>.captureOutput is 'true', what the statement
 **    printed.
 **  - 'errors': if <options>.captureErrors is 'true', what the statement
@@ -292,7 +294,8 @@ static Obj FuncREAD_ALL_COMMANDS(
 **
 **  Returns 'fail' if <instream> cannot be opened, and 'true' otherwise.
 */
-static BOOL ReadEvalCommandsOption(Obj options, const char * name)
+static BOOL
+ReadEvalCommandsOption(const char * funcname, Obj options, const char * name)
 {
     UInt rnam = RNamName(name);
     if (!IsbPRec(options, rnam))
@@ -301,10 +304,48 @@ static BOOL ReadEvalCommandsOption(Obj options, const char * name)
     if (val != True && val != False) {
         char argname[40];
         snprintf(argname, sizeof(argname), "<options>.%s", name);
-        RequireArgumentEx("READ_EVAL_COMMANDS", val, argname,
+        RequireArgumentEx(funcname, val, argname,
                           "must be 'true' or 'false'");
     }
     return val == True;
+}
+
+// The strings receiving a statement's output and errors, and the streams
+// writing to them; 0 where nothing is captured.
+typedef struct {
+    Obj outString;
+    Obj outStream;
+    Obj errString;
+    Obj errStream;
+} ReadEvalCapture;
+
+// Return a stream writing to the new string <*str>. Captured text is for
+// programs, so it is not broken into lines at the screen width.
+static Obj NewCaptureStream(Obj * str)
+{
+    *str = NEW_STRING(0);
+    Obj stream =
+        DoOperation2Args(ValGVar(GVarName("OutputTextString")), *str, True);
+    DoOperation2Args(ValGVar(GVarName("SetPrintFormattingStatus")), stream,
+                     False);
+    return stream;
+}
+
+// Check the <options> of <funcname>, shared by READ_EVAL_COMMANDS and
+// READ_EVAL_ONE_COMMAND, and set up the captures they ask for.
+static void ReadEvalSetup(const char *      funcname,
+                          Obj               options,
+                          BOOL *            echo,
+                          ReadEvalCapture * capture)
+{
+    RequireArgumentCondition(funcname, options, IS_PREC(options),
+                             "must be a plain record");
+    *echo = ReadEvalCommandsOption(funcname, options, "echo");
+    memset(capture, 0, sizeof(*capture));
+    if (ReadEvalCommandsOption(funcname, options, "captureOutput"))
+        capture->outStream = NewCaptureStream(&capture->outString);
+    if (ReadEvalCommandsOption(funcname, options, "captureErrors"))
+        capture->errStream = NewCaptureStream(&capture->errString);
 }
 
 // Read and evaluate one command, with its output and ERROR_OUTPUT redirected
@@ -319,7 +360,7 @@ static ExecStatus ReadEvalCaptured(TypInputFile * input,
 {
     TypOutputFile output;
     if (outStream && !OpenOutputStream(&output, outStream))
-        ErrorQuit("READ_EVAL_COMMANDS: cannot open output capture", 0, 0);
+        ErrorQuit("cannot open output capture", 0, 0);
     UInt         errGVar = GVarName("ERROR_OUTPUT");
     volatile Obj savedErr = ValGVar(errGVar);
     if (errStream)
@@ -355,85 +396,88 @@ static ExecStatus ReadEvalCaptured(TypInputFile * input,
     return status;
 }
 
+// Read and evaluate one command from <input> and return its record, as
+// described for READ_EVAL_COMMANDS. At the end of the input, the record has
+// only 'status', which is COMMAND_STATUS_EOF.
+static Obj ReadEvalCommandRecord(TypInputFile *          input,
+                                 const ReadEvalCapture * capture,
+                                 ExecStatus *            status)
+{
+    if (capture->outStream)
+        SET_LEN_STRING(capture->outString, 0);
+    if (capture->errStream)
+        SET_LEN_STRING(capture->errString, 0);
+
+    Obj  evalResult;
+    BOOL dualSemicolon;
+    UInt symbol;
+    UInt startTime = SyTime();
+    *status = ReadEvalCaptured(input, capture->outStream, capture->errStream,
+                               &evalResult, &dualSemicolon, &symbol);
+    UInt time = SyTime() - startTime;
+
+    Obj record = NEW_PREC(7);
+    Int commandStatus;
+    switch (*status) {
+    case STATUS_EOF:
+        AssPRec(record, RNamName("status"), INTOBJ_INT(COMMAND_STATUS_EOF));
+        return record;
+    case STATUS_ERROR:
+        commandStatus = COMMAND_STATUS_ERROR;
+        break;
+    case STATUS_RETURN:
+        commandStatus = COMMAND_STATUS_RETURN;
+        break;
+    case STATUS_QUIT:
+        commandStatus = COMMAND_STATUS_QUIT;
+        break;
+    case STATUS_QQUIT:
+        commandStatus = COMMAND_STATUS_QQUIT;
+        break;
+    default:
+        commandStatus = COMMAND_STATUS_OK;
+        break;
+    }
+    AssPRec(record, RNamName("status"), INTOBJ_INT(commandStatus));
+    AssPRec(record, RNamName("symbol"), ObjInt_UInt(symbol));
+    AssPRec(record, RNamName("time"), ObjInt_UInt(time));
+    if (*status == STATUS_END || *status == STATUS_RETURN) {
+        if (evalResult)
+            AssPRec(record, RNamName("value"), evalResult);
+        AssPRec(record, RNamName("dualSemicolon"),
+                dualSemicolon ? True : False);
+    }
+    if (capture->outStream)
+        AssPRec(record, RNamName("output"),
+                CopyToStringRep(capture->outString));
+    if (capture->errStream)
+        AssPRec(record, RNamName("errors"),
+                CopyToStringRep(capture->errString));
+    return record;
+}
+
 static Obj
 FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
 {
     RequireInputStream(SELF_NAME, instream);
-    RequireArgumentCondition(SELF_NAME, options, IS_PREC(options),
-                             "must be a plain record");
+    BOOL            echo;
+    ReadEvalCapture capture;
+    ReadEvalSetup(SELF_NAME, options, &echo, &capture);
     RequireFunction(SELF_NAME, callback);
-
-    BOOL echo = ReadEvalCommandsOption(options, "echo");
-    BOOL captureOutput = ReadEvalCommandsOption(options, "captureOutput");
-    BOOL captureErrors = ReadEvalCommandsOption(options, "captureErrors");
 
     TypInputFile input;
     if (!OpenInputStream(&input, instream, echo)) {
         return Fail;
     }
 
-    volatile Obj outString = 0;
-    volatile Obj outStream = 0;
-    volatile Obj errString = 0;
-    volatile Obj errStream = 0;
-    // Captured text is for programs, so no line breaking at the screen width.
-    Obj setFormatting = ValGVar(GVarName("SetPrintFormattingStatus"));
-    if (captureOutput) {
-        outString = NEW_STRING(0);
-        outStream = DoOperation2Args(ValGVar(GVarName("OutputTextString")),
-                                     outString, True);
-        DoOperation2Args(setFormatting, outStream, False);
-    }
-    if (captureErrors) {
-        errString = NEW_STRING(0);
-        errStream = DoOperation2Args(ValGVar(GVarName("OutputTextString")),
-                                     errString, True);
-        DoOperation2Args(setFormatting, errStream, False);
-    }
     BOOL rethrow = FALSE;
     GAP_TRY
     {
         while (1) {
-            if (outStream)
-                SET_LEN_STRING(outString, 0);
-            if (errStream)
-                SET_LEN_STRING(errString, 0);
-            Obj        evalResult;
-            BOOL       dualSemicolon;
-            UInt       symbol;
-            ExecStatus status = ReadEvalCaptured(&input, outStream, errStream,
-                                                 &evalResult, &dualSemicolon,
-                                                 &symbol);
-
+            ExecStatus status;
+            Obj record = ReadEvalCommandRecord(&input, &capture, &status);
             if (status == STATUS_EOF)
                 break;
-
-            Obj record = NEW_PREC(6);
-            Int commandStatus;
-            if (status == STATUS_ERROR)
-                commandStatus = COMMAND_STATUS_ERROR;
-            else if (status == STATUS_RETURN)
-                commandStatus = COMMAND_STATUS_RETURN;
-            else if (status == STATUS_QUIT)
-                commandStatus = COMMAND_STATUS_QUIT;
-            else if (status == STATUS_QQUIT)
-                commandStatus = COMMAND_STATUS_QQUIT;
-            else
-                commandStatus = COMMAND_STATUS_OK;
-            AssPRec(record, RNamName("status"), INTOBJ_INT(commandStatus));
-            AssPRec(record, RNamName("symbol"), ObjInt_UInt(symbol));
-            if (status == STATUS_END || status == STATUS_RETURN) {
-                if (evalResult)
-                    AssPRec(record, RNamName("value"), evalResult);
-                AssPRec(record, RNamName("dualSemicolon"),
-                        dualSemicolon ? True : False);
-            }
-            if (outStream)
-                AssPRec(record, RNamName("output"),
-                        CopyToStringRep(outString));
-            if (errStream)
-                AssPRec(record, RNamName("errors"),
-                        CopyToStringRep(errString));
 
             Obj cont = CALL_1ARGS(callback, record);
             if (cont != True && cont != False)
@@ -455,6 +499,56 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
         GAP_THROW();
 
     return True;
+}
+
+
+/****************************************************************************
+**
+*F  FuncREAD_EVAL_ONE_COMMAND( <self>, <instream>, <options> )
+**
+**  Reads and executes the next statement in <instream>, and returns the
+**  record 'READ_EVAL_COMMANDS' would pass to its callback; <options> and the
+**  break loop caveat are as for 'READ_EVAL_COMMANDS'. At the end of the
+**  input, the record has only 'status', which is 'COMMAND_STATUS_EOF'.
+**
+**  Input read ahead but not used is returned to <instream> with
+**  'SeekPositionStream', which <instream> must therefore support, as string
+**  and file streams do. Line numbers in messages count from where each call
+**  starts reading.
+**
+**  Returns 'fail' if <instream> cannot be opened.
+*/
+static Obj FuncREAD_EVAL_ONE_COMMAND(Obj self, Obj instream, Obj options)
+{
+    RequireInputStream(SELF_NAME, instream);
+
+    BOOL            echo;
+    ReadEvalCapture capture;
+    ReadEvalSetup(SELF_NAME, options, &echo, &capture);
+
+    TypInputFile input;
+    if (!OpenInputStream(&input, instream, echo)) {
+        return Fail;
+    }
+
+    volatile Obj record = 0;
+    BOOL         rethrow = FALSE;
+    GAP_TRY
+    {
+        ExecStatus status;
+        record = ReadEvalCommandRecord(&input, &capture, &status);
+    }
+    GAP_CATCH
+    {
+        rethrow = TRUE;
+    }
+
+    CloseInput(&input);
+
+    if (rethrow)
+        GAP_THROW();
+
+    return record;
 }
 
 
@@ -2115,6 +2209,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_4ARGS(
         READ_ALL_COMMANDS, instream, echo, capture, resultCallback),
     GVAR_FUNC_3ARGS(READ_EVAL_COMMANDS, instream, options, callback),
+    GVAR_FUNC_2ARGS(READ_EVAL_ONE_COMMAND, instream, options),
     GVAR_FUNC_2ARGS(READ_COMMAND_REAL, stream, echo),
     GVAR_FUNC_3ARGS(READ_STREAM_LOOP, stream, catchstderrout, context),
     GVAR_FUNC_1ARGS(READ_AS_FUNC, input),
@@ -2225,6 +2320,7 @@ static Int InitLibrary (
     ExportAsConstantGVar(COMMAND_STATUS_RETURN);
     ExportAsConstantGVar(COMMAND_STATUS_QUIT);
     ExportAsConstantGVar(COMMAND_STATUS_QQUIT);
+    ExportAsConstantGVar(COMMAND_STATUS_EOF);
 
     return PostRestore( module );
 }
