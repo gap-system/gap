@@ -1308,6 +1308,53 @@ size_t rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
                             : echelon_tables<K>(f, nrows, ncols)));
 }
 
+// Words of the transposition buffer of transpose_rows, on the stack
+const size_t TRANSPOSE_WORDS = 1024;
+
+// a^T into the rows of c (rows at units), for a whose rows share units:
+// blocks of a's rows that are whole units of a and of c's rows, each
+// transposed in a buffer, copied and ticked; at most cpw / 2 rows at the
+// end by cells. True if the caller must stop.
+template <class K>
+bool transpose_rows(packmat_mat a, Rows c, Poll & p)
+{
+    const uint32_t nr = a.nrows, nc = a.ncols;
+    const uint32_t rpw = layout_rpw(K::CPW, nc);
+    uint32_t       step = K::CPW;
+    while (step % rpw)
+        step += K::CPW;
+    // words of the buffer for `step` rows of a
+    const size_t   sw = (size_t)nc * (step / K::CPW) * K::UNIT;
+    const uint32_t R = (uint32_t)(TRANSPOSE_WORDS / sw) * step;
+    uint64_t       t[TRANSPOSE_WORDS];
+    uint32_t       i0 = 0;
+    while (R > 0 && nr - i0 > K::CPW / 2) {
+        const uint32_t    h = nr - i0 < R ? nr - i0 : R;
+        const size_t      u = K::row_words(h);
+        const packmat_mat blk =
+            packmat_mat_view(a.f, a.w + (size_t)(i0 / rpw) * K::UNIT, h, nc);
+        ops(a.f).transpose(packmat_mat_view(a.f, t, nc, h), blk);
+        for (uint32_t j = 0; j < nc; j++)
+            memcpy(c.row(j) + (size_t)(i0 / K::CPW) * K::UNIT, t + j * u,
+                   u * sizeof(uint64_t));
+        i0 += h;
+        if (p.tick((uint64_t)nc * u))
+            return true;
+    }
+    if (i0 == nr)
+        return false;
+    // fewer rows than make a unit of their own in a transposition
+    const size_t lo = (size_t)(i0 / K::CPW) * K::UNIT;
+    for (uint32_t j = 0; j < nc; j++)
+        memset(c.row(j) + lo, 0, (c.s - lo) * sizeof(uint64_t));
+    for (uint32_t i = i0; i < nr; i++) {
+        const uint64_t * u = a.w + (size_t)(i / rpw) * K::UNIT;
+        for (uint32_t j = 0; j < nc; j++)
+            K::set_cell(c.row(j), i, K::cell(u, i % rpw * nc + j));
+    }
+    return p.tick((uint64_t)nc * (c.s - lo));
+}
+
 template <class K>
 int rank(packmat_mat  a,
          uint32_t *   rank,
@@ -1319,14 +1366,12 @@ int rank(packmat_mat  a,
     uint32_t nr = a.nrows, nc = a.ncols;
     Rows     c = { static_cast<uint64_t *>(scratch), 0 };
     if (rank_on_transpose<K>(nr, nc)) {
-        // a^T has rows at units; one tick for its words (transpositions
-        // do not poll)
-        ops(a.f).transpose(packmat_mat_view(a.f, c.w, nc, nr), a);
+        // a^T has rows at units
+        c.s = K::row_words(nr);
+        if (transpose_rows<K>(a, c, p))
+            return PACKMAT_INTERRUPTED;
         nr = a.ncols;
         nc = a.nrows;
-        c.s = K::row_words(nc);
-        if (p.tick((uint64_t)nr * c.s))
-            return PACKMAT_INTERRUPTED;
     }
     else {
         c.s = K::row_words(nc);
