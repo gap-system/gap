@@ -2715,6 +2715,7 @@ static void CompRecExpr2(CVar rec, Expr expr)
         else {
             sub = CompExpr( tmp );
             Emit( "%c = (Obj)RNamObj( %c );\n", rnam, sub );
+            if ( IS_TEMP_CVAR( sub ) )  FreeTemp( TEMP_CVAR( sub ) );
         }
 
         // if the subexpression is empty (cannot happen for records)
