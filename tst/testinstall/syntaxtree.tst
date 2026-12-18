@@ -259,6 +259,31 @@ rec(
   variadic := false )
 true
 
+# STAT_PROCCALL_SPLAT
+gap> testit(function(x) x(1, x...); end);
+rec(
+  nams := [ "x" ],
+  narg := 1,
+  nloc := 0,
+  stats := rec(
+      statements := [ rec(
+              args := [ rec(
+                      type := "EXPR_INT",
+                      value := 1 ), rec(
+                      op := rec(
+                          lvar := 1,
+                          type := "EXPR_REF_LVAR" ),
+                      type := "EXPR_SPLAT" ) ],
+              funcref := rec(
+                  lvar := 1,
+                  type := "EXPR_REF_LVAR" ),
+              type := "STAT_PROCCALL_SPLAT" ), rec(
+              type := "STAT_RETURN_VOID" ) ],
+      type := "STAT_SEQ_STAT2" ),
+  type := "EXPR_FUNC",
+  variadic := false )
+true
+
 # STAT_PROCCALL_OPTS
 gap> testit(function(x) x(1 : opt); end);
 rec(
@@ -2031,6 +2056,32 @@ rec(
   variadic := false )
 true
 
+# EXPR_FUNCCALL_SPLAT
+gap> testit(x -> x(1, x...));
+rec(
+  nams := [ "x" ],
+  narg := 1,
+  nloc := 0,
+  stats := rec(
+      statements := [ rec(
+              obj := rec(
+                  args := [ rec(
+                          type := "EXPR_INT",
+                          value := 1 ), rec(
+                          op := rec(
+                              lvar := 1,
+                              type := "EXPR_REF_LVAR" ),
+                          type := "EXPR_SPLAT" ) ],
+                  funcref := rec(
+                      lvar := 1,
+                      type := "EXPR_REF_LVAR" ),
+                  type := "EXPR_FUNCCALL_SPLAT" ),
+              type := "STAT_RETURN_OBJ" ) ],
+      type := "STAT_SEQ_STAT" ),
+  type := "EXPR_FUNC",
+  variadic := false )
+true
+
 # EXPR_FUNC
 gap> testit(function(x) local y, z; end);
 rec(
@@ -2738,6 +2789,71 @@ rec(
   type := "EXPR_FUNC",
   variadic := false )
 true
+
+# EXPR_LIST_SPLAT, EXPR_SPLAT
+gap> testit(x -> [1, x...,, 2]);
+rec(
+  nams := [ "x" ],
+  narg := 1,
+  nloc := 0,
+  stats := rec(
+      statements := [ rec(
+              obj := rec(
+                  list := [ rec(
+                          type := "EXPR_INT",
+                          value := 1 ), rec(
+                          op := rec(
+                              lvar := 1,
+                              type := "EXPR_REF_LVAR" ),
+                          type := "EXPR_SPLAT" ),, rec(
+                          type := "EXPR_INT",
+                          value := 2 ) ],
+                  type := "EXPR_LIST_SPLAT" ),
+              type := "STAT_RETURN_OBJ" ) ],
+      type := "STAT_SEQ_STAT" ),
+  type := "EXPR_FUNC",
+  variadic := false )
+true
+
+# EXPR_LIST_TILDE with EXPR_SPLAT
+gap> testit(x -> [x, ~[1]...]);
+rec(
+  nams := [ "x" ],
+  narg := 1,
+  nloc := 0,
+  stats := rec(
+      statements := [ rec(
+              obj := rec(
+                  list := [ rec(
+                          lvar := 1,
+                          type := "EXPR_REF_LVAR" ), rec(
+                          op := rec(
+                              list := rec(
+                                  type := "EXPR_TILDE" ),
+                              pos := rec(
+                                  type := "EXPR_INT",
+                                  value := 1 ),
+                              type := "EXPR_ELM_LIST" ),
+                          type := "EXPR_SPLAT" ) ],
+                  type := "EXPR_LIST_TILDE" ),
+              type := "STAT_RETURN_OBJ" ) ],
+      type := "STAT_SEQ_STAT" ),
+  type := "EXPR_FUNC",
+  variadic := false )
+true
+
+# EXPR_SPLAT outside of a list expression or function call
+gap> tree := SYNTAX_TREE(x -> [x...]);;
+gap> ret := tree.stats.statements[1];;
+gap> ret.obj := ret.obj.list[1];;
+gap> f := SYNTAX_TREE_CODE(tree);;
+gap> Print(f, "\n");
+function ( x )
+    return x...;
+end
+gap> f([1, 2]);
+Error, Splatting with '...' is only allowed in list expressions and function c\
+alls
 
 # EXPR_RANGE
 gap> testit(x -> [1..x]);

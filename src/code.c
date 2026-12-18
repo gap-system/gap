@@ -486,6 +486,20 @@ static Expr PopExpr(void)
     return expr;
 }
 
+// Is one of <nr> entries of the expression stack, the top one and every
+// <stride>-th one below it, an 'EXPR_SPLAT'?
+static BOOL HasSplatOnStack(CodeState * cs, UInt nr, UInt stride)
+{
+    const Expr * data = (const Expr *)CONST_PTR_BAG(CS(StackExpr)) + 1;
+    GAP_ASSERT(nr * stride <= CS(CountExpr));
+    for (UInt i = 0; i < nr; i++) {
+        Expr expr = data[CS(CountExpr) - 1 - i * stride];
+        if (TNUM_STAT_OR_EXPR(cs, expr) == EXPR_SPLAT)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 
 /****************************************************************************
 **
@@ -708,8 +722,17 @@ void CodeFuncCallEnd(CodeState * cs, UInt funccall, UInt options, UInt nr)
     Expr                opts = 0;       // record literal for the options
     Expr                wrapper;        // wrapper for calls with options
 
+    // get the options record if any
+    if (options)
+        opts = PopExpr();
+
     // allocate the function call
-    if ( funccall && nr <= 6 ) {
+    if (HasSplatOnStack(cs, nr, 1)) {
+        call = NewExpr(cs,
+                       funccall ? EXPR_FUNCCALL_SPLAT : STAT_PROCCALL_SPLAT,
+                       SIZE_NARG_CALL(nr));
+    }
+    else if ( funccall && nr <= 6 ) {
         call = NewExpr(cs, EXPR_FUNCCALL_0ARGS + nr, SIZE_NARG_CALL(nr));
     }
     else if ( funccall /* && 6 < nr */ ) {
@@ -721,10 +744,6 @@ void CodeFuncCallEnd(CodeState * cs, UInt funccall, UInt options, UInt nr)
     else /* if ( ! funccall && 6 < nr ) */ {
         call = NewExpr(cs, STAT_PROCCALL_XARGS, SIZE_NARG_CALL(nr));
     }
-
-    // get the options record if any
-    if (options)
-      opts = PopExpr();
 
     // enter the argument expressions
     for ( i = nr; 1 <= i; i-- ) {
@@ -1767,6 +1786,9 @@ void CodeListExprEnd(
     else if (top && tilde) {
         list = NewExpr(cs, EXPR_LIST_TILDE, INT_INTEXPR(pos) * sizeof(Expr));
     }
+    else if (HasSplatOnStack(cs, nr, 2)) {
+        list = NewExpr(cs, EXPR_LIST_SPLAT, INT_INTEXPR(pos) * sizeof(Expr));
+    }
     else {
         list = NewExpr(cs, EXPR_LIST, INT_INTEXPR(pos) * sizeof(Expr));
     }
@@ -1780,6 +1802,16 @@ void CodeListExprEnd(
 
     // push the list
     PushExpr( list );
+}
+
+
+/****************************************************************************
+**
+*F  CodeSplat()  . . . . . . . . . . . . . . . . . . . . . . . .  code 'x...'
+*/
+void CodeSplat(CodeState * cs)
+{
+    PushUnaryOp(cs, EXPR_SPLAT);
 }
 
 
