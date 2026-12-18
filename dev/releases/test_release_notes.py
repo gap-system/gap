@@ -476,15 +476,15 @@ def make_merged_pr(number, commit, labels=()):
 
 # PRs merged into master: "old" before v4.17dev, "early" before and "late"
 # after the branch point of stable-4.17
-EARLIER = {"old"}
+EARLIER = release_notes.Contents({"old"}, set())
 BRANCHED = {"early"}
 
 
-def selected(prs, version, branched):
+def selected(prs, version, branched, earlier=EARLIER):
     return [
         pr["number"]
         for pr in prs
-        if release_notes.in_release(pr, version, EARLIER, branched)
+        if release_notes.in_release(pr, version, earlier, branched)
     ]
 
 
@@ -515,15 +515,20 @@ def test_in_release_major_after_branching():
 
 
 def test_in_release_minor():
+    # v4.17.0 contains the master commits up to the branch point, and #4 as a
+    # cherry-pick; #2 was merged before v4.17.0, but backported after it
+    earlier = release_notes.Contents({"old", "early"}, {4})
     prs = [
+        make_merged_pr(5, "early", ["backport-to-4.17-DONE"]),
+        make_merged_pr(4, "late", ["backport-to-4.17-DONE"]),
         make_merged_pr(3, "late", ["backport-to-4.17"]),
         make_merged_pr(2, "late", ["backport-to-4.17-DONE"]),
         make_merged_pr(1, "early", ["backport-to-4.16-DONE"]),
     ]
-    assert selected(prs, "4.17.1", BRANCHED) == [2]
+    assert selected(prs, "4.17.1", None, earlier) == [2]
     assert [
         pr["number"]
-        for pr in release_notes.pending_backports(prs, "4.17.1", EARLIER, BRANCHED)
+        for pr in release_notes.pending_backports(prs, "4.17.1", earlier, None)
     ] == [3]
 
 
@@ -556,6 +561,18 @@ def test_listed_earlier():
     assert release_notes.listed_earlier(content, "4.16.1") == set()
 
 
+def test_tag_contents(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q", "-b", "master")
+    for name in ("Fix `Foo` (#1)", 'Revert "Fix `Foo` (#1)" (#2)', "No PR (#3) here"):
+        git("commit", "-q", "--allow-empty", "-m", name)
+    git("tag", "v4.17.0")
+    contents = release_notes.tag_contents("v4.17.0")
+    assert contents.numbers == {1, 2}
+    assert release_notes.rev_parse("HEAD") in contents.commits
+    assert len(contents.commits) == 3
+
+
 def test_main_major_after_branching(tmp_path, monkeypatch, capsys):
     path = write_changes(
         tmp_path,
@@ -585,10 +602,9 @@ def test_main_major_after_branching(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(release_notes, "repo_root", lambda: str(tmp_path))
     monkeypatch.setattr(release_notes, "get_tag_date", lambda tag: "2026-05-27")
     monkeypatch.setattr(release_notes, "branch_point", lambda major, minor: "bp")
+    monkeypatch.setattr(release_notes, "tag_contents", lambda tag: EARLIER)
     monkeypatch.setattr(
-        release_notes,
-        "rev_list",
-        lambda revs: {"v4.17dev": EARLIER, "v4.17dev..bp": BRANCHED}[revs],
+        release_notes, "rev_list", lambda revs: {"v4.17dev..bp": BRANCHED}[revs]
     )
     monkeypatch.setattr(release_notes, "get_pr_list", lambda query: queries[query])
     monkeypatch.setattr(release_notes, "package_updates", lambda out, version: None)

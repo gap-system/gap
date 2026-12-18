@@ -44,7 +44,9 @@ updates go above the generated list of packages:
 
 The release notes are composed from all those merged pull requests that belong
 to the release in question. For `4.13.1`, these are the pull requests labelled
-`backport-to-4.13-DONE` merged since `4.13.0`. For `4.13.0`, they are those
+`backport-to-4.13-DONE` that `4.13.0` does not contain yet, judged by the
+`(#123)` at the end of commit subjects, which cherry-picks keep. For `4.13.0`,
+they are those
 merged into `master` since the tag `v4.13dev`; once `stable-4.13` exists, only
 up to its branch point, plus those labelled `backport-to-4.13-DONE` (see
 [`README.md`](README.md)). Pull requests listed in `CHANGES.md` for an earlier

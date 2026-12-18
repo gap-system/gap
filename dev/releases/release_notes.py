@@ -50,7 +50,7 @@ import re
 import subprocess
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 import requests
 from utils import (
@@ -66,6 +66,8 @@ from utils import (
 # or "## GAP 4.13.1-beta1 (May 2024)"
 RELEASE_HEADING = re.compile(r"^## GAP (\d+)\.(\d+)\.(\d+)(-\S+)? ", re.MULTILINE)
 PR_LINK = re.compile(r"github\.com/gap-system/gap/pull/(\d+)")
+# end of the subject of a squash-merged PR, which cherry-picks keep
+PR_SUBJECT = re.compile(r"\(#(\d+)\)$")
 
 NOT_NEEDED = "release notes: not needed"
 USE_TITLE = "release notes: use title"
@@ -318,6 +320,33 @@ def rev_list(revs: str) -> Set[str]:
     return set(res.stdout.split())
 
 
+class Contents(NamedTuple):
+    """The commits reachable from a tag, and the PRs named in their subjects."""
+
+    commits: Set[str]
+    numbers: Set[int]
+
+    def has(self, pr: Dict[str, Any]) -> bool:
+        return merge_commit(pr) in self.commits or pr["number"] in self.numbers
+
+
+def tag_contents(tag: str) -> Contents:
+    res = subprocess.run(
+        ["git", "log", "--format=%H %s", tag],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    contents = Contents(set(), set())
+    for line in res.stdout.splitlines():
+        commit, _, subject = line.partition(" ")
+        contents.commits.add(commit)
+        m = PR_SUBJECT.search(subject.rstrip())
+        if m:
+            contents.numbers.add(int(m.group(1)))
+    return contents
+
+
 def branch_point(major: int, minor: int) -> Optional[str]:
     """Returns the commit on master from which `stable-X.Y` was branched, or
     None if there is no such branch yet. create_stable_branch.py commits "Start
@@ -388,15 +417,18 @@ def merge_commit(pr: Dict[str, Any]) -> Optional[str]:
 def in_release(
     pr: Dict[str, Any],
     version: str,
-    earlier: Set[str],
+    earlier: Contents,
     branched: Optional[Set[str]],
 ) -> bool:
     """Returns whether the master PR `pr` is part of `version`.
 
-    For X.Y.0, `earlier` holds the commits of tag vX.Ydev, and `branched` those
-    from there up to the branch point of stable-X.Y, or is None if there is no
-    such branch yet. A minor release X.Y.Z ignores both: the query bounds its
-    PRs by date."""
+    `earlier` is the contents of the tag the release period starts at: vX.Ydev
+    for X.Y.0, vX.Y.(Z-1) for X.Y.Z. For X.Y.0, `branched` holds the commits
+    from vX.Ydev up to the branch point of stable-X.Y, or is None if there is
+    no such branch yet."""
+
+    if earlier.has(pr):
+        return False
 
     major, minor, patchlevel = parse_version(version)
     done = f"backport-to-{major}.{minor}-DONE"
@@ -406,16 +438,13 @@ def in_release(
     # listed in the notes of an X.(Y-1).Z release already
     if has_label(pr, f"backport-to-{major}.{minor - 1}-DONE"):
         return False
-    commit = merge_commit(pr)
-    if commit in earlier:
-        return False
-    return branched is None or commit in branched or has_label(pr, done)
+    return branched is None or merge_commit(pr) in branched or has_label(pr, done)
 
 
 def pending_backports(
     prs: List[Dict[str, Any]],
     version: str,
-    earlier: Set[str],
+    earlier: Contents,
     branched: Optional[Set[str]],
 ) -> List[Dict[str, Any]]:
     """Returns the PRs labelled for backporting to stable-X.Y which are not
@@ -764,27 +793,29 @@ def main(new_version: str) -> None:
     verify_command_available("git")
     verify_command_available("gh")
     major, minor, patchlevel = parse_version(new_version)
-    earlier: Set[str] = set()
     branched: Optional[Set[str]] = None
     if patchlevel == 0:
         # "major" GAP release which changes just the minor version: the PRs
         # merged into master since vX.Ydev, up to the branch point of
         # stable-X.Y if it exists, plus those backported to it
         basetag = f"v{major}.{minor}dev"
-        earlier = rev_list(basetag)
         branch = branch_point(major, minor)
         if branch:
             print(f"stable-{major}.{minor} was branched at {branch}")
             branched = rev_list(f"{basetag}..{branch}")
+        startdate = get_tag_date(basetag)
+        print("Base tag was created ", startdate)
+        query = f"merged:>={startdate}"
     else:
         # "minor" GAP release which changes just the patchlevel: the PRs
-        # backported to stable-X.Y since X.Y.(Z-1)
+        # backported to stable-X.Y since X.Y.(Z-1), whenever they were merged
         basetag = f"v{major}.{minor}.{patchlevel - 1}"
+        if not is_existing_tag(basetag):
+            error(f"tag '{basetag}' does not exist")
+        query = f'label:"backport-to-{major}.{minor}-DONE"'
 
     print("Base tag is", basetag)
-
-    startdate = get_tag_date(basetag)
-    print("Base tag was created ", startdate)
+    earlier = tag_contents(basetag)
 
     # PRs backported to an earlier stable branch, even those whose
     # backport-to-X.Y-DONE label has since been deleted
@@ -795,7 +826,7 @@ def main(new_version: str) -> None:
     print("Downloading PR lists")
     prs = [
         pr
-        for pr in get_pr_list(f"merged:>={startdate}")
+        for pr in get_pr_list(query)
         if not is_dependabot_pr(pr)
         and pr["number"] not in listed
         and in_release(pr, new_version, earlier, branched)
