@@ -2842,6 +2842,19 @@ rec(
   variadic := false )
 true
 
+# EXPR_SPLAT outside of a list expression or function call
+gap> tree := SYNTAX_TREE(x -> [x...]);;
+gap> ret := tree.stats.statements[1];;
+gap> ret.obj := ret.obj.list[1];;
+gap> f := SYNTAX_TREE_CODE(tree);;
+gap> Print(f, "\n");
+function ( x )
+    return x...;
+end
+gap> f([1, 2]);
+Error, Splatting with '...' is only allowed in list expressions and function c\
+alls
+
 # EXPR_RANGE
 gap> testit(x -> [1..x]);
 rec(
