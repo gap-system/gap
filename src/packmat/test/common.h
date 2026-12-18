@@ -309,11 +309,24 @@ ref_hash(uint32_t nrows, uint32_t ncols, const uint64_t * w, size_t k)
     return hash_mix(h ^ S[2], S[3]);
 }
 
+// Polls of the copy of an nr x nc matrix that packmat_rank,
+// packmat_determinant and packmat_inverse take for the kinds without their
+// own elimination code (all but PK and GF3): one per 2^16 words, on a
+// count of their own
+inline unsigned copy_polls(const packmat_field * f, uint32_t nr, uint32_t nc)
+{
+    return (unsigned)(packmat_matrix_words(f, nr, nc) >> 16);
+}
+
 // Defined in test_ops.cc
 void test_ops();
 
 // Defined in test_echelon.cc
 void test_echelon();
+void test_copy_swap_polls(const packmat_field * f,
+                          uint32_t              nr,
+                          uint32_t              ni,
+                          unsigned              min_swaps);
 
 // Defined in test_lanes.cc
 void test_lanes();

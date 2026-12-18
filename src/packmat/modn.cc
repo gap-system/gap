@@ -1504,8 +1504,13 @@ struct Wide {
                 return PACKMAT_INTERRUPTED;
         }
         const Ops & op = ops(m.f);
-        for (uint32_t k = n; k-- > 0;)
+        for (uint32_t k = n; k-- > 0;) {
+            if (perm[k] == k)
+                continue;
             op.swap_cols(m, k, perm[k]);
+            if (tick(n))
+                return PACKMAT_INTERRUPTED;
+        }
         return PACKMAT_OK;
     }
 };

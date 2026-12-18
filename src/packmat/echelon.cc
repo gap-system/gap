@@ -209,8 +209,14 @@ row_invert(packmat_mat m, uint32_t * perm, packmat_poll poll, void * data)
                 return PACKMAT_INTERRUPTED;
         }
     }
-    for (uint32_t k = n; k-- > 0;)
+    // a swap moves a cell of each plane in every row
+    for (uint32_t k = n; k-- > 0;) {
+        if (perm[k] == k)
+            continue;
         op.swap_cols(m, k, perm[k]);
+        if (p.tick((uint64_t)n * f.degree))
+            return PACKMAT_INTERRUPTED;
+    }
     return PACKMAT_OK;
 }
 
@@ -232,14 +238,19 @@ matrix_bytes(const packmat_field * f, uint32_t nrows, uint32_t ncols)
     return (size_t)field_words(f, nrows, ncols) * sizeof(uint64_t);
 }
 
-// A copy of a at the start of scratch, which has matrix_bytes of a
-static packmat_mat copy_to_scratch(packmat_mat a, void * scratch)
+// A copy of a at the start of scratch, which has matrix_bytes of a; false
+// if the caller must stop
+static bool copy_to_scratch(packmat_mat   a,
+                            void *        scratch,
+                            packmat_mat & s,
+                            packmat_poll  poll,
+                            void *        data)
 {
-    const packmat_mat s = packmat_mat_view(
-        a.f, static_cast<uint64_t *>(scratch), a.nrows, a.ncols);
+    s = packmat_mat_view(a.f, static_cast<uint64_t *>(scratch), a.nrows,
+                         a.ncols);
     PACKMAT_ASSERT(disjoint(s, a));
-    packmat_copy(s, a);
-    return s;
+    Poll p(poll, data);
+    return !copy_polled(s.w, a.w, num_words(a), p);
 }
 
 // The scratch after the first `bytes` bytes, a multiple of 8
@@ -300,8 +311,11 @@ int packmat_rank(packmat_mat  a,
     if (op.whole)
         return op.whole->rank(a, rank, scratch, poll, data);
     const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
-    return op.echelon(copy_to_scratch(a, scratch), 0, ECHELON_STOP_ANYWHERE,
-                      0, rank, 0, after(scratch, bytes), poll, data);
+    packmat_mat  s;
+    if (!copy_to_scratch(a, scratch, s, poll, data))
+        return PACKMAT_INTERRUPTED;
+    return op.echelon(s, 0, ECHELON_STOP_ANYWHERE, 0, rank, 0,
+                      after(scratch, bytes), poll, data);
 }
 
 size_t packmat_determinant_scratch(const packmat_field * f, uint32_t n)
@@ -323,9 +337,12 @@ int packmat_determinant(packmat_mat  a,
     if (op.whole)
         return op.whole->determinant(a, det, scratch, poll, data);
     const size_t bytes = matrix_bytes(a.f, a.nrows, a.ncols);
-    const int    res = op.echelon(copy_to_scratch(a, scratch), 0,
-                                  ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE,
-                                  0, 0, det, after(scratch, bytes), poll, data);
+    packmat_mat  s;
+    if (!copy_to_scratch(a, scratch, s, poll, data))
+        return PACKMAT_INTERRUPTED;
+    const int res =
+        op.echelon(s, 0, ECHELON_STOP_SINGULAR | ECHELON_STOP_ANYWHERE, 0, 0,
+                   det, after(scratch, bytes), poll, data);
     if (res != PACKMAT_SINGULAR)
         return res;
     *det = 0;
@@ -351,7 +368,9 @@ int packmat_inverse(packmat_mat  dst,
     const Ops & op = ops(a.f);
     if (op.whole)
         return op.whole->inverse(dst, a, scratch, poll, data);
-    packmat_copy(dst, a);
+    Poll p(poll, data);
+    if (copy_polled(dst.w, a.w, num_words(a), p))
+        return PACKMAT_INTERRUPTED;
     return op.invert(dst, static_cast<uint32_t *>(scratch),
                      after(scratch, perm_bytes(a.nrows)), poll, data);
 }

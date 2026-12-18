@@ -4721,24 +4721,37 @@ int ext_unswap_columns(packmat_mat      m,
     const packmat_field * pf = ext_plane(m.f);
     const Ops &           op = ops(m.f);
     if ((uint64_t)moved * 16 >= (uint64_t)n * pf->bits) {
-        const Ops &       pop = ops(pf);
-        const Planes      M(m);
-        const packmat_mat s =
-            packmat_mat_view(pf, static_cast<uint64_t *>(scratch), n, n);
-        for (uint32_t j = 0; j < M.e; j++) {
-            pop.transpose(s, M[j]);
-            if (pl.tick(M.words))
-                return PACKMAT_INTERRUPTED;
-            for (uint32_t k = n; k-- > 0;)
-                if (perm[k] != k) {
-                    pop.swap_rows(s, k, perm[k]);
-                    if (pl.tick(M.words / n))
-                        return PACKMAT_INTERRUPTED;
-                }
-            pop.transpose(M[j], s);
-            if (pl.tick(M.words))
-                return PACKMAT_INTERRUPTED;
-        }
+        // by blocks of h rows of a plane, about POLL_WORK words each, so
+        // that every transposition ticks
+        const Ops &    pop = ops(pf);
+        const Planes   M(m);
+        const uint64_t rw = field_words(pf, 1, n);
+        uint32_t       R = n;
+        if (layout_rpw(pf->cpw, n) == 1 && POLL_WORK / rw < n)
+            R = POLL_WORK / rw > 0 ? (uint32_t)(POLL_WORK / rw) : 1;
+        for (uint32_t j = 0; j < M.e; j++)
+            for (uint32_t r0 = 0; r0 < n; r0 += R) {
+                const uint32_t    h = n - r0 < R ? n - r0 : R;
+                const packmat_mat b =
+                    R == n ? M[j]
+                           : packmat_mat_view(pf, M[j].w + r0 * rw, h, n);
+                const packmat_mat s = packmat_mat_view(
+                    pf, static_cast<uint64_t *>(scratch), n, h);
+                const uint64_t bw = field_words(pf, h, n),
+                               sw = (field_words(pf, n, h) + n - 1) / n;
+                pop.transpose(s, b);
+                if (pl.tick(bw))
+                    return PACKMAT_INTERRUPTED;
+                for (uint32_t k = n; k-- > 0;)
+                    if (perm[k] != k) {
+                        pop.swap_rows(s, k, perm[k]);
+                        if (pl.tick(sw))
+                            return PACKMAT_INTERRUPTED;
+                    }
+                pop.transpose(b, s);
+                if (pl.tick(bw))
+                    return PACKMAT_INTERRUPTED;
+            }
         return PACKMAT_OK;
     }
     // a column swap touches a cell of each plane in every row

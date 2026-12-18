@@ -533,6 +533,23 @@ struct Poll {
     }
 };
 
+// d = a, `words` words, ticked by POLL_WORK at a time. True if the caller
+// must stop; then the words not copied are zero, so that d holds valid
+// cells.
+inline bool
+copy_polled(uint64_t * d, const uint64_t * a, size_t words, Poll & p)
+{
+    for (size_t k = 0; k < words; k += POLL_WORK) {
+        const size_t c = words - k < POLL_WORK ? words - k : POLL_WORK;
+        memcpy(d + k, a + k, c * sizeof(uint64_t));
+        if (p.tick(c)) {
+            memset(d + k + c, 0, (words - k - c) * sizeof(uint64_t));
+            return true;
+        }
+    }
+    return false;
+}
+
 /****************************************************************************
 **
 **  Passes over whole words, d[k] = op(a[k], ...) for k < words, from the

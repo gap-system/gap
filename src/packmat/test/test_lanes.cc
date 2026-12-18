@@ -662,7 +662,8 @@ void identity_rank_polls(const packmat_field * f,
     uint32_t rank = ~0u;
     CHECK(packmat_rank(load(f, a, A), &rank, s.data(), count_poll, &p) ==
           PACKMAT_OK);
-    CHECK(rank == nc && p.calls == polls_of(ticks) && p.calls > 0);
+    CHECK(rank == nc && p.calls == copy_polls(f, nr, nc) + polls_of(ticks) &&
+          p.calls > 0);
 }
 
 void test_elim_polls()
@@ -690,7 +691,8 @@ void test_elim_polls()
         uint32_t         rank = ~0u;
         CHECK(packmat_rank(load(f, a, ref::Mat(n, n)), &rank, s.data(),
                            count_poll, &p) == PACKMAT_OK);
-        CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls > 0);
+        CHECK(rank == 0 && p.calls == copy_polls(f, n, n) + polls_of(ticks) &&
+              p.calls > 0);
 
         // the identity; tall with the identity on top, where the bulk
         // dominates; with the identity at the bottom, where the searches
@@ -716,7 +718,8 @@ void test_elim_polls()
                               load(f, a, ref::identity(n, n)), s.data(),
                               count_poll, &p) == PACKMAT_OK);
         CHECK(holds(f, d, ref::identity(n, n)) &&
-              p.calls == polls_of(ticks) && p.calls > 0);
+              p.calls == copy_polls(f, n, n) + polls_of(ticks) &&
+              p.calls > 0);
 
         // ones in column 0, reduced with a transformation: pivot 0 reads
         // row 0, column 1 every other row, which ends the block; the

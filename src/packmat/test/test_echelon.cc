@@ -1077,6 +1077,10 @@ void test_gf2_poll_counts()
     uint32_t rank = ~0u;
     uint64_t det = ~0ull;
     vector<uint64_t> ticks;
+    // the copy of rank, determinant and inverse: a poll per 2^16 words, on
+    // a count of its own
+    const unsigned cp = (unsigned)(words(f, n, n) >> 16);
+    CHECK(cp == 3);
 
     // zero: one search of n rows per window of 64 columns; the
     // determinant stops after the first
@@ -1084,11 +1088,11 @@ void test_gf2_poll_counts()
     packmat_zero(z);
     CHECK(packmat_rank(z, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
     ticks.assign((size_t)sw * n, 1);
-    CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls == 3);
+    CHECK(rank == 0 && p.calls == cp + polls_of(ticks) && p.calls == 6);
     p.calls = 0;
     CHECK(packmat_determinant(z, &det, s.data(), count_poll, &p) ==
           PACKMAT_OK);
-    CHECK(det == 0 && p.calls == 0);
+    CHECK(det == 0 && p.calls == cp);
 
     // identity: block r finds pivot j in the first window it reads, reduced
     // by j pivots, and then reads those of the rows below for its tables,
@@ -1104,7 +1108,7 @@ void test_gf2_poll_counts()
     }
     p.calls = 0;
     CHECK(packmat_rank(id, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
-    CHECK(rank == n && p.calls == polls_of(ticks) && p.calls == 3);
+    CHECK(rank == n && p.calls == cp + polls_of(ticks) && p.calls == 6);
     ticks.clear();
     for (uint32_t r = 0; r < n; r += block) {
         const uint32_t kb = n - r < block ? n - r : block;
@@ -1115,8 +1119,8 @@ void test_gf2_poll_counts()
     p.calls = 0;
     CHECK(packmat_inverse(d.view(f, n, n), id, s.data(), count_poll, &p) ==
           PACKMAT_OK);
-    CHECK(holds(f, d, ref::identity(n, n)) && p.calls == polls_of(ticks) &&
-          p.calls == 6);
+    CHECK(holds(f, d, ref::identity(n, n)) &&
+          p.calls == cp + polls_of(ticks) && p.calls == 9);
 
     // ones in column 0, reduced: the first pivot, the search for one in
     // column 1 over n - 1 rows, one window that needs the table; then per
@@ -1176,7 +1180,7 @@ void test_gf2_poll_counts()
     CHECK(packmat_inverse(d.view(f, n, n), sw2, s.data(), count_poll, &p) ==
           PACKMAT_OK);
     CHECK(packmat_equal(d.view(f, n, n), sw2));
-    CHECK(p.calls == polls_of(ticks) && p.calls == 18);
+    CHECK(p.calls == cp + polls_of(ticks) && p.calls == 21);
 
     // columns 2j and 2j + 1 equal e_j, for 1000 x 1000: a block per pivot
     // row j, which reads its own window, those of the rows below for the
@@ -1239,7 +1243,8 @@ void test_gf2_poll_literals()
         fixed_input(a.view(f, 3000, 8000), 200, 1);
         CHECK(packmat_rank(a.view(f, 3000, 8000), &rank, s.data(), count_poll,
                            &p) == PACKMAT_OK);
-        CHECK(rank == 200 && p.calls == 29);
+        // 5 of them in the copy of 375,000 words
+        CHECK(rank == 200 && p.calls == 34);
     }
 
     // the reversed identity of 4000: a swap per pivot
@@ -1294,7 +1299,8 @@ void test_gf2_poll_literals()
             }
         p.calls = 0;
         CHECK(packmat_rank(v, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
-        CHECK(rank == 100 && p.calls == 131);
+        // 3 of them in the copy of 252,000 words
+        CHECK(rank == 100 && p.calls == 134);
     }
 
     // a staircase of 4000 x 4000: row i leads in the i-th column that is
@@ -1325,7 +1331,8 @@ void test_gf2_poll_literals()
         }
         p.calls = 0;
         CHECK(packmat_rank(v, &rank, s.data(), count_poll, &p) == PACKMAT_OK);
-        CHECK(rank == 3500 && p.calls == 239);
+        // 3 of them in the copy
+        CHECK(rank == 3500 && p.calls == 242);
     }
 
     // the identity of 4000 with a last row of ones, and a transformation of
@@ -1543,6 +1550,14 @@ struct PollCount {
         polls += (unsigned)(work >> 16);
         work &= 0xffff;
     }
+
+    // a copy of w words, ticked by 2^16 words
+    void copy(uint64_t w)
+    {
+        for (; w > (1u << 16); w -= 1u << 16)
+            tick(1u << 16);
+        tick(w);
+    }
 };
 
 // Pivot rows per table of the PK elimination, by the rows to update
@@ -1586,7 +1601,7 @@ unsigned diag_rank_polls(const ElimKind & K, uint32_t nr, uint32_t nc)
     const uint64_t p = K.p;
     const uint64_t s = K.unit * ((nc + K.cpw - 1) / K.cpw);
     PollCount      q = { 0, 0 };
-    q.tick(nr * s);
+    q.copy(nr * s);
     if (s <= K.narrow_words && nr < K.narrow_rows) {
         for (uint32_t c = 0; c < nc; c++) {
             const uint64_t lo = K.unit * (c / K.cpw);
@@ -1787,9 +1802,9 @@ void test_gf3_poll_literals()
         { ECHELON, 200, 300, 0, 3, false },
         { ECHELON, 300, 200, 150, 3, false },
         { RANK, 70000, 20, 0, 8, false },
-        { RANK, 33000, 65, 0, 35, false },
+        { RANK, 33000, 65, 0, 36, false },
         { RANK, 2200000, 1, 0, 3, false },
-        { DETERMINANT, 1500, 1500, 0, 159, false },
+        { DETERMINANT, 1500, 1500, 0, 160, false },
     };
     Field                 F(PACKMAT_GF3, 3, 0);
     const packmat_field * f = F.f;
@@ -1884,6 +1899,154 @@ void test_gf3_sparse_polls()
     }
 }
 
+/****************************************************************************
+**
+**  Polls of copies and column swaps. A copy of W words polls about W / 2^16
+**  times, and so do the inverse's column swaps by the cells they move.
+**  The inputs make the phases visible to the poll callback: the rank of
+**  the identity changes no row of its working copy, so a poll that sees
+**  less than the whole copy there comes from the copy; the inverse of the
+**  involution J that swaps columns 2j and 2j + 1 copies J, eliminates it to
+**  the identity and swaps the columns back to J; the elimination only adds
+**  diagonal pairs, so a poll that sees fewer than an earlier one comes from
+**  the swaps.
+*/
+
+namespace {
+
+struct Watch {
+    packmat_mat      m;         // the copy's target
+    const uint64_t * src;       // the copy's source, of m's layout
+    vector<uint64_t> before;    // the target before the call
+    bool             pairs;     // watch the inverse of J
+    unsigned         calls, stop;
+    bool             copied;    // a poll saw more than a partial copy
+    uint32_t         most;      // most diagonal pairs a poll saw
+    vector<unsigned> copy_polls, swap_polls;
+
+    Watch(packmat_mat t, const uint64_t * a, bool p)
+        : m(t), src(a),
+          before(t.w, t.w + packmat_matrix_words(t.f, t.nrows, t.ncols)),
+          pairs(p), calls(0), stop(0), copied(false), most(0)
+    {
+    }
+};
+
+// Pairs 2j, 2j + 1 of m with ones at both diagonal places
+uint32_t diagonal_pairs(packmat_mat m)
+{
+    uint32_t c = 0;
+    for (uint32_t i = 0; i + 1 < m.nrows; i += 2)
+        c += packmat_mat_get(m, i, i) == 1 &&
+             packmat_mat_get(m, i + 1, i + 1) == 1;
+    return c;
+}
+
+// A poll is in the copy while the target is a prefix of the source and
+// its old content
+int watch_poll(void * data)
+{
+    Watch * w = static_cast<Watch *>(data);
+    w->calls++;
+    if (!w->copied) {
+        const size_t W = w->before.size();
+        size_t       k = 0;
+        while (k < W && w->m.w[k] == w->src[k])
+            k++;
+        if (k < W && memcmp(w->m.w + k, &w->before[k],
+                            (W - k) * sizeof(uint64_t)) == 0)
+            w->copy_polls.push_back(w->calls);
+        else
+            w->copied = true;
+    }
+    if (w->pairs && w->copied) {
+        const uint32_t d = diagonal_pairs(w->m);
+        if (d < w->most)
+            w->swap_polls.push_back(w->calls);
+        if (d > w->most)
+            w->most = d;
+    }
+    return w->stop && w->calls >= w->stop;
+}
+
+}    // namespace
+
+void test_copy_swap_polls(const packmat_field * f,
+                          uint32_t              nr,
+                          uint32_t              ni,
+                          unsigned              min_swaps)
+{
+    snprintf(where, sizeof(where),
+             "copy and swap polls: kind %u, n = %llu, rank %u, inverse %u",
+             f->kind, (unsigned long long)f->n, nr, ni);
+
+    // rank of the identity: the copy is the scratch's first words
+    {
+        const size_t      W = words(f, nr, nr);
+        Buf               a(W);
+        const packmat_mat va = a.view(f, nr, nr);
+        packmat_identity(va);
+        Scratch s(packmat_rank_scratch(f, nr, nr));
+        Watch   w(
+            packmat_mat_view(f, static_cast<uint64_t *>(s.data()), nr, nr),
+            a.data(), false);
+        uint32_t rank = 0;
+        CHECK(packmat_rank(va, &rank, s.data(), watch_poll, &w) ==
+              PACKMAT_OK);
+        CHECK(rank == nr && s.ok() && w.copied);
+        if (w.copy_polls.size() + 1 < W >> 16)
+            fprintf(stderr, "%s: rank: %u polls in the copy of %u words\n",
+                    where, (unsigned)w.copy_polls.size(), (unsigned)W);
+        CHECK(w.copy_polls.size() + 1 >= W >> 16);
+        for (unsigned k : w.copy_polls) {
+            Watch q(w.m, a.data(), false);
+            q.stop = k;
+            q.copied = true;
+            CHECK(packmat_rank(va, &rank, s.data(), watch_poll, &q) ==
+                  PACKMAT_INTERRUPTED);
+            CHECK(q.calls == k && s.ok());
+        }
+    }
+
+    // inverse of J: the copy into dst, then the column swaps of ni / 2
+    // pairs
+    {
+        const size_t      W = words(f, ni, ni);
+        Buf               a(W), d(W);
+        const packmat_mat va = a.view(f, ni, ni), vd = d.view(f, ni, ni);
+        packmat_zero(va);
+        for (uint32_t j = 0; j + 1 < ni; j += 2) {
+            packmat_mat_set(va, j, j + 1, 1);
+            packmat_mat_set(va, j + 1, j, 1);
+        }
+        Scratch s(packmat_inverse_scratch(f, ni));
+        Watch   w(vd, a.data(), true);
+        CHECK(packmat_inverse(vd, va, s.data(), watch_poll, &w) ==
+              PACKMAT_OK);
+        CHECK(packmat_equal(vd, va) && s.ok() && d.guards_ok());
+        if (w.copy_polls.size() + 1 < W >> 16 ||
+            w.swap_polls.size() < min_swaps)
+            fprintf(stderr,
+                    "%s: inverse: %u polls in the copy of %u words, %u in "
+                    "the swaps (expected %u)\n",
+                    where, (unsigned)w.copy_polls.size(), (unsigned)W,
+                    (unsigned)w.swap_polls.size(), min_swaps);
+        CHECK(w.copy_polls.size() + 1 >= W >> 16);
+        CHECK(w.swap_polls.size() >= min_swaps);
+        vector<unsigned> stops = w.copy_polls;
+        stops.insert(stops.end(), w.swap_polls.begin(), w.swap_polls.end());
+        for (unsigned k : stops) {
+            Watch q(vd, a.data(), false);
+            q.stop = k;
+            q.copied = true;
+            CHECK(packmat_inverse(vd, va, s.data(), watch_poll, &q) ==
+                  PACKMAT_INTERRUPTED);
+            CHECK(q.calls == k && s.ok() && d.guards_ok());
+            CHECK(packmat_check_invariants(vd));
+        }
+    }
+}
+
 void test_echelon()
 {
     test_prime_flag();
@@ -1893,6 +2056,24 @@ void test_echelon()
     test_gf3_poll_literals();
     test_scratch_bounds();
     test_scratch_wrap();
+
+    // rank on a copy of 2^18 words; the inverse at 800 swaps 400 columns of
+    // 800 cells, GF2's at 2048 words of rows between two transpositions
+    const KindModulus poll_kinds[] = {
+        { PACKMAT_GF2, 2 },     { PACKMAT_M8, 7 },     { PACKMAT_M16, 257 },
+        { PACKMAT_M32, 65537 }, { PACKMAT_M64, 1009 }, { PACKMAT_PK, 5 },
+        { PACKMAT_GF3, 3 },
+    };
+    for (const KindModulus & q : poll_kinds) {
+        Field    F(q.kind, q.n, q.n <= 65536);
+        uint32_t nr = 64;
+        while (packmat_matrix_words(F.f, nr, nr) < (1u << 18))
+            nr += 64;
+        if (q.kind == PACKMAT_GF2)
+            test_copy_swap_polls(F.f, nr, 2048, 1);
+        else
+            test_copy_swap_polls(F.f, nr, 800, 3);
+    }
 
     // GF2: rows per word change at ncols 21/22 and 32/33
     const uint32_t gf2_rows[] = { 0, 1, 2, 3, 4, 22, 33, 64, 65, 129 };

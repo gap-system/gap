@@ -1887,30 +1887,49 @@ void test_block_anywhere_t()
         [&]() { return packmat_check_invariants(t.v) && se.ok(); }, 30);
 }
 
-// The inverse's column swaps alone, 2048 x 2048: over GF(4) by transposed
-// planes, each transpose 2^16 words and so a poll of its own; over GF(121)
-// one column at a time. Every stop; the swaps of perm[k] >= k in reverse
-// order.
+// The inverse's column swaps alone: over GF(4) at 2048 by transposed
+// planes of 2^16 words, over GF(121) at 2048 one column at a time, and by
+// transposed blocks of rows of about 2^16 words over GF(121) at 1024 and
+// GF(9) at 1600 (each plane twice their words), with a perm that moves
+// every tenth column or more than half. Every stop, at least one poll per
+// 2^16 words; the swaps of perm[k] >= k in reverse order.
 void test_unswap_columns()
 {
-    const uint32_t n = 2048;
-    for (size_t k : { (size_t)0, (size_t)7 }) {
-        const ExtCtx X(FIELDS[k]);
-        snprintf(where, sizeof(where), "EXT unswap columns GF(%u^%u)", X.R.p,
-                 X.R.e);
+    const struct {
+        size_t   field;
+        uint32_t n, keep;    // keep column i with probability keep / 10
+    } cases[] = {
+        { 0, 2048, 9 }, { 7, 2048, 9 }, { 7, 1024, 4 }, { 2, 1600, 4 }
+    };
+    for (const auto & c : cases) {
+        const uint32_t n = c.n;
+        const ExtCtx   X(FIELDS[c.field]);
+        snprintf(where, sizeof(where), "EXT unswap columns GF(%u^%u), %u",
+                 X.R.p, X.R.e, n);
         vector<uint32_t> perm(n);
-        for (uint32_t i = 0; i < n; i++)
-            perm[i] = rnd() % 10 ? i : i + (uint32_t)(rnd() % (n - i));
+        uint32_t         moved = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            perm[i] =
+                rnd() % 10 < c.keep ? i : i + (uint32_t)(rnd() % (n - i));
+            moved += perm[i] != i;
+        }
         ref::Mat A = rmat(X.R, n, n), W = A;
-        for (uint32_t c = n; c-- > 0;)
-            for (uint32_t i = 0; c != perm[c] && i < n; i++) {
-                const uint64_t x = W.at(i, c);
-                W.at(i, c) = W.at(i, perm[c]);
-                W.at(i, perm[c]) = x;
+        for (uint32_t k = n; k-- > 0;)
+            for (uint32_t i = 0; k != perm[k] && i < n; i++) {
+                const uint64_t x = W.at(i, k);
+                W.at(i, k) = W.at(i, perm[k]);
+                W.at(i, perm[k]) = x;
             }
         const Obj a(X, A);
         Obj       m(X, n, n);
-        Scratch   sc(packmat_matrix_words(packmat::ext_plane(X.f), n, n) * 8);
+        const packmat_field * pf = packmat::ext_plane(X.f);
+        const uint64_t        pw = packmat_matrix_words(pf, n, n);
+        Scratch               sc(pw * 8);
+        // as ext_unswap_columns chooses the route
+        const bool transposed =
+            (uint64_t)moved * 16 >= (uint64_t)n * pf->bits;
+        const uint64_t work =
+            transposed ? 2 * X.R.e * pw : (uint64_t)moved * X.R.e * n;
         stops(
             "unswap",
             [&](Poller * p) {
@@ -1919,7 +1938,8 @@ void test_unswap_columns()
                 return packmat::ext_unswap_columns(m.v, &perm[0], sc.data(),
                                                    pl);
             },
-            [&]() { return packmat_check_invariants(m.v) && sc.ok(); }, 4);
+            [&]() { return packmat_check_invariants(m.v) && sc.ok(); },
+            (unsigned)(work >> 16));
         CHECK(m.holds(X, W));
     }
 }
@@ -2109,6 +2129,17 @@ void test_ext()
     test_block_wrap();
     test_block_anywhere_t();
     test_unswap_columns();
+    // the copies of rank (2^18 words) and inverse, the inverse's swaps
+    for (const auto & c :
+         { std::make_pair((size_t)0, 2048u), std::make_pair((size_t)2, 1600u),
+           std::make_pair((size_t)4, 1600u),
+           std::make_pair((size_t)7, 800u) }) {
+        const ExtCtx X(FIELDS[c.first]);
+        uint32_t     nr = 64;
+        while (packmat_matrix_words(X.f, nr, nr) < (1u << 18))
+            nr += 64;
+        test_copy_swap_polls(X.f, nr, c.second, 3);
+    }
     test_kron_polls();
     test_zero_polls();
     test_product_polls();

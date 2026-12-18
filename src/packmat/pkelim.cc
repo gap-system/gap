@@ -170,17 +170,20 @@ struct PkSeams {
     }
 
     // Rows of a word or more of a, at d with s = row_words(a.ncols) words
-    // each; ticks the words, true if the caller must stop
+    // each; ticks the words by POLL_WORK, true if the caller must stop
     static bool copy_rows(Rows d, packmat_mat a, Poll & p)
     {
-        if (layout_rpw(CPW, a.ncols) > 1) {
-            for (uint32_t i = 0; i < a.nrows; i++)
+        if (layout_rpw(CPW, a.ncols) == 1)
+            return copy_polled(d.w, a.w, (size_t)a.nrows * d.s, p);
+        for (uint32_t i0 = 0; i0 < a.nrows; i0 += POLL_WORK) {
+            const uint32_t i1 =
+                a.nrows - i0 < POLL_WORK ? a.nrows : i0 + (uint32_t)POLL_WORK;
+            for (uint32_t i = i0; i < i1; i++)
                 d.w[i] = Pk::shared_row(a, i);
+            if (p.tick(i1 - i0))
+                return true;
         }
-        else if (a.nrows > 0 && d.s > 0) {
-            memcpy(d.w, a.w, (size_t)a.nrows * d.s * sizeof(uint64_t));
-        }
-        return p.tick((uint64_t)a.nrows * d.s);
+        return false;
     }
 
     // The inverse of copy_rows; dst is zero if its rows share words
@@ -379,19 +382,22 @@ struct Gf3Seams {
     static bool copy_rows(Rows d, packmat_mat a, Poll & p)
     {
         const uint32_t nc = a.ncols, r = layout_rpw(CPW, nc);
-        if (r > 1) {
-            const uint64_t mask = bit_range(0, nc);
-            for (uint32_t i = 0; i < a.nrows; i++) {
+        if (r == 1)
+            return copy_polled(d.w, a.w, (size_t)a.nrows * d.s, p);
+        const uint64_t mask = bit_range(0, nc);
+        const uint32_t step = (uint32_t)(POLL_WORK / 2);
+        for (uint32_t i0 = 0; i0 < a.nrows; i0 += step) {
+            const uint32_t i1 = a.nrows - i0 < step ? a.nrows : i0 + step;
+            for (uint32_t i = i0; i < i1; i++) {
                 const uint64_t * u = a.w + 2 * (size_t)(i / r);
                 const unsigned   sh = i % r * nc;
                 d.w[2 * (size_t)i] = (u[0] >> sh) & mask;
                 d.w[2 * (size_t)i + 1] = (u[1] >> sh) & mask;
             }
+            if (p.tick(2 * (uint64_t)(i1 - i0)))
+                return true;
         }
-        else if (a.nrows > 0 && d.s > 0) {
-            memcpy(d.w, a.w, (size_t)a.nrows * d.s * sizeof(uint64_t));
-        }
-        return p.tick((uint64_t)a.nrows * d.s);
+        return false;
     }
 
     static void store_rows(packmat_mat dst, Rows s)
@@ -1174,9 +1180,10 @@ ELIM_NOINLINE int narrow_invert(
     return NarrowW<K, NARROW_WORDS>::invert(f, m, n, perm, p);
 }
 
-// Column swaps of the inverse, in reverse order, on rows of s words
+// Column swaps of the inverse, in reverse order, on rows of s words; a
+// swap ticks a word of each row. True if the caller must stop.
 template <class K>
-void swap_columns(Rows m, uint32_t n, const uint32_t * perm)
+bool swap_columns(Rows m, uint32_t n, const uint32_t * perm, Poll & p)
 {
     for (uint32_t k = n; k-- > 0;) {
         const uint32_t j = perm[k];
@@ -1188,7 +1195,10 @@ void swap_columns(Rows m, uint32_t n, const uint32_t * perm)
             K::set_cell(row, k, K::cell(row, j));
             K::set_cell(row, j, x);
         }
+        if (p.tick(n))
+            return true;
     }
+    return false;
 }
 
 // Table words of rank, determinant and packmat_echelon of nrows x ncols,
@@ -1309,7 +1319,8 @@ int rank(packmat_mat  a,
     uint32_t nr = a.nrows, nc = a.ncols;
     Rows     c = { static_cast<uint64_t *>(scratch), 0 };
     if (rank_on_transpose<K>(nr, nc)) {
-        // a^T has rows at units; one tick for its words, as copy_rows
+        // a^T has rows at units; one tick for its words (transpositions
+        // do not poll)
         ops(a.f).transpose(packmat_mat_view(a.f, c.w, nc, nr), a);
         nr = a.ncols;
         nc = a.nrows;
@@ -1408,7 +1419,8 @@ int inverse(packmat_mat  dst,
     }
     if (st != PACKMAT_OK)
         return st;
-    swap_columns<K>(c, n, perm);
+    if (swap_columns<K>(c, n, perm, p))
+        return PACKMAT_INTERRUPTED;
     if (shared)
         K::store_rows(dst, c);
     return PACKMAT_OK;

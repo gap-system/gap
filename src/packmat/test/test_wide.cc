@@ -489,7 +489,8 @@ void test_polls()
         vector<uint64_t> ticks((size_t)n * n, 1);
         CHECK(packmat_rank(load(f, a, ref::Mat(n, n)), &rank, s.data(),
                            count_poll, &p) == PACKMAT_OK);
-        CHECK(rank == 0 && p.calls == polls_of(ticks) && p.calls > 0);
+        CHECK(rank == 0 && p.calls == copy_polls(f, n, n) + polls_of(ticks) &&
+              p.calls > 0);
 
         // the identity, by blocks of 32 and of 1 pivot: one row read per
         // pivot, the transform right of the block's pivots, the rows below
@@ -512,12 +513,15 @@ void test_polls()
             p.calls = 0;
             CHECK(packmat_rank(load(f, a, ref::identity(n, n)), &rank,
                                s.data(), count_poll, &p) == PACKMAT_OK);
-            CHECK(rank == n && p.calls == polls_of(mr.ticks) && p.calls > 0);
+            CHECK(rank == n &&
+                  p.calls == copy_polls(f, n, n) + polls_of(mr.ticks) &&
+                  p.calls > 0);
             p.calls = 0;
             CHECK(packmat_inverse(d.view(f, n, n),
                                   load(f, a, ref::identity(n, n)), s.data(),
                                   count_poll, &p) == PACKMAT_OK);
-            CHECK(p.calls == polls_of(mi.ticks) && p.calls > 0);
+            CHECK(p.calls == copy_polls(f, n, n) + polls_of(mi.ticks) &&
+                  p.calls > 0);
         }
         packmat::wide_block_override = kb;
 
@@ -552,7 +556,9 @@ void test_polls()
         p.calls = 0;
         CHECK(packmat_rank(load(f, a, R), &rank, s.data(), count_poll, &p) ==
               PACKMAT_OK);
-        CHECK(rank == n && p.calls == polls_of(mk.ticks) && p.calls > 0);
+        CHECK(rank == n &&
+              p.calls == copy_polls(f, n, n) + polls_of(mk.ticks) &&
+              p.calls > 0);
         packmat_mat vt = load(f, t, random_mat(f->n, n, tc));
         p.calls = 0;
         CHECK(packmat_echelon(load(f, a, R), &vt, PACKMAT_ECHELON_REDUCED, 0,
@@ -567,7 +573,8 @@ void test_polls()
         p.calls = 0;
         CHECK(packmat_inverse(d.view(f, n, n), load(f, a, R), s.data(),
                               count_poll, &p) == PACKMAT_OK);
-        CHECK(p.calls == polls_of(mv.ticks) && p.calls > 0);
+        CHECK(p.calls == copy_polls(f, n, n) + polls_of(mv.ticks) &&
+              p.calls > 0);
     }
     packmat::wide_block_override = 0;
 }
@@ -619,12 +626,14 @@ uint64_t inverse_mod(uint64_t n, uint64_t a)
 // pivots, as modn.cc's: a block ends after kb pivots or at a column without
 // pivot, which the next block skips. Ticks the runs of block width kb. The
 // rows below the pivots do not depend on whether those above are reduced,
-// so one elimination serves all of them. Returns the rank.
+// so one elimination serves all of them. The inverse ends with the
+// column swaps of its row swaps, nr words each. Returns the rank.
 uint32_t
 model_elimination(uint64_t n, ref::Mat M, uint32_t kb, vector<Run> & runs)
 {
-    const uint32_t nr = M.nrows, nc = M.ncols;
-    uint32_t       r = 0;
+    const uint32_t   nr = M.nrows, nc = M.ncols;
+    uint32_t         r = 0;
+    vector<uint32_t> perm(nr);
     for (uint32_t c = 0; c < nc && r < nr;) {
         const uint32_t c0 = c, W = nc - c0 < kb ? nc - c0 : kb;
         ref::Mat       Z(nr, W);    // the coefficients of the bulk
@@ -649,6 +658,7 @@ model_elimination(uint64_t n, ref::Mat M, uint32_t kb, vector<Run> & runs)
                 gap = true;
                 break;
             }
+            perm[p] = i;
             ref::swap_rows(M, i, p);
             ref::swap_rows(Z, i, p);
             const uint64_t s = inverse_mod(n, M.at(p, col));
@@ -695,6 +705,11 @@ model_elimination(uint64_t n, ref::Mat M, uint32_t kb, vector<Run> & runs)
         r += b;
         c = c0 + b + (gap ? 1 : 0);
     }
+    for (Run & u : runs)
+        if (u.kb == kb && !u.done && u.op == P_INVERSE && r == nr)
+            for (uint32_t k = nr; k-- > 0;)
+                if (perm[k] != k)
+                    u.md.ticks.push_back(nr);
     return r;
 }
 
@@ -813,7 +828,9 @@ void data_polls(const Wmod &          q,
                                                      : PACKMAT_OK));
         CHECK(u.op >= P_DET || rank == rank0);
         CHECK(u.op != P_DET || (det == 0) == (rank0 < nr));
-        CHECK(p.calls == polls_of(u.md.ticks));
+        const bool copies = u.op == P_RANK || u.op >= P_DET;
+        CHECK(p.calls ==
+              (copies ? copy_polls(f, nr, nc) : 0) + polls_of(u.md.ticks));
         CHECK(s.ok());
     }
     packmat::wide_block_override = 0;
