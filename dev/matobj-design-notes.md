@@ -55,17 +55,26 @@ lists: plain lists, or the compressed GF(2) and 8-bit representations. A
 7. **New objects are built from an example object.** `Matrix( list, M )`,
    `ZeroMatrix( m, n, M )`, `Vector( list, M )`, `ZeroVector( n, M )`,
    `RowOfMatrix( M, i )` give objects that fit `M`. Library code never
-   picks a representation itself.
+   picks a representation itself. Only entry points without an example
+   object (`GL( n, F )`, `IdentityMatrix( F, n )`, `F^n`) choose a
+   default for `F`, and they delegate to a variant that takes the
+   representation as an argument. The defaults for matrices and vectors
+   fit together, so `OrbitsDomain( GL( n, F ), F^n )` keeps working.
+   Today `Sp` has such a variant, `GL` and `SL` have only the option
+   `ConstructingFilter`, and `FullRowSpace` has neither.
 8. **Rows are not part of the interface.** `M[i]` exists only for
-   `IsRowListMatrix`. Entry access, `RowOfMatrix` (a copy) and the row
+   `IsRowListMatrix`: it is the row itself, so changing `M[i]` in place
+   changes a mutable `M`, and a representation without row objects
+   cannot offer that. Entry access, `RowOfMatrix` (a copy) and the row
    and column operations (`AddMatrixRows`, `MultMatrixRow`,
    `SwapMatrixRows`, ...) work for every matrix. Library algorithms
    (echelon forms, nullspaces, solving, the MeatAxe) use only these.
 9. **A small required core per representation.** A representation
    implements entries, dimensions, `BaseDomain`, `ConstructingFilter`,
-   `Unpack`, the `New*` constructors and arithmetic. Everything else has generic methods in the library, which
-   a representation may override for speed. The test suite runs every
-   operation over every representation, list matrices included.
+   `Unpack`, the `New*` constructors and arithmetic. Everything else has
+   generic methods in the library, which a representation may override
+   for speed. The test suite runs every operation over every
+   representation, list matrices included.
 
 ## Additions to the interface
 
