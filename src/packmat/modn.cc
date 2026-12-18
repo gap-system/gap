@@ -13,6 +13,14 @@
 
 #include "lanes.h"
 
+// The narrow lanes ask clang to vectorise their loops (PACKMAT_APART);
+// where it cannot (UBSan, -Oz), the loops run as written, which is no
+// reason for a warning
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wunknown-warning-option"
+#pragma clang diagnostic ignored "-Wpass-failed"
+#endif
+
 namespace packmat {
 
 const Kernels m64_kernels = cell_kernels<64>();
