@@ -2648,8 +2648,8 @@ static ExecStatus ReadEvalCommandInternal(Obj            context,
 **
 **  'ReadEvalCommand' reads one command and interprets it immediately.
 **
-**  It does not expect the first symbol of its input already read and won't
-**  read the first symbol of the next input.
+**  It does not expect the first symbol of its input to have been read, and
+**  does not read the first symbol of the next input.
 **
 **  If 'dualSemicolon' is a non-zero pointer, then the integer it points to
 **  will be set to 1 if the command was followed by a double semicolon, else

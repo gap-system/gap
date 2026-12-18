@@ -147,6 +147,19 @@ gap> CHECK_ALL_COMMANDS(InputTextString("s := \"abc")).diagnostics[1].message;
 gap> CHECK_ALL_COMMANDS(InputTextString("1+1;")).diagnostics;
 [  ]
 
+# without a final newline, the end of an error in the last token is unknown
+gap> e := CHECK_ALL_COMMANDS(InputTextString("x := 1 2\n")).diagnostics[1];;
+gap> [ e.line, e.pos, e.endLine, e.endPos ];
+[ 1, 7, 1, 8 ]
+gap> e := CHECK_ALL_COMMANDS(InputTextString("x := 1 2")).diagnostics[1];;
+gap> [ e.line, e.pos, e.endLine, e.endPos ];
+[ 1, 7, 1, 7 ]
+
+# warnings depending on execution are not reported
+gap> CHECK_ALL_COMMANDS(InputTextString(
+>        "f := function() return undefined_global_zz; end;")).diagnostics;
+[  ]
+
 # the argument must be an input stream
 gap> CHECK_ALL_COMMANDS(fail);
 Error, CHECK_ALL_COMMANDS: <instream> must be an input stream (not the value '\

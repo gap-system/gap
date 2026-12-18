@@ -139,29 +139,33 @@ static inline BOOL IsAsciiIdent(Char c)
 
 /****************************************************************************
 **
-*F  NewSyntaxErrorRecord( <msg> ) . . . build a record describing a diagnostic
+*F  NewSyntaxErrorRecord( <s>, <msg>, <error>, <tokenoffset> ) . . diagnostic
 **
 **  Build a record describing a syntax error or warning, for collection into
 **  'ScannerState.diagnostics'. The positions are those the caret printer in
-**  'SyntaxErrorOrWarning' uses.
+**  'SyntaxErrorOrWarning' uses. When the input ends without a newline, the
+**  scanner has discarded the line before the error is reported, and the end
+**  is unknown; 'endPos' is then set to 'pos'.
 */
 static Obj NewSyntaxErrorRecord(ScannerState * s,
                                 const Char *   msg,
                                 UInt           error,
                                 Int            tokenoffset)
 {
+    Int startLine = s->SymbolStartLine[tokenoffset];
+    Int startPos = s->SymbolStartPos[tokenoffset];
+    Int endLine = GetInputLineNumber(s->input);
     Int pos = (tokenoffset == 0) ? GetInputLinePosition(s->input)
                                  : s->SymbolStartPos[tokenoffset - 1];
+    if (endLine == startLine && pos < startPos)
+        pos = startPos;
 
     Obj record = NEW_PREC(6);
     AssPRec(record, RNamName("message"), MakeImmString(msg));
     AssPRec(record, RNamName("isError"), error ? True : False);
-    AssPRec(record, RNamName("line"),
-            INTOBJ_INT(s->SymbolStartLine[tokenoffset]));
-    AssPRec(record, RNamName("pos"),
-            INTOBJ_INT(s->SymbolStartPos[tokenoffset]));
-    AssPRec(record, RNamName("endLine"),
-            INTOBJ_INT(GetInputLineNumber(s->input)));
+    AssPRec(record, RNamName("line"), INTOBJ_INT(startLine));
+    AssPRec(record, RNamName("pos"), INTOBJ_INT(startPos));
+    AssPRec(record, RNamName("endLine"), INTOBJ_INT(endLine));
     AssPRec(record, RNamName("endPos"), INTOBJ_INT(pos));
     return record;
 }

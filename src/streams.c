@@ -475,9 +475,12 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
 **  - 'statements' is the number of complete statements parsed before the
 **    end of the input or the first erroneous statement.
 **
-**  - 'diagnostics' is a list of records describing the syntax errors and
-**    warnings raised for the first erroneous statement, each with
-**    components 'message', 'isError', 'line', 'pos', 'endLine' and 'endPos'.
+**  - 'diagnostics' is a list of records describing the syntax errors raised
+**    for the first erroneous statement, each with components 'message',
+**    'isError', 'line', 'pos', 'endLine' and 'endPos'. If 'endPos' equals
+**    'pos' on the same line, the end is unknown. Warnings that depend on
+**    execution, such as "Unbound global variable", are not reported, since
+**    nothing is assigned during the check, so 'isError' is always 'true'.
 **
 **  This is the primitive alternative frontends (Jupyter kernels, REPLs with
 **  multi-line editing) need to decide whether input is ready for evaluation.
@@ -486,6 +489,8 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
 **  diagnostic coincides with the end of the input is reported as
 **  'INPUT_INCOMPLETE'; it surfaces as an error once the completed input is
 **  evaluated.
+**
+**  Returns 'fail' if <instream> cannot be opened.
 */
 static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
 {
