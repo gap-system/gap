@@ -119,14 +119,17 @@ The following rules hold.
   are meant for creating the first object.
 </Item>
 <Item>
-  <E>Rows are not part of the interface.</E>
+  <E>Rows are read and changed through operations.</E>
   <C>M[i]</C> is defined for list matrices and for matrix objects in
   <Ref Filt="IsRowListMatrix"/> only.
-  Entry access <C>M[i,j]</C>,
-  <Ref Oper="RowOfMatrix"/> (which returns a copy of a row),
-  and the row and column operations in Section
+  There it is the row itself, so <C>M[i][j]:= x</C> changes <C>M</C>
+  just as <C>M[i,j]:= x</C> does;
+  supporting this in every representation would be costly.
+  For every matrix, <Ref Oper="RowOfMatrix"/> returns a copy of a row,
+  the row and column operations in Section
   <Ref Sect="Basic operations for row/column reductions"/>
-  work for every matrix.
+  change <C>M</C> in place,
+  and <C>M[i,j]</C> accesses single entries.
 </Item>
 </Enum>
 

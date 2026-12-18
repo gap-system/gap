@@ -62,13 +62,15 @@ lists: plain lists, or the compressed GF(2) and 8-bit representations. A
    fit together, so `OrbitsDomain( GL( n, F ), F^n )` keeps working.
    Today `Sp` has such a variant, `GL` and `SL` have only the option
    `ConstructingFilter`, and `FullRowSpace` has neither.
-8. **Rows are not part of the interface.** `M[i]` exists only for
-   `IsRowListMatrix`: it is the row itself, so changing `M[i]` in place
-   changes a mutable `M`, and a representation without row objects
-   cannot offer that. Entry access, `RowOfMatrix` (a copy) and the row
-   and column operations (`AddMatrixRows`, `MultMatrixRow`,
-   `SwapMatrixRows`, ...) work for every matrix. Library algorithms
-   (echelon forms, nullspaces, solving, the MeatAxe) use only these.
+8. **Rows are read and changed through operations, not `M[i]`.** Code
+   using `M[i]` expects the row itself: `M[i][j]:= x` must change `M`
+   just as `M[i,j]:= x` does. Supporting that in every representation
+   would be costly, so `M[i]` exists only for list matrices and
+   `IsRowListMatrix`. For every matrix, `RowOfMatrix( M, i )` returns a
+   copy of a row, the row and column operations (`AddMatrixRows`,
+   `MultMatrixRow`, `SwapMatrixRows`, ...) change `M` in place, and
+   `M[i,j]` accesses single entries. Library algorithms (echelon forms,
+   nullspaces, solving, the MeatAxe) use only these.
 9. **A small required core per representation.** A representation
    implements entries, dimensions, `BaseDomain`, `ConstructingFilter`,
    `Unpack`, the `New*` constructors and arithmetic. Everything else has
@@ -171,8 +173,9 @@ every hash has to normalise first.
   `ConstructingFilter( G )` and `CompatibleVectorFilter( G )` as its
   identity `One( G )` does; whether the values are stored is to be
   determined. `NaturalModule( G )` is the full row space over
-  `BaseDomain( G )` of the vectors that fit `G`, and `OrbitsDomain( G )`
-  is short for `OrbitsDomain( G, NaturalModule( G ) )` (an error today).
+  `BaseDomain( G )` of the vectors that fit `G`. `Orbits( G )` and
+  `OrbitsDomain( G )`, an error today, act on `NaturalModule( G )` by
+  default; if that is infinite, they raise an error that says so.
   The number of rows of the matrices is the degree of `G`:
   `DegreeOfMatrixGroup( G )` or `Degree( G )`, as in irredsol, because
   the dimension of a matrix group means something else, for example for
