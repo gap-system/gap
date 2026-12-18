@@ -266,11 +266,13 @@ static Obj FuncREAD_ALL_COMMANDS(
 **  Reads and executes the statements in <instream> one at a time. After each
 **  statement, <callback> is called with a record with these components:
 **
-**  - 'status': "ok", "error", "return", "quit" or "QUIT". A top-level
-**    'return' is reported to the callback, which decides whether to continue;
-**    after "quit" or "QUIT", nothing more is read.
-**  - 'value': the value of an "ok" or "return" statement, if it has one.
-**  - 'dualSemicolon': whether an "ok" or "return" statement ended in ';;'.
+**  - 'status': one of 'COMMAND_STATUS_OK', 'COMMAND_STATUS_ERROR',
+**    'COMMAND_STATUS_RETURN', 'COMMAND_STATUS_QUIT' ('quit') or
+**    'COMMAND_STATUS_QQUIT' ('QUIT'). A top-level 'return' is reported to
+**    the callback, which decides whether to continue; after 'quit' or
+**    'QUIT', nothing more is read.
+**  - 'value': the value of an OK or 'return' statement, if it has one.
+**  - 'dualSemicolon': whether an OK or 'return' statement ended in ';;'.
 **  - 'symbol': the first scanner symbol, as an integer. Named values are in
 **    'GAPInfo.KernelInfo.ScannerSymbols'; they may change between versions.
 **  - 'output': if <options>.captureOutput is 'true', what the statement
@@ -406,19 +408,19 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
             if (status == STATUS_EOF)
                 break;
 
-            Obj          record = NEW_PREC(6);
-            const char * statusName;
+            Obj record = NEW_PREC(6);
+            Int commandStatus;
             if (status == STATUS_ERROR)
-                statusName = "error";
+                commandStatus = COMMAND_STATUS_ERROR;
             else if (status == STATUS_RETURN)
-                statusName = "return";
+                commandStatus = COMMAND_STATUS_RETURN;
             else if (status == STATUS_QUIT)
-                statusName = "quit";
+                commandStatus = COMMAND_STATUS_QUIT;
             else if (status == STATUS_QQUIT)
-                statusName = "QUIT";
+                commandStatus = COMMAND_STATUS_QQUIT;
             else
-                statusName = "ok";
-            AssPRec(record, RNamName("status"), MakeImmString(statusName));
+                commandStatus = COMMAND_STATUS_OK;
+            AssPRec(record, RNamName("status"), INTOBJ_INT(commandStatus));
             AssPRec(record, RNamName("symbol"), ObjInt_UInt(symbol));
             if (status == STATUS_END || status == STATUS_RETURN) {
                 if (evalResult)
@@ -2218,6 +2220,11 @@ static Int InitLibrary (
     // init filters and functions
     InitGVarFuncsFromTable( GVarFuncs );
 
+    ExportAsConstantGVar(COMMAND_STATUS_OK);
+    ExportAsConstantGVar(COMMAND_STATUS_ERROR);
+    ExportAsConstantGVar(COMMAND_STATUS_RETURN);
+    ExportAsConstantGVar(COMMAND_STATUS_QUIT);
+    ExportAsConstantGVar(COMMAND_STATUS_QQUIT);
 
     return PostRestore( module );
 }

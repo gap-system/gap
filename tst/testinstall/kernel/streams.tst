@@ -300,13 +300,17 @@ Error, ExecuteProcess: <tmp> must be a string (not the integer 1)
 #
 # READ_EVAL_COMMANDS
 #
+gap> statusName := st -> ["OK", "ERROR", "RETURN", "QUIT", "QQUIT"][st + 1];;
+gap> List([COMMAND_STATUS_OK, COMMAND_STATUS_ERROR, COMMAND_STATUS_RETURN,
+>          COMMAND_STATUS_QUIT, COMMAND_STATUS_QQUIT], statusName);
+[ "OK", "ERROR", "RETURN", "QUIT", "QQUIT" ]
 gap> recs := [];;
 gap> collect := function(r) Add(recs, r); return true; end;;
 gap> READ_EVAL_COMMANDS(InputTextString("1+1; x := 5;; Print(\"hi\\n\"); 1/0; 3;"),
 >        rec(captureOutput := true, captureErrors := true), collect);
 true
-gap> List(recs, r -> r.status);
-[ "ok", "ok", "ok", "error", "ok" ]
+gap> List(recs, r -> statusName(r.status));
+[ "OK", "OK", "OK", "ERROR", "OK" ]
 gap> List(recs, r -> IsBound(r.value));
 [ true, true, false, false, true ]
 gap> recs[1].value; recs[2].value; recs[5].value;
@@ -333,14 +337,14 @@ true
 gap> List(recs, r -> r.symbol) = [symbols.S_HELP, symbols.S_PRAGMA,
 >        symbols.S_IDENT, symbols.S_RETURN, symbols.S_QUIT];
 true
-gap> List(recs, r -> r.status);
-[ "ok", "ok", "ok", "return", "quit" ]
+gap> List(recs, r -> statusName(r.status));
+[ "OK", "OK", "OK", "RETURN", "QUIT" ]
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("/1;"), rec(captureErrors := true), collect);
 true
-gap> recs[1].symbol = symbols.S_DIV; recs[1].status;
+gap> recs[1].symbol = symbols.S_DIV; statusName(recs[1].status);
 true
-"error"
+"ERROR"
 
 # without capture, output and errors go where they normally do
 gap> recs := [];;
@@ -355,39 +359,39 @@ false
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("y := ; 4;"), rec(captureErrors := true), collect);
 true
-gap> List(recs, r -> r.status);
-[ "error", "ok" ]
+gap> List(recs, r -> statusName(r.status));
+[ "ERROR", "OK" ]
 gap> StartsWith(recs[1].errors, "Syntax error: expression expected");
 true
 
 # returning false stops reading
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("1; 1/0; marker := 1;"), rec(captureErrors := true),
->        function(r) Add(recs, r); return r.status <> "error"; end);
+>        function(r) Add(recs, r); return r.status <> COMMAND_STATUS_ERROR; end);
 true
-gap> List(recs, r -> r.status); IsBound(marker);
-[ "ok", "error" ]
+gap> List(recs, r -> statusName(r.status)); IsBound(marker);
+[ "OK", "ERROR" ]
 false
 
 # quit and QUIT are reported, then reading stops
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("1; quit; 2;"), rec(), collect);
 true
-gap> List(recs, r -> r.status);
-[ "ok", "quit" ]
+gap> List(recs, r -> statusName(r.status));
+[ "OK", "QUIT" ]
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("1; QUIT; 2;"), rec(), collect);
 true
-gap> List(recs, r -> r.status);
-[ "ok", "QUIT" ]
+gap> List(recs, r -> statusName(r.status));
+[ "OK", "QQUIT" ]
 
 # Top-level return has its own status; the callback controls continuation.
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("return 3; return; return 5;; 7;"),
 >        rec(), collect);
 true
-gap> List(recs, r -> r.status);
-[ "return", "return", "return", "ok" ]
+gap> List(recs, r -> statusName(r.status));
+[ "RETURN", "RETURN", "RETURN", "OK" ]
 gap> recs[1].value; IsBound(recs[2].value); recs[3].value; recs[4].value;
 3
 false
@@ -397,17 +401,17 @@ gap> List(recs, r -> r.dualSemicolon);
 [ false, false, true, false ]
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("return 3; return_marker := 1;"), rec(),
->        function(r) Add(recs, r); return r.status <> "return"; end);
+>        function(r) Add(recs, r); return r.status <> COMMAND_STATUS_RETURN; end);
 true
-gap> List(recs, r -> r.status); IsBound(return_marker);
-[ "return" ]
+gap> List(recs, r -> statusName(r.status)); IsBound(return_marker);
+[ "RETURN" ]
 false
 gap> recs := [];;
 gap> READ_EVAL_COMMANDS(InputTextString("(function() return 11; end)();"),
 >        rec(), collect);
 true
-gap> recs[1].status; recs[1].value;
-"ok"
+gap> statusName(recs[1].status); recs[1].value;
+"OK"
 11
 
 # The callback runs after ERROR_OUTPUT has been restored. The SIGINT cleanup
