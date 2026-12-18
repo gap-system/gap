@@ -167,7 +167,10 @@ every hash has to normalise first.
   still return compressed list matrices. The default moves to matrix
   objects in one later step, together with the packed representations
   (separate effort).
-- **Library.** Matrix groups know their `BaseDomain`. The MeatAxe
+- **Library.** Matrix groups know the base domain and representation of
+  their elements: `BaseDomain( G )` and `ConstructingFilter( G )`.
+  Whether the latter is stored or an alias for
+  `ConstructingFilter( One( G ) )` is to be determined. The MeatAxe
   answers in the module's representation. Natural modules, orbits and
   nice monomorphisms use vector objects compatible with the group's
   matrices. `CompatibleVector` and `PositionLastNonZero` are deprecated.
