@@ -2006,6 +2006,24 @@ void test_copy_swap_polls(const packmat_field * f,
                   PACKMAT_INTERRUPTED);
             CHECK(q.calls == k && s.ok());
         }
+
+        // the determinant copies as rank does
+        Scratch sd(packmat_determinant_scratch(f, nr));
+        Watch   wd(
+            packmat_mat_view(f, static_cast<uint64_t *>(sd.data()), nr, nr),
+            a.data(), false);
+        uint64_t det = 0;
+        CHECK(packmat_determinant(va, &det, sd.data(), watch_poll, &wd) ==
+              PACKMAT_OK);
+        CHECK(det == 1 && sd.ok() && wd.copy_polls.size() + 1 >= W >> 16);
+        for (unsigned k : wd.copy_polls) {
+            Watch q(wd.m, a.data(), false);
+            q.stop = k;
+            q.copied = true;
+            CHECK(packmat_determinant(va, &det, sd.data(), watch_poll, &q) ==
+                  PACKMAT_INTERRUPTED);
+            CHECK(q.calls == k && sd.ok());
+        }
     }
 
     // inverse of J: the copy into dst, then the column swaps of ni / 2
@@ -2036,6 +2054,9 @@ void test_copy_swap_polls(const packmat_field * f,
         vector<unsigned> stops = w.copy_polls;
         stops.insert(stops.end(), w.swap_polls.begin(), w.swap_polls.end());
         for (unsigned k : stops) {
+            // dst need not be initialised: a stopped copy leaves no garbage
+            for (size_t x = 0; x < W; x++)
+                d.data()[x] = SENTINEL;
             Watch q(vd, a.data(), false);
             q.stop = k;
             q.copied = true;
@@ -2043,6 +2064,27 @@ void test_copy_swap_polls(const packmat_field * f,
                   PACKMAT_INTERRUPTED);
             CHECK(q.calls == k && s.ok() && d.guards_ok());
             CHECK(packmat_check_invariants(vd));
+        }
+
+        // echelon.cc's row code over GF(p), which the kinds take for small
+        // inverses only, on a copy of J
+        if (f->kind == PACKMAT_EXT)
+            return;
+        packmat_copy(vd, va);
+        vector<uint32_t> perm(ni);
+        Watch            g(vd, a.data(), true);
+        g.copied = true;
+        CHECK(packmat::generic_invert(vd, &perm[0], 0, watch_poll, &g) ==
+              PACKMAT_OK);
+        CHECK(packmat_equal(vd, va) && g.swap_polls.size() >= min_swaps);
+        for (unsigned k : g.swap_polls) {
+            packmat_copy(vd, va);
+            Watch q(vd, a.data(), false);
+            q.stop = k;
+            q.copied = true;
+            CHECK(packmat::generic_invert(vd, &perm[0], 0, watch_poll, &q) ==
+                  PACKMAT_INTERRUPTED);
+            CHECK(q.calls == k && packmat_check_invariants(vd));
         }
     }
 }
