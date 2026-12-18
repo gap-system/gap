@@ -95,15 +95,25 @@ want to separate the two kinds, and what follows from that.
    `ZeroMatrix( m, n, M )`, `Vector( list, M )`, `ZeroVector( n, M )` and
    `RowOfMatrix( M, i )` return objects that fit the matrix `M`. This way,
    library code does not have to choose a representation itself. The
-   exception are functions that are not given any matrix or vector, such
-   as `GL( n, F )`, `IdentityMatrix( F, n )` and `F^n`. They choose a
-   default representation that depends on `F`. For each of them there
-   should also be a variant that takes the representation as an argument.
-   So far this is the case for `Sp` and `IdentityMatrix`, while `GL` and
-   `SL` only support the option `ConstructingFilter`, and `FullRowSpace`
-   supports neither. The default representations for matrices and vectors
-   must fit together, so that for example
-   `OrbitsDomain( GL( n, F ), F^n )` keeps working.
+   exceptions are functions that are not given any matrix or vector, such
+   as `GL( n, F )`, `IdentityMatrix( F, n )` and `F^n`. They have to
+   choose a default representation that depends on `F`. For this purpose,
+   GAP has the functions `DefaultMatrixRepForBaseDomain` and
+   `DefaultVectorRepForBaseDomain`, which are not documented yet. So far,
+   not all functions use them: if `F` has more than 256 elements, then
+   `IdentityMatrix( F, n )` returns a matrix object, while the elements
+   of `GL( n, F )` and `F^n` are list matrices and list vectors. This has
+   to be unified, such that the defaults for matrices and vectors fit
+   together, and for example `OrbitsDomain( GL( n, F ), F^n )` keeps
+   working.
+
+   For each of these functions there should also be a variant that takes
+   the representation as an argument. At the moment this is only the case
+   for some of them. For example, `IdentityMatrix( filt, F, n )` and
+   `Sp( filt, d, q )` accept a representation such as `IsPlistMatrixRep`
+   as the argument `filt`. For `GL` and `SL`, one can only specify it via
+   the global option `ConstructingFilter`. `FullRowSpace` and most of the
+   other functions for classical groups do not support this at all.
 8. **Rows are read and changed through operations, not via `M[i]`.**
    Existing code that works with list matrices expects that, for example,
    `M[i][j]:= x` modifies `M`. Supporting this in every representation of
@@ -124,11 +134,6 @@ want to separate the two kinds, and what follows from that.
    library. A representation can provide its own methods for these
    operations to make them faster. The test suite will run all operations
    for all representations, and also for list matrices.
-
-   `Unpack` is not among the required operations. It copies all entries
-   into new lists, which is expensive. It is useful to quickly make old
-   code work that can only deal with lists, but code for which speed
-   matters should avoid it.
 
 ## Additions to the interface
 
@@ -174,9 +179,6 @@ currently planning. Some are more detailed than others.
   whether all entries lie in the subfield GF(p^d), because this is the
   case if and only if the matrix is fixed by the map for q = p^d. FinInG
   and forms need this test.
-
-  We do not plan a general operation that applies a function to every
-  entry, because it could not be any faster than a loop.
 - **Testing for scalar matrices.** A property `IsScalarMatrix` would
   replace `RECOG.IsScalarMat` and similar code in recog, genss and nofoma.
   The homalg package already declares a property with this name for its
@@ -363,9 +365,9 @@ continue to work as they are, see also the open questions below.
    away, in separate pull requests, in order to keep the remaining change
    small. Candidates are `DegreeOfMatrixGroup` and `Degree`,
    `NaturalModule` and the orbits on it, functions for stacking matrices,
-   `IsScalarMatrix`, the operation for Frobenius maps, variants of `GL`,
-   `SL` and `FullRowSpace` that take a representation, and the
-   documentation of `DirectSumMat`.
+   `IsScalarMatrix`, the operation for Frobenius maps, variants of
+   `FullRowSpace` and of the functions for classical groups that take a
+   representation, and the documentation of `DirectSumMat`.
 4. Write the code for the rest on one branch. This includes changes to
    the affected packages, as far as possible. Adapting real code will
    show what is still missing in the interface.
