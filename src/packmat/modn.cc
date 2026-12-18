@@ -1964,7 +1964,7 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
                 lane_store<T>(d, e, op(lane_load<T>(d, e)));
             return;
         }
-        PACKMAT_IVDEP
+        PACKMAT_APART
         for (size_t e = 0; e < cells; e++)
             lane_store<T>(d, e, op(lane_load<T>(a, e)));
     }
@@ -1978,20 +1978,20 @@ struct Narrow : WordPasses<Narrow<T, W, P>> {
                       Op               op)
     {
         if (d == a) {
-            PACKMAT_IVDEP
+            PACKMAT_APART
             for (size_t e = 0; e < cells; e++)
                 lane_store<T>(d, e,
                               op(lane_load<T>(d, e), lane_load<T>(b, e)));
             return;
         }
         if (d == b) {
-            PACKMAT_IVDEP
+            PACKMAT_APART
             for (size_t e = 0; e < cells; e++)
                 lane_store<T>(d, e,
                               op(lane_load<T>(a, e), lane_load<T>(d, e)));
             return;
         }
-        PACKMAT_IVDEP
+        PACKMAT_APART
         for (size_t e = 0; e < cells; e++)
             lane_store<T>(d, e, op(lane_load<T>(a, e), lane_load<T>(b, e)));
     }

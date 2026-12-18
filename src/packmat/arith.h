@@ -45,6 +45,15 @@
 #define PACKMAT_IVDEP
 #endif
 
+// PACKMAT_IVDEP for operands that are the same or do not overlap at all,
+// telling clang too: its run-time overlap test reads where the heap put
+// the buffers and takes the scalar loop when they lie close
+#if defined(__clang__)
+#define PACKMAT_APART _Pragma("clang loop vectorize(assume_safety)")
+#else
+#define PACKMAT_APART PACKMAT_IVDEP
+#endif
+
 namespace packmat {
 
 /****************************************************************************
