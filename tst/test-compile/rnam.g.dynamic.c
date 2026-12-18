@@ -112,19 +112,21 @@ static Obj  HdlrFunc5 (
  Obj t_1 = 0;
  Obj t_2 = 0;
  Obj t_3 = 0;
+ Obj t_4 = 0;
+ Obj t_5 = 0;
  Bag oldFrame;
  
  /* allocate new stack frame */
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* return readFoo(  :  ("foo") := 42 ); */
- t_1 = NEW_PREC( 1 );
- t_3 = MakeString( "foo" );
- t_2 = (Obj)RNamObj( t_3 );
- AssPRec( t_1, (UInt)t_2, INTOBJ_INT(42) );
- SortPRecRNam( t_1 );
- CALL_1ARGS( GF_PushOptions, t_1 );
  t_2 = GF_readFoo;
+ t_3 = NEW_PREC( 1 );
+ t_5 = MakeString( "foo" );
+ t_4 = (Obj)RNamObj( t_5 );
+ AssPRec( t_3, (UInt)t_4, INTOBJ_INT(42) );
+ SortPRecRNam( t_3 );
+ CALL_1ARGS( GF_PushOptions, t_3 );
  if ( TNUM_OBJ( t_2 ) == T_FUNCTION ) {
   t_1 = CALL_0ARGS( t_2 );
  }
