@@ -898,7 +898,50 @@ static Obj EvalListExpr(Expr expr)
 
 /****************************************************************************
 **
+*F  SplatIntoList(<list>,<pos>,<val>)  . . . . . . . . . . . . . . . . 'x...'
+*/
+Int SplatIntoList(Obj list, Int pos, Obj val)
+{
+    // 'IS_LIST', unlike 'IS_SMALL_LIST', accepts list objects whose length
+    // is not yet known; 'LEN_LIST' computes it
+    RequireArgumentConditionEx("Splatting", val, "<list>", IS_LIST(val),
+                               "must be a list");
+    Int len = LEN_LIST(val);
+
+    // in '[ 1, f(~)... ]', 'f' may extend '~' and return it; then <list> is
+    // <val>, and writing entry <i> to position <pos> + <i> - 1 would
+    // overwrite entries not yet read
+    if (val == list && pos <= len)
+        val = SHALLOW_COPY_OBJ(val);
+
+    for (Int i = 1; i <= len; i++) {
+        Obj elm = ELM0_LIST(val, i);
+        if (elm != 0)
+            ASS_LIST(list, pos + i - 1, elm);
+    }
+    return len;
+}
+
+
+/****************************************************************************
+**
+*F  AssListEntryExpr(<list>,<pos>,<expr>) . . . assign entry of list or call
+*/
+Int AssListEntryExpr(Obj list, Int pos, Expr expr)
+{
+    if (TNUM_EXPR(expr) == EXPR_SPLAT) {
+        Obj val = EVAL_EXPR(READ_EXPR(expr, 0));
+        return pos + SplatIntoList(list, pos, val);
+    }
+    ASS_LIST(list, pos, EVAL_EXPR(expr));
+    return pos + 1;
+}
+
+
+/****************************************************************************
+**
 *F  EvalListTildeExpr(<expr>) . . . . evaluate a list expression with a tilde
+*F  EvalListSplatExpr(<expr>)  . . . . evaluate a list expression with 'x...'
 **
 **  'EvalListTildeExpr' evaluates the     list  expression, i.e., not     yet
 **  evaluated list, <expr> to a list value.  The difference to 'EvalListExpr'
@@ -912,46 +955,77 @@ static Obj EvalListExpr(Expr expr)
 **  For similar reasons, we must deal with the possibility that the list we
 **  are creating changes its representation, and thus must use ASS_LIST
 **  instead of SET_ELM_PLIST.
+**
+**  'EvalListSplatExpr' evaluates a list expression without '~' but with
+**  entries 'x...', which shift the positions of the entries after them.
 */
-static Obj EvalListTildeExpr(Expr expr)
+static Obj ListExprAssList(Expr expr, BOOL tilde)
 {
     Obj                 list;           // list value, result
-    Obj                 tilde;          // old value of tilde
-    Obj                 sub;            // value of a subexpression
-    Int                 len;            // logical length of the list
-    Int                 i;              // loop variable
+    Obj                 oldTilde = 0;   // old value of tilde
+    Int                 len;            // number of slots of <expr>
+    Int                 pos;            // position of the next entry
 
     // get the length of the list
     len = SIZE_EXPR(expr) / sizeof(Expr);
 
-    // list expressions with tilde cannot be empty
+    // list expressions with tilde or 'x...' cannot be empty
     GAP_ASSERT(len > 0);
 
-    // allocate the list value
-    list = NEW_PLIST(T_PLIST, len);
+    // allocate the list value; without '~', 'ASS_LIST' may track its type
+    // from the start, which also keeps an empty result 'T_PLIST_EMPTY'
+    list = NEW_PLIST(tilde ? T_PLIST : T_PLIST_EMPTY, len);
 
-    // remember the old value of '~'
-    tilde = STATE(Tilde);
-
-    // assign the list to '~'
-    STATE(Tilde) = list;
+    // assign the list to '~', remembering its old value
+    if (tilde) {
+        oldTilde = STATE(Tilde);
+        STATE(Tilde) = list;
+    }
 
     // handle the subexpressions
-    for (i = 1; i <= len; i++) {
+    pos = 1;
+    for (Int i = 1; i <= len; i++) {
         Expr subExpr = READ_EXPR(expr, i - 1);
 
         // skip holes
-        if (subExpr == 0)
+        if (subExpr == 0) {
+            pos++;
             continue;
+        }
 
-        sub = EVAL_EXPR(subExpr);
-        ASS_LIST(list, i, sub);
+        pos = AssListEntryExpr(list, pos, subExpr);
     }
 
     // restore old value of '~'
-    STATE(Tilde) = tilde;
+    if (tilde)
+        STATE(Tilde) = oldTilde;
 
     return list;
+}
+
+static Obj EvalListTildeExpr(Expr expr)
+{
+    return ListExprAssList(expr, TRUE);
+}
+
+static Obj EvalListSplatExpr(Expr expr)
+{
+    return ListExprAssList(expr, FALSE);
+}
+
+
+/****************************************************************************
+**
+*F  EvalSplat(<expr>)  . . . . . . . . . . . . . . . 'x...' outside of a list
+**
+**  'EvalSplat' is only reached for 'x...' coded from a syntax tree into a
+**  place other than a list expression or a function call.
+*/
+static Obj EvalSplat(Expr expr)
+{
+    ErrorQuit("Splatting with '...' is only allowed in list expressions "
+              "and function calls",
+              0, 0);
 }
 
 
@@ -1535,6 +1609,17 @@ static void PrintListExpr(Expr expr)
 
 /****************************************************************************
 **
+*F  PrintSplat(<expr>)  . . . . . . . . . . . . . . . . . . . .  print 'x...'
+*/
+static void PrintSplat(Expr expr)
+{
+    PrintExpr(READ_EXPR(expr, 0));
+    Pr("...", 0, 0);
+}
+
+
+/****************************************************************************
+**
 *F  PrintRangeExpr(<expr>)  . . . . . . . . . . . . .  print range expression
 **
 **  'PrintRangeExpr' prints the record expression <expr>.
@@ -1741,6 +1826,8 @@ static Int InitKernel (
     // install the evaluators for list and record expressions
     InstallEvalExprFunc( EXPR_LIST      , EvalListExpr);
     InstallEvalExprFunc( EXPR_LIST_TILDE, EvalListTildeExpr);
+    InstallEvalExprFunc( EXPR_LIST_SPLAT, EvalListSplatExpr);
+    InstallEvalExprFunc( EXPR_SPLAT     , EvalSplat);
     InstallEvalExprFunc( EXPR_RANGE     , EvalRangeExpr);
     InstallEvalExprFunc( EXPR_STRING    , EvalStringExpr);
     InstallEvalExprFunc( EXPR_REC       , EvalRecExpr);
@@ -1788,6 +1875,8 @@ static Int InitKernel (
     // install the printers for list and record expressions
     InstallPrintExprFunc( EXPR_LIST      , PrintListExpr);
     InstallPrintExprFunc( EXPR_LIST_TILDE, PrintListExpr);
+    InstallPrintExprFunc( EXPR_LIST_SPLAT, PrintListExpr);
+    InstallPrintExprFunc( EXPR_SPLAT     , PrintSplat);
     InstallPrintExprFunc( EXPR_RANGE     , PrintRangeExpr);
     InstallPrintExprFunc( EXPR_STRING    , PrintStringExpr);
     InstallPrintExprFunc( EXPR_REC       , PrintRecExpr);

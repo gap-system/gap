@@ -636,6 +636,17 @@ void IntrListExprEnd(
 
 /****************************************************************************
 **
+*F  IntrSplat( <call> )  . . . . . . . . . . . . . . . . . . interpret 'x...'
+**
+**  'IntrSplat' is called by the reader after an entry of a list expression
+**  or, if <call> is true, an argument of a function call that is followed by
+**  '...'.
+*/
+void IntrSplat(IntrState * intr, BOOL call);
+
+
+/****************************************************************************
+**
 *F  IntrStringExpr(<str>) . . . . . . . . interpret literal string expression
 */
 void IntrStringExpr(IntrState * intr, Obj string);

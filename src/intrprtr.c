@@ -23,6 +23,7 @@
 #include "calls.h"
 #include "code.h"
 #include "error.h"
+#include "exprs.h"
 #include "funcs.h"
 #include "gapstate.h"
 #include "gvars.h"
@@ -121,6 +122,10 @@ static void PushObj(IntrState * intr, Obj val)
  * the permutation reader, but it only directly accesses values it wrote,
  * so it will not see this magic value. */
 static Obj VoidReturnMarker;
+
+/* Special marker value pushed after the value of 'x...' in a list expression
+ * or function call. */
+static Obj SplatMarker;
 
 static void PushFunctionVoidReturn(IntrState * intr)
 {
@@ -326,6 +331,46 @@ void IntrFuncCallBegin(IntrState * intr)
 static Obj PushOptions;
 static Obj PopOptions;
 
+// Is one of the top <nr> entries of the values stack 'SplatMarker'? If the
+// <nr> arguments of a call include an 'x...', the last one is among them.
+static BOOL HasSplatMarker(IntrState * intr, UInt nr)
+{
+    UInt len = LEN_PLIST(intr->StackObj);
+    for (UInt i = 0; i < nr; i++) {
+        if (ELM_PLIST(intr->StackObj, len - i) == SplatMarker)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+// Pop <nr> arguments, each 'x...' followed by 'SplatMarker', and return
+// the list of arguments with the entries of each 'x' in its place.
+static Obj PopArgsSplat(IntrState * intr, UInt nr)
+{
+    // pop the arguments, last first, each followed by whether to splat it
+    Obj vals = NEW_PLIST(T_PLIST, 2 * nr);
+    SET_LEN_PLIST(vals, 2 * nr);
+    for (UInt i = nr; i >= 1; i--) {
+        Obj  val = PopObj(intr);
+        BOOL splat = (val == SplatMarker);
+        if (splat)
+            val = PopObj(intr);
+        SET_ELM_PLIST(vals, 2 * i - 1, val);
+        SET_ELM_PLIST(vals, 2 * i, splat ? True : False);
+    }
+
+    Obj args = NEW_PLIST(T_PLIST, nr);
+    Int pos = 1;
+    for (UInt i = 1; i <= nr; i++) {
+        Obj val = ELM_PLIST(vals, 2 * i - 1);
+        if (ELM_PLIST(vals, 2 * i) == True)
+            pos += SplatIntoList(args, pos, val);
+        else
+            ASS_LIST(args, pos++, val);
+    }
+    return args;
+}
+
 void IntrFuncCallEnd(IntrState * intr, UInt funccall, UInt options, UInt nr)
 {
     Obj                 func;           // function
@@ -340,6 +385,7 @@ void IntrFuncCallEnd(IntrState * intr, UInt funccall, UInt options, UInt nr)
     Obj                 val;            // return value of function
     Obj                 opts;           // record of options
     UInt                i;              // loop variable
+    BOOL                splat;          // some argument is 'x...'
 
     // ignore or code
     SKIP_IF_RETURNING_NO_PROFILE_HOOK();
@@ -357,7 +403,11 @@ void IntrFuncCallEnd(IntrState * intr, UInt funccall, UInt options, UInt nr)
 
     // get the arguments from the stack
     a1 = a2 = a3 = a4 = a5 = a6 = args = 0;
-    if ( nr <= 6 ) {
+    splat = HasSplatMarker(intr, nr);
+    if (splat) {
+        args = PopArgsSplat(intr, nr);
+    }
+    else if ( nr <= 6 ) {
         if ( 6 <= nr ) { a6 = PopObj(intr); }
         if ( 5 <= nr ) { a5 = PopObj(intr); }
         if ( 4 <= nr ) { a4 = PopObj(intr); }
@@ -375,7 +425,10 @@ void IntrFuncCallEnd(IntrState * intr, UInt funccall, UInt options, UInt nr)
 
     // get and check the function from the stack
     func = PopObj(intr);
-    if ( TNUM_OBJ(func) != T_FUNCTION ) {
+    if (splat) {
+        val = CallFuncList(func, args);
+    }
+    else if ( TNUM_OBJ(func) != T_FUNCTION ) {
       if ( nr <= 6 ) {
         args = NEW_PLIST( T_PLIST_DENSE, nr );
         SET_LEN_PLIST( args, nr );
@@ -399,14 +452,14 @@ void IntrFuncCallEnd(IntrState * intr, UInt funccall, UInt options, UInt nr)
       else if ( 5 == nr ) { val = CALL_5ARGS( func, a1, a2, a3, a4, a5 ); }
       else if ( 6 == nr ) { val = CALL_6ARGS( func, a1, a2, a3, a4, a5, a6 ); }
       else                { val = CALL_XARGS( func, args ); }
+    }
 
-      if (STATE(UserHasQuit) || STATE(UserHasQUIT)) {
+    if (STATE(UserHasQuit) || STATE(UserHasQUIT)) {
         // the procedure must have called READ() and the user quit from a break loop
         // inside it; or a file containing a `QUIT` statement was read at the top
         // execution level (e.g. in init.g, before the primary REPL starts) after
         // which the procedure was called, and now we are returning from that
         GAP_THROW();
-      }
     }
 
     if (options)
@@ -2121,8 +2174,10 @@ void IntrListExprEndElm(IntrState * intr)
 {
     Obj                 list;           // list that is currently made
     Obj                 pos;            // position
-    UInt                p;              // position, as a C integer
+    Int                 p;              // position, as a C integer
+    Int                 shift;          // shift of <p> by earlier 'x...'
     Obj                 val;            // value to assign into list
+    BOOL                splat;          // is this entry 'x...'?
 
     // ignore or code
     SKIP_IF_RETURNING();
@@ -2135,19 +2190,33 @@ void IntrListExprEndElm(IntrState * intr)
 
     // get the value
     val = PopObj(intr);
+    splat = (val == SplatMarker);
+    if (splat)
+        val = PopObj(intr);
 
     // get the position
     pos = PopObj(intr);
     p = INT_INTOBJ( pos );
 
-    // get the list
+    // get the list; a nonzero shift, if any, is stored above it
     list = PopObj(intr);
+    shift = 0;
+    if (IS_INTOBJ(list)) {
+        shift = INT_INTOBJ(list);
+        list = PopObj(intr);
+    }
 
-    // assign the element into the list
-    ASS_LIST( list, p, val );
+    // assign the element into the list; 'x...' takes 'Length(x)' positions
+    // instead of one
+    if (splat)
+        shift += SplatIntoList(list, p + shift, val) - 1;
+    else
+        ASS_LIST(list, p + shift, val);
 
     // push the list again
     PushObj(intr, list);
+    if (shift != 0)
+        PushObj(intr, INTOBJ_INT(shift));
 }
 
 void IntrListExprEnd(
@@ -2168,6 +2237,11 @@ void IntrListExprEnd(
         return;
     }
 
+    // drop the shift left by 'IntrListExprEndElm'
+    list = PopObj(intr);
+    if (IS_INTOBJ(list))
+        list = PopObj(intr);
+    PushObj(intr, list);
 
     // if this was a top level expression, restore the value of '~'
     if ( top ) {
@@ -2245,6 +2319,32 @@ void IntrListExprEnd(
         }
         PushObj(intr, list);
     }
+}
+
+
+/****************************************************************************
+**
+*F  IntrSplat( <call> )  . . . . . . . . . . . . . . . . . . interpret 'x...'
+*/
+void IntrSplat(IntrState * intr, BOOL call)
+{
+    // ignore or code
+    SKIP_IF_RETURNING();
+    SKIP_IF_IGNORING();
+    if (intr->coding > 0) {
+        CodeSplat(intr->cs);
+        return;
+    }
+
+    // in a call, take the entries now: the arguments after 'x...', which are
+    // evaluated before the call expands it, may change 'x'; a list
+    // expression takes them right away in 'IntrListExprEndElm'
+    if (call) {
+        Obj entries = NEW_PLIST(T_PLIST, 0);
+        SplatIntoList(entries, 1, PopObj(intr));
+        PushObj(intr, entries);
+    }
+    PushObj(intr, SplatMarker);
 }
 
 
@@ -4157,9 +4257,11 @@ static Int InitKernel (
     InitGlobalBag( &STATE(ErrorLVars), "STATE(ErrorLVars)"         );
     InitGlobalBag( &STATE(Tilde), "STATE(Tilde)" );
     InitGlobalBag( &VoidReturnMarker, "VoidReturnMarker");
+    InitGlobalBag( &SplatMarker, "SplatMarker");
 
-    // Create a bag which is not used anywhere else
+    // Create bags which are not used anywhere else
     VoidReturnMarker = NEW_STRING(0);
+    SplatMarker = NEW_STRING(0);
 
     InitFopyGVar( "CONVERT_FLOAT_LITERAL_EAGER", &CONVERT_FLOAT_LITERAL_EAGER);
 

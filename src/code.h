@@ -208,6 +208,7 @@ enum STAT_TNUM {
         STAT_PROCCALL_5ARGS,
         STAT_PROCCALL_6ARGS,
         STAT_PROCCALL_XARGS,
+        STAT_PROCCALL_SPLAT,
 
         STAT_PROCCALL_OPTS,
 
@@ -486,6 +487,7 @@ enum EXPR_TNUM {
     EXPR_FUNCCALL_5ARGS,
     EXPR_FUNCCALL_6ARGS,
     EXPR_FUNCCALL_XARGS,
+    EXPR_FUNCCALL_SPLAT,
     EXPR_FUNC,
 
     EXPR_FUNCCALL_OPTS,
@@ -518,10 +520,14 @@ enum EXPR_TNUM {
     EXPR_PERM_CYCLE,
     EXPR_LIST,
     EXPR_LIST_TILDE,
+    EXPR_LIST_SPLAT,
     EXPR_RANGE,
     EXPR_STRING,
     EXPR_REC,
     EXPR_REC_TILDE,
+
+    // 'x...' in a list expression or function call
+    EXPR_SPLAT,
 
     EXPR_FLOAT_EAGER,
     EXPR_FLOAT_LAZY,
@@ -1149,6 +1155,16 @@ void CodeListExprEndElm(CodeState * cs);
 
 void CodeListExprEnd(
     CodeState * cs, UInt nr, UInt range, UInt top, UInt tilde);
+
+
+/****************************************************************************
+**
+*F  CodeSplat()  . . . . . . . . . . . . . . . . . . . . . . . .  code 'x...'
+**
+**  'CodeSplat' marks the expression just coded, a list entry or function
+**  argument, as one whose entries are to be inserted in its place.
+*/
+void CodeSplat(CodeState * cs);
 
 
 /****************************************************************************
