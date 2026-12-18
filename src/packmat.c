@@ -544,7 +544,6 @@ static Obj NewLike(Obj obj, Obj type)
 // with its context's data instead of the context's immutable type. These
 // two set that type and leave other data objects to objects.c's handlers.
 static void (*MakeImmutableDatObjDefault)(Obj obj);
-static Obj (*CopyObjDatObjDefault)(Obj obj, Int mut);
 
 static void MakeImmutablePacked(Obj obj)
 {
@@ -561,6 +560,11 @@ static void MakeImmutablePacked(Obj obj)
     SetTypeDatObj(obj, type);
 }
 
+// Thread-safe copying (HPC-GAP) makes the copies immutable by
+// MakeImmutable instead
+#if !defined(USE_THREADSAFE_COPYING)
+static Obj (*CopyObjDatObjDefault)(Obj obj, Int mut);
+
 static Obj CopyObjPacked(Obj obj, Int mut)
 {
     const int bits = mut ? 0 : PackedBits(obj);
@@ -568,17 +572,14 @@ static Obj CopyObjPacked(Obj obj, Int mut)
         return CopyObjDatObjDefault(obj, mut);
     // the type first: an error must not interrupt the copy
     const Obj type = ResultType(TDATA(obj), bits & PK_MAT, FALSE);
-#ifdef HPCGAP
-    Obj copy = CopyObjDatObjDefault(obj, mut);
-#else
     // objects.c's CopyObjDatObj without its ResetFilterObj
     Obj copy = NewBag(T_DATOBJ, SIZE_OBJ(obj));
     memcpy(ADDR_OBJ(copy), CONST_ADDR_OBJ(obj), SIZE_OBJ(obj));
     PrepareCopy(obj, copy);
-#endif
     SetTypeDatObj(copy, type);
     return copy;
 }
+#endif
 
 // Copy of obj with type <type>, which must have the data of obj's type
 static Obj CopyAs(Obj obj, Obj type)
@@ -3004,8 +3005,10 @@ static Int InitKernel(StructInitInfo * module)
     // objects.c, whose handlers these call, is initialised before
     MakeImmutableDatObjDefault = MakeImmutableObjFuncs[T_DATOBJ];
     MakeImmutableObjFuncs[T_DATOBJ] = MakeImmutablePacked;
+#if !defined(USE_THREADSAFE_COPYING)
     CopyObjDatObjDefault = CopyObjFuncs[T_DATOBJ];
     CopyObjFuncs[T_DATOBJ] = CopyObjPacked;
+#endif
     return 0;
 }
 
