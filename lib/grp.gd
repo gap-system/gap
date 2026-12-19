@@ -410,6 +410,9 @@ DeclareOperation( "CanComputeIndex", [IsGroup,IsGroup] );
 DeclareProperty( "KnowsHowToDecompose", IsGroup );
 DeclareOperation( "KnowsHowToDecompose", [ IsGroup, IsList ] );
 
+# a computed `false' can later become `true', so the method stores only `true'
+SET_ATTRIBUTE_STORING( KnowsHowToDecompose, false );
+
 
 #############################################################################
 ##
