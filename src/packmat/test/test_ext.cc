@@ -934,13 +934,6 @@ void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
     CHECK(kr.holds(X, rkron(R, C, D)));
 }
 
-// Products poll about once per 2^16 word operations (POLL_WORK). Thin M
-// (at most cpw/2 columns, rows that share units): at least once per 2^16
-// words of M, each read for its row. Wide M over GF2 planes: M * v ANDs
-// each word of M with e planes of v, v * M adds a row for about e/2 of
-// the coefficients of v_i; at least half of that. v * M by bytes (GF2
-// planes, 5 <= e <= 8, at most 8 columns) counts 2e a row of M, 42 a word
-// at 3 columns; at least 20.
 // v * M stopped at its first poll leaves a valid object where there was
 // garbage: rows of M over many units, in shared units, and of 8 cells
 void test_vec_mul_stop()
@@ -966,6 +959,13 @@ void test_vec_mul_stop()
     }
 }
 
+// Products poll about once per 2^16 word operations (POLL_WORK). Thin M
+// (at most cpw/2 columns, rows that share units): at least once per 2^16
+// words of M, each read for its row. Wide M over GF2 planes: M * v ANDs
+// each word of M with e planes of v, v * M adds a row for about e/2 of
+// the coefficients of v_i; at least half of that. v * M by bytes (GF2
+// planes, 5 <= e <= 8, at most 8 columns) counts 2e a row of M, 42 a word
+// at 3 columns; at least 20.
 void test_product_polls()
 {
     const struct {
