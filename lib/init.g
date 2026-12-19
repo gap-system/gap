@@ -945,7 +945,7 @@ fi;
 
 #############################################################################
 ##
-##  Read init files, run a shell, and do exit-time processing.
+##  Read init files and run a shell. The kernel calls PROGRAM_CLEAN_UP.
 ##
 
 ResumeMethodReordering();
@@ -959,9 +959,7 @@ if GAPInfo.CommandLineOptions.norepl then
 elif IsHPCGAP and THREAD_UI() then
   ReadLib("hpc/consoleui.g");
   MULTI_SESSION();
-  PROGRAM_CLEAN_UP();
 else
   SESSION();
-  PROGRAM_CLEAN_UP();
 fi;
 
