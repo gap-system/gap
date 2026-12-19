@@ -1,5 +1,5 @@
 #@local F, F3, M, N, P, Q, R, v, w, u, l, d, h, x, y, L, fam, v2, p, t, z
-#@local M9, v9, C3, C9
+#@local M9, v9, C3, C9, tag
 gap> START_TEST( "matobjpacked.tst" );
 gap> ReadGapRoot( "tst/testinstall/MatrixObj/testpacked.g" );
 
@@ -364,6 +364,25 @@ gap> w := Immutable( v );;
 gap> w[1] := Z(7);
 Error, Vector Assignment: <v> must be a mutable vector (not a data object)
 gap> IsMutable( ShallowCopy( w ) );
+true
+
+# they keep the other filters of the object, over both fields
+gap> tag := NewFilter( "IsTaggedPackedObj" );;
+gap> ForAll( [ GF(3), GF(9), GF(3) ], F ->
+>      ForAll( [ [ IdentityMatrix( IsPackedMatrixRep, F, 2 ),
+>                  SetIsDiagonalMatrix, HasIsDiagonalMatrix ],
+>                [ ZeroVector( IsPackedVectorRep, F, 2 ), SetIsZero,
+>                  HasIsZero ] ],
+>        function( x )
+>          local c, keeps;
+>          c := x[1];
+>          x[2]( c, true );
+>          SetFilterObj( c, tag );
+>          keeps := y -> not IsMutable( y ) and x[3]( y ) and tag( y ) and
+>                        y = c and IsIdenticalObj( BaseDomain( y ), F );
+>          return keeps( Immutable( c ) ) and keeps( Immutable( [ c ] )[1] )
+>                 and IsMutable( c ) and keeps( MakeImmutable( c ) );
+>        end ) );
 true
 
 #

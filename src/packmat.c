@@ -576,23 +576,38 @@ static Obj NewLike(Obj obj, Obj type)
 // through NEW_TYPE, whose cache keeps one type per hash of the flags in a
 // family. GF(p) and its extension fields share their families, and their
 // packed types have equal flags, so a packed object would get a new type
-// with its context's data instead of the context's immutable type. These
-// two set that type and leave other data objects to objects.c's handlers.
+// with its context's data instead of the context's immutable type. The two
+// handlers below set that type.
+
+// The immutable type of obj's context if obj is a packed object of the
+// context's mutable type, else 0: then obj is left to objects.c's handlers,
+// as a type with more filters, such as known properties, keeps them
+static Obj ImmutableSibling(Obj obj)
+{
+    const int bits = PackedBits(obj);
+    if (!bits)
+        return 0;
+    const BOOL mat = (bits & PK_MAT) != 0;
+    const Obj  tdata = TDATA(obj);
+    if (TYPE_DATOBJ(obj) != ResultType(tdata, mat, TRUE))
+        return 0;
+    return CheckedSibling(tdata, SiblingOf(mat, FALSE));
+}
+
 static void (*MakeImmutableDatObjDefault)(Obj obj);
 
 static void MakeImmutablePacked(Obj obj)
 {
-    const int bits = PackedBits(obj);
-    if (!bits) {
-        MakeImmutableDatObjDefault(obj);
-        return;
-    }
-    const Obj type = ResultType(TDATA(obj), bits & PK_MAT, FALSE);
+    const Obj type = ImmutableSibling(obj);
 #ifdef HPCGAP
     // also makes the bag public or read-only
     MakeImmutableDatObjDefault(obj);
+#else
+    if (!type)
+        MakeImmutableDatObjDefault(obj);
 #endif
-    SetTypeDatObj(obj, type);
+    if (type)
+        SetTypeDatObj(obj, type);
 }
 
 // Thread-safe copying (HPC-GAP) makes the copies immutable by
@@ -602,11 +617,11 @@ static Obj (*CopyObjDatObjDefault)(Obj obj, Int mut);
 
 static Obj CopyObjPacked(Obj obj, Int mut)
 {
-    const int bits = mut ? 0 : PackedBits(obj);
-    if (!bits)
+    // before PrepareCopy: if the context's check raises an error, obj has no
+    // forwarding pointer yet (COPY_OBJ may have marked a list around it)
+    const Obj type = mut ? 0 : ImmutableSibling(obj);
+    if (!type)
         return CopyObjDatObjDefault(obj, mut);
-    // the type first: an error must not interrupt the copy
-    const Obj type = ResultType(TDATA(obj), bits & PK_MAT, FALSE);
     // objects.c's CopyObjDatObj without its ResetFilterObj
     Obj copy = NewBag(T_DATOBJ, SIZE_OBJ(obj));
     memcpy(ADDR_OBJ(copy), CONST_ADDR_OBJ(obj), SIZE_OBJ(obj));
