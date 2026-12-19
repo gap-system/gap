@@ -107,5 +107,43 @@ true
 gap> IsSubset( Source( nice2 ), G2 );
 true
 
+# 'DegreeOfMatrixGroup', its synonym 'DimensionOfMatrixGroup', and 'Degree'
+gap> G:= Group( [ [ 0, 1, 0 ], [ 0, 0, 1 ], [ 1, 0, 0 ] ] );;
+gap> HasDegreeOfMatrixGroup( G );
+false
+gap> DegreeOfMatrixGroup( G );
+3
+gap> HasDegreeOfMatrixGroup( G ) and HasDimensionOfMatrixGroup( G );
+true
+gap> Degree( G );
+3
+gap> DimensionOfMatrixGroup( G );
+3
+gap> Degree( GL( 4, 3 ) );
+4
+gap> Degree( Group( [], IdentityMat( 2 ) ) );
+2
+gap> IsIdenticalObj( DimensionOfMatrixGroup, DegreeOfMatrixGroup );
+true
+gap> IsIdenticalObj( HasDimensionOfMatrixGroup, HasDegreeOfMatrixGroup );
+true
+gap> IsIdenticalObj( SetDimensionOfMatrixGroup, SetDegreeOfMatrixGroup );
+true
+gap> G:= Group( [ [ 0, 1 ], [ 1, 0 ] ] );;
+gap> HasDegreeOfMatrixGroup( G );
+false
+gap> SetDimensionOfMatrixGroup( G, 2 );
+gap> HasDegreeOfMatrixGroup( G );
+true
+gap> DegreeOfMatrixGroup( G );
+2
+
+# subgroups inherit a known degree
+gap> H:= Subgroup( G, [ One( G ) ] );;
+gap> HasDegreeOfMatrixGroup( H );
+true
+gap> Degree( H );
+2
+
 #
 gap> STOP_TEST( "grpmat.tst" );
