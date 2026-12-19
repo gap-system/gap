@@ -286,7 +286,8 @@ end );
 ##  In earlier versions, this function had an argument; now we ignore it.
 ##
 InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
-    local pkgdirs, pkgdir, pkgdirstrs, ignore, name, file, files, record, r;
+    local pkgdirs, pkgdir, pkgdirstrs, ignore, name, file, files, record, r,
+          infos;
 
     if IsBound( GAPInfo.PackagesInfoInitialized ) and
        GAPInfo.PackagesInfoInitialized = true then
@@ -372,31 +373,33 @@ InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
       fi;
     od;
 
-    # Sort the available info records by their version numbers.
-    # (Sort stably in order to make sure that an instance from the first
-    # possible root path gets chosen if the same version of a package
-    # is available in several root paths.
-    # Note that 'CompareVersionNumbers' returns 'true'
-    # if the two arguments are equal.)
-    StableSortParallel( List( GAPInfo.PackagesInfo, r -> r.Version ),
-                  GAPInfo.PackagesInfo,
-                  { a, b } -> not CompareVersionNumbers( a, b, "equal" ) and CompareVersionNumbers( a, b ) );
-
     # Turn the lists into records.
     record:= rec();
     for r in GAPInfo.PackagesInfo do
       name:= LowercaseString( r.PackageName );
       if IsBound( record.( name ) ) then
-        record.( name ) := Concatenation( record.( name ), [ r ] );
+        Add( record.( name ), r );
       else
         record.( name ):= [ r ];
       fi;
+    od;
+
+    # Sort the info records of each package by their version numbers.
+    # (Sort stably in order to make sure that an instance from the first
+    # possible root path gets chosen if the same version of a package
+    # is available in several root paths.
+    # Note that 'CompareVersionNumbers' returns 'true'
+    # if the two arguments are equal.)
+    for name in RecNames( record ) do
+      infos:= record.( name );
+      StableSortParallel( List( infos, r -> r.Version ), infos,
+          { a, b } -> not CompareVersionNumbers( a, b, "equal" ) and CompareVersionNumbers( a, b ) );
       if IsHPCGAP then
         # FIXME: we make the package info record immutable, to
         # allow access from multiple threads; but that in turn
         # can break packages, which rely on their package info
         # record being readable (see issue #2568)
-        MakeImmutable( record.( name ) );
+        MakeImmutable( infos );
       fi;
     od;
     GAPInfo.PackagesInfo:= AtomicRecord(record);
