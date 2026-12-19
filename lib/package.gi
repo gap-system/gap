@@ -167,7 +167,7 @@ InstallGlobalFunction( SetPackageInfo, function( record )
 ##  directory pkgdir, return a list of their paths.
 ##
 BindGlobal( "FindPackageInfosInSubdirectories", function( pkgdir, name )
-    local pkgpath, file, files, subdir;
+    local pkgpath, file, files, subdirs, subdir;
     pkgpath:= Filename( [ pkgdir ], name );
     # This can be 'fail' if 'name' is a void link.
     if pkgpath = fail then
@@ -185,8 +185,13 @@ BindGlobal( "FindPackageInfosInSubdirectories", function( pkgdir, name )
                       Concatenation( name, "/PackageInfo.g" ) );
     if file = fail then
       files := [];
+      subdirs:= DirectoryContents( pkgpath );
+      if subdirs = fail then
+        # 'pkgpath' is unreadable
+        return [];
+      fi;
       # Perhaps some subdirectories contain `PackageInfo.g' files.
-      for subdir in Set( DirectoryContents( pkgpath ) ) do
+      for subdir in Set( subdirs ) do
         if not subdir in [ ".", ".." ] then
           pkgpath:= Filename( [ pkgdir ],
                               Concatenation( name, "/", subdir ) );
@@ -286,7 +291,8 @@ end );
 ##  In earlier versions, this function had an argument; now we ignore it.
 ##
 InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
-    local pkgdirs, pkgdir, pkgdirstrs, ignore, name, file, files, record, r;
+    local pkgdirs, pkgdir, pkgdirstrs, ignore, names, name, file, files,
+          record, r;
 
     if IsBound( GAPInfo.PackagesInfoInitialized ) and
        GAPInfo.PackagesInfoInitialized = true then
@@ -360,8 +366,13 @@ InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
       if file <> fail then
         AddPackageInfos( [ [ file, "" ] ], pkgdir, ignore );
       else
+        names:= DirectoryContents( pkgdir );
+        if names = fail then
+          # 'pkgdir' is missing or unreadable
+          continue;
+        fi;
         # Loop over subdirectories of this package directory.
-        for name in Set( DirectoryContents( pkgdir ) ) do
+        for name in Set( names ) do
 
             ## Get all package dirs
             files := FindPackageInfosInSubdirectories( pkgdir, name );

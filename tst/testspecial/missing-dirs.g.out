@@ -1,0 +1,7 @@
+gap> #GAPOPTS --packagedirs /nonexistent/pkgdir -l /nonexistent/rootdir;
+gap> # GAP starts despite a missing package directory and root directory
+gap> Directory( "/nonexistent/pkgdir" ) in GAPInfo.PackageDirectories;
+true
+gap> "/nonexistent/rootdir/" in GAPInfo.RootPaths;
+true
+gap> QUIT;
