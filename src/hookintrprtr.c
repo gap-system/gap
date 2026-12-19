@@ -27,8 +27,7 @@
 // List of active hooks
 struct InterpreterHooks * activeHooks[MAX_HOOK_COUNT];
 
-// Number of active hooks
-static Int HookActiveCount;
+Int HookActiveCount;
 
 /****************************************************************************
 **

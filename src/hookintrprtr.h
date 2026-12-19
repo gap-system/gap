@@ -83,6 +83,9 @@ enum { MAX_HOOK_COUNT = 6 };
 
 extern struct InterpreterHooks * activeHooks[MAX_HOOK_COUNT];
 
+// number of non-zero entries of 'activeHooks'
+extern Int HookActiveCount;
+
 BOOL ActivateHooks(struct InterpreterHooks * hook);
 BOOL DeactivateHooks(struct InterpreterHooks * hook);
 
@@ -105,6 +108,8 @@ BOOL DeactivateHooks(struct InterpreterHooks * hook);
 #define GAP_HOOK_LOOP(member, ...)                                           \
     do {                                                                     \
         struct InterpreterHooks * hook;                                      \
+        if (!HookActiveCount)                                                \
+            break;                                                           \
         for (int i = 0; i < MAX_HOOK_COUNT; ++i) {                           \
             hook = activeHooks[i];                                           \
             if (hook && hook->member) {                                      \
