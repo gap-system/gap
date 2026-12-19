@@ -57,8 +57,9 @@ InstallMethod( PackedTypes, [ IsSemiring ],
       type := ElementsFamily( FamilyObj( R ) )!.typeOfZmodnZObj;
     fi;
 
-    # The types contain 'data', and 'data' contains a list of the types for
-    # the kernel. That list is filled afterwards. In HPC-GAP it must be
+    # The kernel knows these positions as 'enum DataPos' and 'enum TypePos' in
+    # src/packmat.cc. The types contain 'data', and 'data' contains a list of
+    # the types, which is filled afterwards. In HPC-GAP that list must be
     # atomic for this, since 'NewType' makes 'data' read-only there.
     list := MakeWriteOnceAtomic( [] );
     data := [ R, size, elements, residues, type, list ];
@@ -105,18 +106,16 @@ InstallTagBasedMethod( NewZeroVector, IsPackedVectorRep,
 
 InstallTagBasedMethod( NewMatrix, IsPackedMatrixRep,
   function( filter, R, ncols, list )
-    local nd, M, i, row;
+    local M, i, row;
 
-    # If 'list' is a flat list of entries then cut it into rows.
-    if Length( list ) > 0 and not IsVectorObj( list[1] ) then
-      nd := NestingDepthA( list );
-      if nd < 2 or nd mod 2 = 1 then
-        if Length( list ) mod ncols <> 0 then
-          ErrorNoReturn( "the length of <list> must be a multiple of <ncols>" );
-        fi;
-        list := List( [ 0, ncols .. Length( list ) - ncols ],
-                      i -> list{ [ i + 1 .. i + ncols ] } );
+    # 'list' may be a flat list of entries, which are never lists themselves.
+    if Length( list ) > 0 and
+       not ( IsList( list[1] ) or IsVectorObj( list[1] ) ) then
+      if Length( list ) mod ncols <> 0 then
+        ErrorNoReturn( "the length of <list> must be a multiple of <ncols>" );
       fi;
+      list := List( [ 0, ncols .. Length( list ) - ncols ],
+                    i -> list{ [ i + 1 .. i + ncols ] } );
     fi;
 
     M := PACKMAT_NEW( PackedTypes( R )[1], Length( list ), ncols );
@@ -196,9 +195,11 @@ InstallMethod( \<, [ "IsPackedVectorRep", "IsPackedVectorRep" ], PACKMAT_LT );
 ##
 ##  Arithmetic and similar operations
 ##
-##  These convert their arguments to 'IsGenericMatrixRep' and
-##  'IsPlistVectorRep', whose methods check that the operands fit together,
-##  and convert the result back.
+##  These are computed in 'IsGenericMatrixRep' and 'IsPlistVectorRep'. The
+##  default methods in lib/matobj.gi are not enough: there are none for M * N
+##  and for transposing, and the others do not check sizes and base domains,
+##  fail for matrices without rows or for singular matrices, or change the
+##  representation. (The lengths in v + w are not checked here either.)
 ##
 BindGlobal( "PACKMAT_Convert", function( filtM, filtV, obj )
     local new;
@@ -207,7 +208,7 @@ BindGlobal( "PACKMAT_Convert", function( filtM, filtV, obj )
     elif IsVectorObj( obj ) then
       new := Vector( filtV, BaseDomain( obj ), obj );
     else
-      return obj;  # for example a scalar, or 'fail' as inverse
+      return obj;  # positions, a base domain, or 'fail' as inverse
     fi;
     if not IsMutable( obj ) then
       MakeImmutable( new );
@@ -226,20 +227,15 @@ BindGlobal( "PACKMAT_InstallViaGeneric", function( op, filters... )
   end );
 
 PACKMAT_InstallViaGeneric( \+, IsPackedMatrixRep, IsPackedMatrixRep );
-PACKMAT_InstallViaGeneric( \-, IsPackedMatrixRep, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( \*, IsPackedMatrixRep, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( \*, IsPackedMatrixRep, IsPackedVectorRep );
 PACKMAT_InstallViaGeneric( \*, IsPackedVectorRep, IsPackedMatrixRep );
-PACKMAT_InstallViaGeneric( \*, IsPackedMatrixRep, IsScalar );
-PACKMAT_InstallViaGeneric( \*, IsScalar, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( AdditiveInverseMutable, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( InverseMutable, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( TransposedMatMutable, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( ExtractSubMatrix, IsPackedMatrixRep, IsList, IsList );
 PACKMAT_InstallViaGeneric( \+, IsPackedVectorRep, IsPackedVectorRep );
 PACKMAT_InstallViaGeneric( \-, IsPackedVectorRep, IsPackedVectorRep );
-PACKMAT_InstallViaGeneric( \*, IsPackedVectorRep, IsScalar );
-PACKMAT_InstallViaGeneric( \*, IsScalar, IsPackedVectorRep );
 PACKMAT_InstallViaGeneric( PositionNonZero, IsPackedVectorRep );
 PACKMAT_InstallViaGeneric( PositionNonZero, IsPackedVectorRep, IsInt );
 PACKMAT_InstallViaGeneric( ChangedBaseDomain, IsPackedMatrixRep, IsSemiring );
@@ -250,60 +246,34 @@ PACKMAT_InstallViaGeneric( ChangedBaseDomain, IsPackedVectorRep, IsSemiring );
 ##
 ##  Printing
 ##
-BindGlobal( "PACKMAT_Prefix", function( obj )
-    if IsMutable( obj ) then
-      return "<";
+BindGlobal( "PACKMAT_Description", function( obj )
+    local str;
+    str := "";
+    if not IsMutable( obj ) then
+      str := "immutable ";
     fi;
-    return "<immutable ";
+    if IsVectorObj( obj ) then
+      return Concatenation( str, "packed vector over ",
+                 String( BaseDomain( obj ) ), " of length ",
+                 String( Length( obj ) ) );
+    fi;
+    return Concatenation( str, String( NrRows( obj ) ), "x",
+               String( NrCols( obj ) ), " packed matrix over ",
+               String( BaseDomain( obj ) ) );
   end );
 
 InstallMethod( ViewString, [ "IsPackedMatrixRep" ],
-  M -> Concatenation( PACKMAT_Prefix( M ), String( NrRows( M ) ), "x",
-           String( NrCols( M ) ), " packed matrix over ",
-           String( BaseDomain( M ) ), ">" ) );
+  M -> Concatenation( "<", PACKMAT_Description( M ), ">" ) );
 
 InstallMethod( ViewString, [ "IsPackedVectorRep" ],
-  v -> Concatenation( PACKMAT_Prefix( v ), "packed vector over ",
-           String( BaseDomain( v ) ), " of length ",
-           String( Length( v ) ), ">" ) );
+  v -> Concatenation( "<", PACKMAT_Description( v ), ">" ) );
 
-InstallMethod( String, [ "IsPackedMatrixRep" ],
-  M -> Concatenation( "NewMatrix(IsPackedMatrixRep,",
-           String( BaseDomain( M ) ), ",", String( NrCols( M ) ), ",",
-           String( Unpack( M ) ), ")" ) );
+# 'ViewString' of a list, unlike 'String', contains hints for line breaks.
+InstallMethod( DisplayString, [ "IsPackedMatrixRep" ],
+  M -> Concatenation( "<", PACKMAT_Description( M ), ":\n[",
+           JoinStringsWithSeparator( List( Unpack( M ), ViewString ), "\n " ),
+           "\n]>\n" ) );
 
-InstallMethod( String, [ "IsPackedVectorRep" ],
-  v -> Concatenation( "NewVector(IsPackedVectorRep,",
-           String( BaseDomain( v ) ), ",", String( Unpack( v ) ), ")" ) );
-
-# 'Print' breaks the lines of a list better than those of a string.
-InstallMethod( PrintObj, [ "IsPackedMatrixRep" ],
-  function( M )
-    Print( "NewMatrix(IsPackedMatrixRep,", String( BaseDomain( M ) ), ",",
-           NrCols( M ), ",", Unpack( M ), ")" );
-  end );
-
-InstallMethod( PrintObj, [ "IsPackedVectorRep" ],
-  function( v )
-    Print( "NewVector(IsPackedVectorRep,", String( BaseDomain( v ) ), ",",
-           Unpack( v ), ")" );
-  end );
-
-InstallMethod( Display, [ "IsPackedMatrixRep" ],
-  function( M )
-    local prefix, row;
-    Print( PACKMAT_Prefix( M ), NrRows( M ), "x", NrCols( M ),
-           " packed matrix over ", BaseDomain( M ), ":\n" );
-    prefix := "[";
-    for row in Unpack( M ) do
-      Print( prefix, row, "\n" );
-      prefix := " ";
-    od;
-    Print( "]>\n" );
-  end );
-
-InstallMethod( Display, [ "IsPackedVectorRep" ],
-  function( v )
-    Print( "<a packed vector over ", BaseDomain( v ), ":\n" );
-    Print( Unpack( v ), "\n>\n" );
-  end );
+InstallMethod( DisplayString, [ "IsPackedVectorRep" ],
+  v -> Concatenation( "<", PACKMAT_Description( v ), ":\n",
+           ViewString( Unpack( v ) ), "\n>\n" ) );

@@ -49,8 +49,6 @@ extern "C" {
 
 }    // extern "C"
 
-#include "packmat_kernels.h"
-
 #include <string.h>
 
 
@@ -79,12 +77,10 @@ enum DataPos {
     DATA_TYPES = 6,
 };
 
-// Positions in the list of types
+// Positions in the list of types; each is followed by the immutable type
 enum TypePos {
     MUTABLE_MATRIX = 1,
-    IMMUTABLE_MATRIX = 2,
     MUTABLE_VECTOR = 3,
-    IMMUTABLE_VECTOR = 4,
 };
 
 // The part of a packed matrix before the entries
@@ -94,8 +90,9 @@ struct PackedHeader {
     UInt ncols;
 };
 
-// Limit for the size of a packed object in bytes. It is half of the limit for
-// bags, so that the size of the header can be added without an overflow.
+// Limit for the size of a packed object in bytes: half of the limit for all
+// bags, since 'NewBag' adds the size of its own header and rounds up, which
+// must not overflow on 32-bit systems
 static const UInt MAX_PACKED_SIZE = (UInt)1 << (sizeof(UInt) == 8 ? 47 : 31);
 
 // Copies of global variables set in lib/matobjpacked.gd and .gi
@@ -180,12 +177,31 @@ static void * Entries(Obj obj)
 // The residue stored as entry number i, counted from 0 and row after row
 static UInt4 GetEntry(Obj obj, UInt i)
 {
-    return get_entry(ConstEntries(obj), EntrySize(obj), i);
+    const void * entries = ConstEntries(obj);
+    switch (EntrySize(obj)) {
+    case 1:
+        return ((const UInt1 *)entries)[i];
+    case 2:
+        return ((const UInt2 *)entries)[i];
+    default:
+        return ((const UInt4 *)entries)[i];
+    }
 }
 
 static void SetEntry(Obj obj, UInt i, UInt4 residue)
 {
-    set_entry(Entries(obj), EntrySize(obj), i, residue);
+    void * entries = Entries(obj);
+    switch (EntrySize(obj)) {
+    case 1:
+        ((UInt1 *)entries)[i] = (UInt1)residue;
+        break;
+    case 2:
+        ((UInt2 *)entries)[i] = (UInt2)residue;
+        break;
+    default:
+        ((UInt4 *)entries)[i] = residue;
+        break;
+    }
 }
 
 
@@ -207,6 +223,7 @@ static Obj ElementOfResidue(Obj data, UInt4 residue)
     ADDR_OBJ(x)[1] = r;
     CHANGED_BAG(x);
 #ifdef HPCGAP
+    // like all residue classes there, so that threads can share it
     MakeBagReadOnly(x);
 #endif
     return x;
@@ -312,8 +329,10 @@ static UInt GetIndex(Obj index, const char * argname, UInt max)
 
 /****************************************************************************
 **
-*F  FuncPACKMAT_SET_ROW( <self>, <obj>, <row>, <list> ) . .  set row <row> of
-*F                                    the mutable <obj> to the entries <list>
+*F  FuncPACKMAT_SET_ROW( <self>, <obj>, <row>, <list> )
+**
+**  Set row <row> of <obj> to the entries <list>. That <obj> is mutable is not
+**  checked, since only the constructors call this.
 */
 static Obj FuncPACKMAT_SET_ROW(Obj self, Obj obj, Obj row, Obj list)
 {
@@ -354,6 +373,9 @@ static Obj FuncPACKMAT_ROW(Obj self, Obj obj, Obj row)
 /****************************************************************************
 **
 *F * * * * * * * * * * * * * *  single entries * * * * * * * * * * * * * * * *
+**
+**  The assignments do not check that <mat> or <vec> is mutable, since they
+**  are installed as methods only for mutable objects.
 */
 
 // The number of entry [row,col] of the matrix <mat>, for 'GetEntry'
@@ -432,25 +454,28 @@ static Obj FuncPACKMAT_LT(Obj self, Obj a, Obj b)
     if (BaseDomain(a) != BaseDomain(b))
         ErrorMayQuit("<a> and <b> must have the same base domain", 0, 0);
 
-    // compare the entries that both have; rows of different lengths differ,
-    // so then only the first row matters
+    Obj        data = TypeData(a);
     const UInt nra = NrRows(a), nca = NrCols(a);
     const UInt nrb = NrRows(b), ncb = NrCols(b);
-    const UInt nc = nca < ncb ? nca : ncb;
-    UInt       nr = nra < nrb ? nra : nrb;
-    if (nca != ncb && nr > 1)
-        nr = 1;
-    const UInt i = first_difference(ConstEntries(a), ConstEntries(b),
-                                    EntrySize(a), nr * nc);
-    if (i < nr * nc) {
-        Obj data = TypeData(a);
-        Obj x = ElementOfResidue(data, GetEntry(a, i));
-        Obj y = ElementOfResidue(data, GetEntry(b, i));
-        return LT(x, y) ? True : False;
+
+    // the first difference in the common part of a common row decides; if
+    // there is none, the shorter row is smaller
+    for (UInt i = 0; i < nra && i < nrb; i++) {
+        for (UInt j = 0; j < nca && j < ncb; j++) {
+            const UInt4 r = GetEntry(a, i * nca + j);
+            const UInt4 s = GetEntry(b, i * ncb + j);
+            if (r != s) {
+                Obj x = ElementOfResidue(data, r);
+                Obj y = ElementOfResidue(data, s);
+                return LT(x, y) ? True : False;
+            }
+        }
+        if (nca != ncb)
+            return nca < ncb ? True : False;
     }
 
-    // one is a beginning of the other, or there are no common entries
-    if (nra != nrb && (nr == 0 || nca == ncb))
+    // all common rows are equal
+    if (nra != nrb)
         return nra < nrb ? True : False;
     return nca < ncb ? True : False;
 }
@@ -489,7 +514,6 @@ static Int InitKernel(StructInitInfo * module)
 {
     InitHdlrFuncsFromTable(GVarFuncs);
 
-    // not 'ImportFuncFromLibrary', which is only for what lib/read1.g reads
     InitFopyGVar("IsPackedMatrixRep", &IsPackedMatrixRepFilt);
     InitFopyGVar("IsPackedVectorRep", &IsPackedVectorRepFilt);
     InitFopyGVar("PACKMAT_ResidueInBaseDomain", &ResidueInBaseDomainFunc);

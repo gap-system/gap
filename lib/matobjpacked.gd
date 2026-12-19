@@ -24,11 +24,14 @@
 ##  An object <A>obj</A> in <Ref Filt="IsPackedMatrixRep"/> describes
 ##  a matrix object (see <Ref Filt="IsMatrixObj"/>) which stores all its
 ##  entries together in one block of memory, with 1, 2 or 4 bytes per entry.
-##  Its base domain
-##  (see <Ref Attr="BaseDomain" Label="for a matrix object"/>) is either
+##  Such matrices are created only on request, for example by
+##  <C>Matrix( IsPackedMatrixRep, R, list )</C>
+##  (see <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>).
+##  The base domain <C>R</C> must be
 ##  a field with <M>p</M> elements for a prime <M>p &lt; 2^{32}</M>,
 ##  or a residue class ring <C>Integers mod </C><M>n</M> with
 ##  <M>n \leq 2^{32}</M> (see <Ref Func="ZmodnZ"/>).
+##  Anything else, such as <C>GF(9)</C>, is an error.
 ##  <P/>
 ##  This representation is not a row list matrix, so direct row access via
 ##  <M>M[i]</M> is not supported. The operations from
@@ -36,13 +39,19 @@
 ##  can be used instead.
 ##  <P/>
 ##  Two such matrices are equal if and only if they have identical base
-##  domains, the same dimensions and the same entries. The comparison with
-##  <C>&lt;</C> requires identical base domains, and orders the matrices like
-##  the lists of their rows.
+##  domains, the same dimensions and the same entries. For example, matrices
+##  over <C>GF(7)</C>, <C>Integers mod 7</C> and <C>Field( Z(7) )</C> are
+##  never equal, although the three fields are equal and look alike when
+##  printed. The comparison with <C>&lt;</C> requires identical base domains,
+##  and orders the matrices like the lists of their rows.
 ##  <P/>
-##  This representation is new in &GAP; 4.18. It is never chosen by default,
-##  and so far it saves memory but not time, because arithmetic is done in
-##  <Ref Filt="IsGenericMatrixRep"/>.
+##  These matrices need less memory than those in
+##  <Ref Filt="IsGenericMatrixRep"/>. For fields with at most <M>256</M>
+##  elements, <Ref Filt="IsGF2MatrixRep"/> and <Ref Filt="Is8BitMatrixRep"/>
+##  can need even less. Arithmetic is not faster so far, because it is done
+##  in <Ref Filt="IsGenericMatrixRep"/>.
+##  <P/>
+##  This representation is new in &GAP; 4.18.
 ##  <P/>
 ##  <Example><![CDATA[
 ##  gap> M:= Matrix( IsPackedMatrixRep, GF(5), [ [ 1, 2 ], [ 3, 4 ] ] * Z(5)^0 );
