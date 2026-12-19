@@ -405,14 +405,19 @@ EXPORT_INLINE const Obj *CONST_ADDR_OBJ(Obj obj)
 *S  POS_FLAGS_TYPE . . . . . .  position where the flags of a type are stored
 *S  POS_DATA_TYPE . . . . . . . . position where the data of a type is stored
 *S  POS_NUMB_TYPE . . . . . . . position where the number of a type is stored
+*S  POS_IMMUTABLE_TYPE . . . . . . . cached type without 'IsMutable', if any
 *S  POS_FIRST_FREE_TYPE . . . . .  first position that has no overall meaning
+**
+**  'NEW_TYPE' copies and compares only the positions from
+**  'POS_FIRST_FREE_TYPE' on, so a subtype does not inherit the cache.
 */
 enum {
     POS_FAMILY_TYPE = 1,
     POS_FLAGS_TYPE = 2,
     POS_DATA_TYPE = 3,
     POS_NUMB_TYPE = 4,
-    POS_FIRST_FREE_TYPE = 5,
+    POS_IMMUTABLE_TYPE = 5,
+    POS_FIRST_FREE_TYPE = 6,
 };
 
 
