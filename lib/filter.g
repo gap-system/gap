@@ -458,6 +458,96 @@ end );
 
 #############################################################################
 ##
+#F  ForbidFilter( <filt>, <reason> )
+##
+##  <#GAPDoc Label="ForbidFilter">
+##  <ManSection>
+##  <Func Name="ForbidFilter" Arg="filt, reason"/>
+##
+##  <Description>
+##  declares that no object may lie in the filter <A>filt</A>,
+##  which is usually the meet of filters that exclude each other.
+##  From then on, &GAP; signals an error instead of creating a type
+##  (see&nbsp;<Ref Func="NewType"/>) whose filters include or imply
+##  <A>filt</A>.
+##  This also affects existing objects:
+##  if <Ref Func="SetFilterObj"/> or a setter would put an object into
+##  <A>filt</A> then an error is signalled and the object keeps its type.
+##  The string <A>reason</A> is shown in the error message.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> DeclareCategory( "IsLeftHanded", IsObject );
+##  gap> DeclareCategory( "IsRightHanded", IsObject );
+##  gap> ForbidFilter( IsLeftHanded and IsRightHanded, "choose one" );
+##  gap> NewType( NewFamily( "Hands" ), IsLeftHanded and IsRightHanded );
+##  Error, no object may lie in (IsLeftHanded and IsRightHanded): choose one
+##  ]]></Example>
+##  <P/>
+##  Types that were created before the call, and objects with these types,
+##  are not checked.
+##  Thus it is advisable to call <Ref Func="ForbidFilter"/> right after the
+##  declaration of the filters involved.
+##  <P/>
+##  <Ref Func="ForbidFilter"/> was introduced in &GAP; 4.18.
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+##  Forbidden filters imply 'IsImpossible', so 'NEW_TYPE' needs to test just
+##  this one filter. 'FORBIDDEN_FILTERS' is used only for the error message.
+##
+DeclareFilter( "IsImpossible", 0 );
+
+BIND_GLOBAL( "FORBIDDEN_FILTERS", [] );
+if IsHPCGAP then
+    LockAndMigrateObj(FORBIDDEN_FILTERS, FILTER_REGION);
+fi;
+
+BIND_GLOBAL( "ForbidFilter", function( filt, reason )
+    if not IS_FILTER( filt ) then
+      Error( "<filt> must be a filter" );
+    elif not IS_STRING( reason ) then
+      Error( "<reason> must be a string" );
+    fi;
+
+    atomic FILTER_REGION do
+      ADD_LIST( FORBIDDEN_FILTERS,
+                MakeImmutable( [ FLAGS_FILTER( filt ), NAME_FUNC( filt ),
+                                 IMMUTABLE_COPY_OBJ( reason ) ] ) );
+    od;
+    InstallTrueMethod( IsImpossible, filt );
+end );
+
+
+#############################################################################
+##
+#F  FORBIDDEN_FILTER_ERROR( <flags> )
+##
+##  signals the error for <flags>, which contains 'IsImpossible'.
+##
+BIND_GLOBAL( "FORBIDDEN_FILTER_ERROR", function( flags )
+    local entry, found;
+
+    found := fail;
+    atomic readonly FILTER_REGION do
+      for entry in FORBIDDEN_FILTERS do
+        if IS_SUBSET_FLAGS( flags, entry[1] ) then
+          found := entry;
+          break;
+        fi;
+      od;
+    od;
+
+    if found = fail then
+      # 'IsImpossible' was used directly, without 'ForbidFilter'
+      ErrorNoReturn( "no object may lie in IsImpossible" );
+    fi;
+    ErrorNoReturn( "no object may lie in ", found[2], ": ", found[3] );
+end );
+
+
+#############################################################################
+##
 #F  IS_ELEMENTARY_FILTER( <x> )
 ##
 ##  function to test whether <x> is an elementary filter.

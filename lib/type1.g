@@ -205,6 +205,8 @@ end );
 NEW_TYPE_CACHE_MISS  := 0;
 NEW_TYPE_CACHE_HIT   := 0;
 
+BIND_GLOBAL( "IsImpossibleFlags", FLAGS_FILTER( IsImpossible ) );
+
 BIND_GLOBAL( "NEW_TYPE", function ( family, flags, data, parent )
     local   lock, hash,  cache,  cached,  type, ncache, ncl, t, i, match;
 
@@ -268,6 +270,14 @@ BIND_GLOBAL( "NEW_TYPE", function ( family, flags, data, parent )
             fi;
         fi;
         NEW_TYPE_CACHE_MISS := NEW_TYPE_CACHE_MISS + 1;
+    fi;
+
+    # refuse to create types in forbidden filters, see 'ForbidFilter'
+    if IS_SUBSET_FLAGS( flags, IsImpossibleFlags ) then
+        if IsHPCGAP then
+            UNLOCK(lock);
+        fi;
+        FORBIDDEN_FILTER_ERROR( flags );
     fi;
 
     # get next type id

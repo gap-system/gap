@@ -338,6 +338,12 @@ DeclareRepresentation( "IsPositionalObjectRep", IS_OBJECT );
 DeclareRepresentation( "IsComponentObjectRep", IS_OBJECT );
 DeclareRepresentation( "IsDataObjectRep", IS_OBJECT );
 
+# TODO: enable once qpa (1.38) and fr (2.4.13) have releases that no longer
+# create such objects, see https://github.com/gap-system/gap/pull/6985
+#ForbidFilter( IsPositionalObjectRep and IsComponentObjectRep,
+#    "an object is stored either as a list or as a record \
+#(IsAttributeStoringRep implies IsComponentObjectRep)" );
+
 # the following are for HPC-GAP, but we also provide them in plain GAP, to
 # make it easier to write code which works in both.
 DeclareRepresentation( "IsNonAtomicComponentObjectRep",
