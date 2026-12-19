@@ -1,4 +1,4 @@
-#@local entry,realroot,equ,pair,sml,oldTermEncoding,pkginfo,info,mockpkgpath,old_warning_level,p,n,filename,IsDateFormatValid,loadinfo,eval_loadinfo
+#@local entry,realroot,equ,pair,sml,oldTermEncoding,pkginfo,info,mockpkgpath,old_warning_level,p,n,filename,IsDateFormatValid,loadinfo,eval_loadinfo,tmpdir,addversion,pkgdirs
 gap> START_TEST("package.tst");
 
 # CompareVersionNumbers( <supplied>, <required>[, \"equal\"] )
@@ -737,6 +737,36 @@ gap> ExtendPackageDirectories( [ mockpkgpath ] );
 gap> Last( GAPInfo.PackagesInfo.mockpkg ).InstallationPath =
 >      GAPInfo.PackagesLoaded.mockpkg[1];
 true
+
+# Several versions of a package are sorted by version number, newest first;
+# equal versions stay in the order of the package directories.
+gap> tmpdir := DirectoryTemporary();;
+gap> addversion := function( dir, version )
+>   dir := Filename( tmpdir, dir );
+>   CreateDir( dir );
+>   FileString( Concatenation( dir, "/PackageInfo.g" ), Concatenation(
+>       "SetPackageInfo( rec( PackageName := \"versionspkg\", Version := \"",
+>       version, "\", Date := \"01/01/2026\" ) );\n" ) );
+> end;;
+gap> pkgdirs := List( [ "pkg1", "pkg2" ], d -> Filename( tmpdir, d ) );;
+gap> Perform( pkgdirs, CreateDir );
+gap> addversion( "pkg1/a", "10.0" );
+gap> addversion( "pkg1/b", "2.0" );
+gap> addversion( "pkg1/c", "9.0" );
+gap> addversion( "pkg2/a", "2.0" );
+gap> ExtendPackageDirectories( pkgdirs );
+gap> for info in PackageInfo( "versionspkg" ) do
+>   Print( info.Version, " ",
+>          ReplacedString( info.InstallationPath, Filename( tmpdir, "" ), "" ),
+>          "\n" );
+> od;
+10.0 pkg1/a/
+9.0 pkg1/c/
+2.0 pkg1/b/
+2.0 pkg2/a/
+gap> Remove( GAPInfo.PackageDirectories );;
+gap> Remove( GAPInfo.PackageDirectories );;
+gap> Unbind( GAPInfo.PackagesInfo.versionspkg );
 
 #
 gap> SetPackagePath( "mockpkg", Filename( mockpkgpath, "" ) );
