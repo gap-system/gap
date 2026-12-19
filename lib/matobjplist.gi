@@ -842,6 +842,10 @@ InstallMethod( CopySubMatrix,
        not IsIdenticalObj( M![BDPOS], N![BDPOS] ) then
       Error( "<M> and <N> are not compatible" );
     fi;
+    if IsIdenticalObj( M, N ) then
+      # do not overwrite entries before they are read
+      M := MutableCopyMatrix( M );
+    fi;
     # This eventually should go into the kernel without creating
     # intermediate objects:
     for i in [1..Length(srcrows)] do

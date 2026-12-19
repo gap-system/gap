@@ -1,5 +1,5 @@
 #@local l1, v1, l2, v2, v3, v4, x, src, dst, expected, from, to, len, one
-#@local l3, l4
+#@local l3, l4, dummy, v5
 gap> START_TEST("CopySubVector.tst");
 
 #
@@ -81,6 +81,19 @@ gap> l4;
 gap> CopySubVector( l1, l3, [1,2], [1] );
 Error, List Assignments: <rhss> must have the same length as <poss> (lengths a\
 re 2 and 1)
+
+# default method, source and destination are the same object
+gap> dummy := NewRepresentation( "IsDummyCopySubVectorRep",
+>      IsComponentObjectRep and IsVectorObj );;
+gap> InstallMethod( Length, [ dummy ], v -> Length( v!.list ) );
+gap> InstallMethod( \[\], [ dummy, IsPosInt ], { v, i } -> v!.list[i] );
+gap> InstallMethod( \[\]\:\=, [ dummy and IsMutable, IsPosInt, IsObject ],
+>      function( v, i, obj ) v!.list[i] := obj; end );
+gap> v5 := Objectify( NewType( FamilyObj( Integers ), dummy and IsMutable ),
+>      rec( list := [ 1, 2, 3 ] ) );;
+gap> CopySubVector( v5, v5, [ 1, 2 ], [ 2, 1 ] );
+gap> Unpack( v5 );
+[ 2, 1, 3 ]
 
 #
 gap> STOP_TEST("CopySubVector.tst");

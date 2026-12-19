@@ -1,3 +1,4 @@
+#@local l1, l2, l3, v1, v2, v3, v4, v5, v6, dummy
 gap> START_TEST( "PositionNonZero.tst" );
 gap> l1 := [1,2,3,4,5,6];
 [ 1, 2, 3, 4, 5, 6 ]
@@ -29,4 +30,13 @@ gap> v6 := Vector(GF(5), l3*One(GF(5)));
 [ 0*Z(5), 0*Z(5), 0*Z(5), 0*Z(5), 0*Z(5), 0*Z(5) ]
 gap> PositionNonZero( v6 );
 7
+
+# default method for a vector object of length zero
+gap> dummy:= NewRepresentation( "IsDummyPositionNonZeroVectorRep",
+>      IsComponentObjectRep and IsVectorObj );;
+gap> InstallMethod( Length, [ dummy ], v -> 0 );
+gap> PositionNonZero( Objectify( NewType( FamilyObj( Integers ), dummy ), rec() ) );
+1
+
+#
 gap> STOP_TEST("PositionNonZero.tst");

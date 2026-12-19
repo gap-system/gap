@@ -747,7 +747,7 @@ InstallMethod( PositionNonZero,
         return i;
       fi;
     od;
-    return i+1;
+    return Length( v ) + 1;
     end );
 
 InstallMethod( PositionLastNonZero,
@@ -825,7 +825,8 @@ InstallOtherMethod( ExtractSubVector,
 InstallMethod( ExtractSubMatrix,
     "generic method for a matrix object and two lists",
     [ IsMatrixObj, IsList, IsList ],
-    { M, rowpos, colpos } -> Matrix( Unpack( M ){ rowpos }{ colpos }, M ) );
+    { M, rowpos, colpos } -> Matrix( Unpack( M ){ rowpos }{ colpos },
+                                     Length( colpos ), M ) );
 
 InstallOtherMethod( ExtractSubMatrix,
     "generic method for a matrix and two lists",
@@ -840,6 +841,10 @@ InstallMethod( CopySubVector,
     local i;
     if Length( dcols ) <> Length( scols ) then
       ErrorNoReturn( "source and destination index lists must be of equal length" );
+    fi;
+    if IsIdenticalObj( src, dst ) then
+      # do not overwrite entries before they are read
+      src := Unpack( src );
     fi;
     for i in [ 1 .. Length( dcols ) ] do
       dst[dcols[i]] := src[scols[i]];
@@ -1199,13 +1204,13 @@ InstallMethod( \+,
     "for two matrix objects",
     [ IsMatrixObj, IsMatrixObj ],
     -SUM_FLAGS,
-    { M1, M2 } -> Matrix( Unpack( M1 ) + Unpack( M2 ), M1 ) );
+    { M1, M2 } -> Matrix( Unpack( M1 ) + Unpack( M2 ), NrCols( M1 ), M1 ) );
 
 InstallMethod( \-,
     "for two matrix objects",
     [ IsMatrixObj, IsMatrixObj ],
     -SUM_FLAGS,
-    { M1, M2 } -> Matrix( Unpack( M1 ) - Unpack( M2 ), M1 ) );
+    { M1, M2 } -> Matrix( Unpack( M1 ) - Unpack( M2 ), NrCols( M1 ), M1 ) );
 
 InstallMethod( \*,
     "for two ordinary matrix objects (ordinary matrix product)",
@@ -1217,13 +1222,20 @@ InstallMethod( \*,
     "for matrix object and scalar",
     [ IsMatrixObj, IsScalar ],
     -SUM_FLAGS,
-    { M, s } -> Matrix( Unpack( M ) * s, M ) );
+    { M, s } -> Matrix( Unpack( M ) * s, NrCols( M ), M ) );
 
 InstallMethod( \*,
     "for scalar and matrix object",
     [ IsScalar, IsMatrixObj ],
     -SUM_FLAGS,
-    { s, M } -> Matrix( s * Unpack( M ), M ) );
+    function( s, M )
+      if IsMatrixObj( s ) and NrRows( M ) = 0 then
+        # Matrix objects are in 'IsScalar', but this product has
+        # as many rows as <s>.
+        Error( "<s> * <M> is not defined for two matrix objects" );
+      fi;
+      return Matrix( s * Unpack( M ), NrCols( M ), M );
+    end );
 
 InstallMethod( \*,
     "for (non-matrix) matrix object and matrix",
@@ -1249,7 +1261,7 @@ InstallMethod( \/,
     "for matrix object and scalar",
     [ IsMatrixObj, IsScalar ],
     -SUM_FLAGS,
-    { M, s } -> Matrix( Unpack( M ) / s, M ) );
+    { M, s } -> Matrix( Unpack( M ) / s, NrCols( M ), M ) );
 
 #T no default methods should be needed for M^n, n an integer!
 
@@ -1315,7 +1327,7 @@ InstallMethod( ShallowCopy,
 InstallMethod( MutableCopyMatrix,
     [ IsMatrixOrMatrixObj ],
     -SUM_FLAGS,
-    M -> Matrix( Unpack( M ), M ) );
+    M -> Matrix( Unpack( M ), NrCols( M ), M ) );
 
 
 #############################################################################
@@ -1333,6 +1345,10 @@ InstallMethod( CopySubMatrix,
     fi;
     if Length( dstcols ) <> Length( srccols ) then
       ErrorNoReturn( "source and destination column lists must be of equal length" );
+    fi;
+    if IsIdenticalObj( src, dst ) then
+      # do not overwrite entries before they are read
+      src:= Unpack( src );
     fi;
 
     for i in [ 1 .. Length( srcrows ) ] do
@@ -1516,7 +1532,7 @@ InstallMethod( Characteristic,
 ##
 InstallMethod( AdditiveInverseMutable,
     [ IsMatrixObj ],
-    M -> Matrix( AdditiveInverseMutable( Unpack( M ) ), M ) );
+    M -> Matrix( AdditiveInverseMutable( Unpack( M ) ), NrCols( M ), M ) );
 
 InstallMethod( AdditiveInverseSameMutability,
     [ IsMatrixOrMatrixObj ],

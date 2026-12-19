@@ -1,4 +1,4 @@
-#@local m1, m2, m3, m4, m5, AsDummyMatrix, DummyMatrixAsList
+#@local m1, m2, m3, m4, m5, m6, AsDummyMatrix, DummyMatrixAsList
 gap> START_TEST("CopySubMatrix.tst");
 gap> DeclareRepresentation( "IsDummyCopySubMatrixRep6305",
 >      IsComponentObjectRep and IsAttributeStoringRep and IsMatrixObj );
@@ -79,6 +79,16 @@ Error, source and destination row lists must be of equal length
 #
 gap> CopySubMatrix( m5, m4, [ 1 ], [ 1 ], [ 1, 2 ], [ 1 ] );
 Error, source and destination column lists must be of equal length
+
+# source and destination are the same object
+gap> m6 := AsDummyMatrix( [ [ 1, 2, 3 ], [ 4, 5, 6 ] ], true );;
+gap> CopySubMatrix( m6, m6, [ 1, 2 ], [ 2, 1 ], [ 1 .. 3 ], [ 1 .. 3 ] );
+gap> DummyMatrixAsList( m6 );
+[ [ 4, 5, 6 ], [ 1, 2, 3 ] ]
+gap> m6 := Matrix( IsPlistMatrixRep, Integers, [ [ 1, 2, 3 ], [ 4, 5, 6 ] ] );;
+gap> CopySubMatrix( m6, m6, [ 1, 2 ], [ 2, 1 ], [ 1 .. 3 ], [ 1 .. 3 ] );
+gap> Unpack( m6 );
+[ [ 4, 5, 6 ], [ 1, 2, 3 ] ]
 
 # IsGF2MatrixRep
 gap> m1 := IdentityMatrix( IsPlistMatrixRep, Rationals, 10 );
