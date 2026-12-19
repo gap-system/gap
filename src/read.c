@@ -198,7 +198,9 @@ static UInt findValueInNams(Obj nams, const Char * val, UInt start, UInt end)
 {
     GAP_ASSERT(LEN_PLIST(nams) < MAX_FUNC_LVARS);
     for (UInt i = start; i <= end; i++) {
-        if (streq(CONST_CSTR_STRING(ELM_PLIST(nams, i)), val)) {
+        const Char * nam = CONST_CSTR_STRING(ELM_PLIST(nams, i));
+        // most names differ in their first character; test it inline
+        if (nam[0] == val[0] && streq(nam, val)) {
             return i;
         }
     }
