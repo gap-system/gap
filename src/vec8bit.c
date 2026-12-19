@@ -3933,6 +3933,226 @@ static Obj FuncINV_MAT8BIT_IMMUTABLE(Obj self, Obj mat)
     return InverseMat8Bit(mat, 0);
 }
 
+
+/****************************************************************************
+**
+*F  ZeroMat8Bit( <q>, <nrows>, <ncols>, <mutmat>, <mutrows>, <share> ) . zero
+**
+**  With <share>, immutable rows are all the same vector.
+*/
+static Obj ZeroMat8Bit(
+    UInt q, UInt nrows, UInt ncols, BOOL mutmat, BOOL mutrows, BOOL share)
+{
+    Obj  mtype = TypeMat8Bit(q, mutmat);
+    Obj  rtype = TypeVec8BitLocked(q, mutrows);
+    UInt size =
+        SIZE_VEC8BIT(ncols, ELS_BYTE_FIELDINFO_8BIT(GetFieldInfo8Bit(q)));
+
+    Obj mat = NewWordSizedBag(T_POSOBJ, sizeof(Obj) * (nrows + 2));
+    SET_TYPE_POSOBJ(mat, mtype);
+    SET_LEN_MAT8BIT(mat, nrows);
+    Obj row = 0;
+    for (UInt i = 1; i <= nrows; i++) {
+        if (!row || mutrows || !share) {
+            row = NewWordSizedBag(T_DATOBJ, size);
+            SetTypeDatObj(row, rtype);
+            SET_LEN_VEC8BIT(row, ncols);
+            SET_FIELD_VEC8BIT(row, q);
+        }
+        SET_ELM_MAT8BIT(mat, i, row);
+        CHANGED_BAG(mat);
+    }
+    return mat;
+}
+
+
+/****************************************************************************
+**
+*F  FuncONE_MAT8BIT( <self>, <mat>, <mut> ) . . . . identity of 8bit matrix
+*F  FuncZERO_MAT8BIT( <self>, <mat>, <mut> )  . . . . . zero of 8bit matrix
+**
+**  <mut> is 0 for an immutable result, 1 for one with the mutability of
+**  <mat> and its first row, 2 for a mutable one, as for 'InverseMat8Bit'.
+**  'ONE_MAT8BIT' returns 'fail' if <mat> is not square.
+*/
+static Obj FuncONE_MAT8BIT(Obj self, Obj mat, Obj mut)
+{
+    RequireMat8BitRep(SELF_NAME, mat);
+    RequireNonemptyMat8BitRows(SELF_NAME, mat);
+    UInt m = GetBoundedInt(SELF_NAME, mut, 0, 2);
+
+    UInt len = LEN_MAT8BIT(mat);
+    Obj  row = ELM_MAT8BIT(mat, 1);
+    if (LEN_VEC8BIT(row) != len)
+        return Fail;
+    UInt q = FIELD_VEC8BIT(row);
+    Obj  one =
+        ZeroMat8Bit(q, len, len, m == 2 || (m == 1 && IS_MUTABLE_OBJ(mat)),
+                    m == 2 || (m == 1 && IS_MUTABLE_OBJ(row)), FALSE);
+
+    // no garbage collection from here on
+    Obj           info = GetFieldInfo8Bit(q);
+    UInt          elts = ELS_BYTE_FIELDINFO_8BIT(info);
+    UInt          o = FELT_FFE_FIELDINFO_8BIT(info)[1];
+    const UInt1 * settab = SETELT_FIELDINFO_8BIT(info);
+    for (UInt i = 0; i < len; i++) {
+        UInt1 * ptr = BYTES_VEC8BIT(ELM_MAT8BIT(one, i + 1)) + i / elts;
+        // we know we are replacing a zero
+        *ptr = settab[256 * (i % elts + o * elts)];
+    }
+    return one;
+}
+
+static Obj FuncZERO_MAT8BIT(Obj self, Obj mat, Obj mut)
+{
+    RequireMat8BitRep(SELF_NAME, mat);
+    RequireNonemptyMat8BitRows(SELF_NAME, mat);
+    UInt m = GetBoundedInt(SELF_NAME, mut, 0, 2);
+
+    Obj row = ELM_MAT8BIT(mat, 1);
+    return ZeroMat8Bit(FIELD_VEC8BIT(row), LEN_MAT8BIT(mat), LEN_VEC8BIT(row),
+                       m == 2 || (m == 1 && IS_MUTABLE_OBJ(mat)),
+                       m == 2 || (m == 1 && IS_MUTABLE_OBJ(row)), TRUE);
+}
+
+
+/****************************************************************************
+**
+*F  ScaleMat8Bit( <mat>, <ffe>, <mutmat>, <rows> )  . . . . <mat> times <ffe>
+**
+**  <ffe> must be an element of the field of <mat>, written over it. <rows>
+**  says which rows of the result are mutable. For <ffe> = 1, rows that are
+**  immutable in <mat> and in the result are shared, and so is <mat> if it
+**  and the result are immutable.
+*/
+enum { ROWS_IMMUTABLE, ROWS_MUTABLE, ROWS_AS_IN_MAT };
+
+static Obj ScaleMat8Bit(Obj mat, Obj ffe, BOOL mutmat, UInt rows)
+{
+    FFV v = VAL_FFE(ffe);
+    if (v == 1 && !mutmat && !IS_MUTABLE_OBJ(mat))
+        return mat;
+
+    UInt q = FIELD_MAT8BIT(mat);
+    UInt len = LEN_MAT8BIT(mat);
+    UInt ncols = LEN_VEC8BIT(ELM_MAT8BIT(mat, 1));
+    UInt size =
+        SIZE_VEC8BIT(ncols, ELS_BYTE_FIELDINFO_8BIT(GetFieldInfo8Bit(q)));
+    Obj mtype = TypeMat8Bit(q, mutmat);
+    Obj tmut = TypeVec8BitLocked(q, 1);
+    Obj timm = TypeVec8BitLocked(q, 0);
+
+    Obj res = NewWordSizedBag(T_POSOBJ, sizeof(Obj) * (len + 2));
+    SET_TYPE_POSOBJ(res, mtype);
+    SET_LEN_MAT8BIT(res, len);
+    for (UInt i = 1; i <= len; i++) {
+        Obj  row = ELM_MAT8BIT(mat, i);
+        BOOL mutrow = rows == ROWS_MUTABLE ||
+                      (rows == ROWS_AS_IN_MAT && IS_MUTABLE_OBJ(row));
+        if (v == 1 && !mutrow && !IS_MUTABLE_OBJ(row)) {
+            SET_ELM_MAT8BIT(res, i, row);
+            continue;
+        }
+        Obj prod = NewWordSizedBag(T_DATOBJ, size);
+        SetTypeDatObj(prod, mutrow ? tmut : timm);
+        SET_LEN_VEC8BIT(prod, ncols);
+        SET_FIELD_VEC8BIT(prod, q);
+        row = ELM_MAT8BIT(mat, i);
+        if (v == 1)
+            memcpy(BYTES_VEC8BIT(prod), CONST_BYTES_VEC8BIT(row),
+                   size - 3 * sizeof(UInt));
+        else if (v != 0)
+            MultVec8BitFFEInner(prod, row, ffe, 1, ncols);
+        SET_ELM_MAT8BIT(res, i, prod);
+        CHANGED_BAG(res);
+    }
+    return res;
+}
+
+
+/****************************************************************************
+**
+*F  ProdMat8BitFFE( <mat>, <ffe> )  . . . . . . . . . . <mat> times a scalar
+**
+**  The result and each of its rows have the mutability of <mat> and the
+**  corresponding row. <ffe> outside the field of <mat> gives
+**  'TRY_NEXT_METHOD'.
+*/
+static Obj ProdMat8BitFFE(Obj mat, Obj ffe)
+{
+    if (!IS_FFE(ffe))
+        return TRY_NEXT_METHOD;
+
+    UInt q = FIELD_MAT8BIT(mat);
+    Obj  info = GetFieldInfo8Bit(q);
+    if (CHAR_FF(FLD_FFE(ffe)) != P_FIELDINFO_8BIT(info) ||
+        D_FIELDINFO_8BIT(info) % DegreeFFE(ffe) != 0)
+        return TRY_NEXT_METHOD;
+
+    // write <ffe> over GF(q)
+    if (SIZE_FF(FLD_FFE(ffe)) != q) {
+        FFV v = VAL_FFE(ffe);
+        if (v != 0)
+            v = 1 + (v - 1) * (q - 1) / (SIZE_FF(FLD_FFE(ffe)) - 1);
+        ffe = NEW_FFE(
+            FiniteField(P_FIELDINFO_8BIT(info), D_FIELDINFO_8BIT(info)), v);
+    }
+    return ScaleMat8Bit(mat, ffe, IS_MUTABLE_OBJ(mat), ROWS_AS_IN_MAT);
+}
+
+
+/****************************************************************************
+**
+*F  FuncAINV_MAT8BIT( <self>, <mat>, <mut> )  additive inverse of 8bit matrix
+*F  FuncCOPY_MAT8BIT( <self>, <mat>, <mut> ) . . . . . . copy of 8bit matrix
+**
+**  <mut> is as for 'FuncONE_MAT8BIT', except that for 'COPY_MAT8BIT' and
+**  <mut> = 1 each row keeps its mutability.
+*/
+static Obj FuncAINV_MAT8BIT(Obj self, Obj mat, Obj mut)
+{
+    RequireMat8BitRep(SELF_NAME, mat);
+    RequireNonemptyMat8BitRows(SELF_NAME, mat);
+    UInt m = GetBoundedInt(SELF_NAME, mut, 0, 2);
+
+    Obj  info = GetFieldInfo8Bit(FIELD_MAT8BIT(mat));
+    FF   fld = FiniteField(P_FIELDINFO_8BIT(info), D_FIELDINFO_8BIT(info));
+    Obj  minusOne = NEW_FFE(fld, NEG_FFV(1, SUCC_FF(fld)));
+    BOOL mutrows = m == 2 || (m == 1 && IS_MUTABLE_OBJ(ELM_MAT8BIT(mat, 1)));
+    return ScaleMat8Bit(mat, minusOne,
+                        m == 2 || (m == 1 && IS_MUTABLE_OBJ(mat)),
+                        mutrows ? ROWS_MUTABLE : ROWS_IMMUTABLE);
+}
+
+static Obj FuncCOPY_MAT8BIT(Obj self, Obj mat, Obj mut)
+{
+    RequireMat8BitRep(SELF_NAME, mat);
+    RequireNonemptyMat8BitRows(SELF_NAME, mat);
+    UInt m = GetBoundedInt(SELF_NAME, mut, 0, 2);
+
+    Obj  info = GetFieldInfo8Bit(FIELD_MAT8BIT(mat));
+    FF   fld = FiniteField(P_FIELDINFO_8BIT(info), D_FIELDINFO_8BIT(info));
+    UInt rows = m == 0   ? ROWS_IMMUTABLE
+                : m == 1 ? ROWS_AS_IN_MAT
+                         : ROWS_MUTABLE;
+    return ScaleMat8Bit(mat, NEW_FFE(fld, 1),
+                        m == 2 || (m == 1 && IS_MUTABLE_OBJ(mat)), rows);
+}
+
+static Obj FuncPROD_FFE_MAT8BIT(Obj self, Obj ffe, Obj mat)
+{
+    RequireMat8BitRep(SELF_NAME, mat);
+    RequireNonemptyMat8BitRows(SELF_NAME, mat);
+    return ProdMat8BitFFE(mat, ffe);
+}
+
+static Obj FuncPROD_MAT8BIT_FFE(Obj self, Obj mat, Obj ffe)
+{
+    RequireMat8BitRep(SELF_NAME, mat);
+    RequireNonemptyMat8BitRows(SELF_NAME, mat);
+    return ProdMat8BitFFE(mat, ffe);
+}
+
 /****************************************************************************
 **
 *F  FuncASS_MAT8BIT( <self>, <mat>, <pos>, <obj> )
@@ -6075,6 +6295,12 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_1ARGS(INV_MAT8BIT_MUTABLE, mat),
     GVAR_FUNC_1ARGS(INV_MAT8BIT_SAME_MUTABILITY, mat),
     GVAR_FUNC_1ARGS(INV_MAT8BIT_IMMUTABLE, mat),
+    GVAR_FUNC_2ARGS(ONE_MAT8BIT, mat, mut),
+    GVAR_FUNC_2ARGS(ZERO_MAT8BIT, mat, mut),
+    GVAR_FUNC_2ARGS(AINV_MAT8BIT, mat, mut),
+    GVAR_FUNC_2ARGS(COPY_MAT8BIT, mat, mut),
+    GVAR_FUNC_2ARGS(PROD_FFE_MAT8BIT, ffe, mat),
+    GVAR_FUNC_2ARGS(PROD_MAT8BIT_FFE, mat, ffe),
     GVAR_FUNC_3ARGS(ASS_MAT8BIT, mat, pos, obj),
     GVAR_FUNC_2ARGS(ELM_MAT8BIT, mat, pos),
     GVAR_FUNC_3ARGS(SWAP_ROWS_MAT8BIT, mat, row1, row2),
