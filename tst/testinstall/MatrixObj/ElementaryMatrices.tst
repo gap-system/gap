@@ -252,4 +252,14 @@ gap> for F in [ Integers mod 6, GF(257), GF( NextPrimeInt( 2^16 ) ) ] do
 >    od;
 
 #
+gap> for F in [ GF(2), GF(7), GF(257), GF(65537), Integers mod 6 ] do
+>      mat := NewMatrix(IsPackedMatrixRep, F, 3,
+>                       [ [ 2, 4, 5 ], [ 1, 3, 4 ], [ 5, 2, 0 ] ] * One(F) );
+>      TestElementaryTransforms( mat, 5 * One(F) );
+>      TestElementaryTransforms( mat, -1 );
+>      TestWholeMatrixTransforms( mat, 5 * One(F) );
+>      TestPositionNonZeroInRow( mat );
+>    od;
+
+#
 gap> STOP_TEST("ElementaryMatrices.tst");
