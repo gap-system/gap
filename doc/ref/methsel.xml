@@ -373,7 +373,7 @@ and the attribute <Ref Attr="Size"/>.
 But there are cases where the same mathematical term is used
 to denote different concepts,
 for example <C>Degree</C> is defined for polynomials, group characters,
-and permutation actions,
+matrix groups, and permutation actions,
 and <C>Rank</C> is defined for matrices, free modules, <M>p</M>-groups,
 and transitive permutation actions.
 <P/>
