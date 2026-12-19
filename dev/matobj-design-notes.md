@@ -188,17 +188,18 @@ currently planning. Some are more detailed than others.
   add operations that do the following with a given mutable object. For
   each of them there will be a generic method that works entry by entry,
   but many representations can do much better.
-  - Set all entries of a matrix or vector to zero. Currently one can use
-    `MultMatrix( M, 0 )` or `MultVector( v, 0 )` for this, as the GAP
-    library, cvec and recog do in four places.
-  - Set a square matrix to the identity matrix.
-  - Add a product `A * B`, or a scalar multiple of it, to a matrix `Z`.
-    This is useful for sums of products and for multiplying matrices
-    block by block. In order to store just the product in `Z`, one first
-    sets `Z` to zero. Similarly, add a product `v * M` to a vector. It is
-    an error if the object to be changed is also one of the factors,
-    because then a temporary copy would be needed, and avoiding such
-    copies is the purpose of this operation.
+  - `SetToZero( M )` sets all entries of a matrix or vector to zero.
+    Currently one can use `MultMatrix( M, 0 )` or `MultVector( v, 0 )`
+    for this, as the GAP library, cvec and recog do in four places.
+  - `SetToOne( M )` sets a square matrix to the identity matrix.
+  - `AddMatrixProduct( Z, A, B, c )` adds the product `A * B`, multiplied
+    by the optional scalar `c`, to the matrix `Z`. This is useful for sums
+    of products and for multiplying matrices block by block. In order to
+    store just the product in `Z`, one first sets `Z` to zero. We also
+    want an operation that adds a product `v * M` to a vector. In both
+    cases, it is an error if the object to be changed is also one of the
+    factors, because then a temporary copy would be needed, and avoiding
+    such copies is the purpose of this operation.
 
   The last operation can avoid allocations in inner loops that compute
   many products and need each of them only briefly. Before we add it, we
@@ -437,11 +438,11 @@ affected packages at the same time.
 - **What does `M in G` return if the matrix group `G` has another
   representation or base domain than `M`?** By the rule for comparisons,
   it would have to raise an error.
-- **What are good names for the new in-place operations?** `SetZero` and
-  `SetOne` are not available, because they are the setters of the
-  attributes `Zero` and `One`. We could use `SetToZero( M )`,
-  `SetToOne( M )` and, similar to `AddMatrix( M, N, c )`,
-  `AddMatrixProduct( Z, A, B, c )`.
+- **What are good names for the new in-place operations?** The current
+  proposals are `SetToZero`, `SetToOne` and `AddMatrixProduct`. The names
+  `SetZero` and `SetOne` are not available, because they are the setters
+  of the attributes `Zero` and `One`. The operation that adds a product
+  `v * M` to a vector does not have a name yet.
 - **How are matrix objects printed?**
 
 ## Status (December 2026)
