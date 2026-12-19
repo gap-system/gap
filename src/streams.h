@@ -47,14 +47,15 @@ Int READ_GAP_ROOT(const Char * filename);
 extern Obj
 READ_ALL_COMMANDS(Obj instream, Obj echo, Obj capture, Obj resultCallback);
 
-// Values of the 'status' component READ_EVAL_COMMANDS passes to its
-// callback; exported to GAP under the same names.
+// Values of the 'status' component of the records of READ_EVAL_COMMANDS and
+// READ_EVAL_ONE_COMMAND; exported to GAP under the same names.
 enum {
     COMMAND_STATUS_OK = 0,
     COMMAND_STATUS_ERROR = 1,
     COMMAND_STATUS_RETURN = 2,
     COMMAND_STATUS_QUIT = 3,
     COMMAND_STATUS_QQUIT = 4,
+    COMMAND_STATUS_EOF = 5,
 };
 
 
