@@ -1,4 +1,5 @@
 import os
+import subprocess
 
 import release_notes
 
@@ -428,3 +429,192 @@ def test_notes_path_ignores_prerelease_suffix():
     assert release_notes.notes_path("/r", "4.17.0-beta1") == os.path.join(
         "/r", "dev", "releases", "notes", "4.17.0.md"
     )
+
+
+def test_contradictory_labels():
+    labels = ["release notes: not needed", "release notes: use title", "kind: bug"]
+    assert release_notes.contradictory_labels(make_pr(1, "", labels)) == [
+        "release notes: not needed",
+        "release notes: use title",
+    ]
+    labels = ["release notes: use title", "release notes: highlight"]
+    assert release_notes.contradictory_labels(make_pr(1, "", labels)) == []
+
+
+def test_report_unsorted_prs(capsys):
+    prs = [
+        make_pr(4, "Both", ["release notes: not needed", "release notes: use title"]),
+        make_pr(3, "Irrelevant", ["release notes: not needed"]),
+        make_pr(2, "Unlabelled"),
+        make_pr(1, "Fine", ["release notes: use title"]),
+    ]
+    pending = [
+        make_pr(
+            5,
+            "Pending",
+            [
+                "release notes: not needed",
+                "release notes: use title",
+                "backport-to-4.17",
+            ],
+        )
+    ]
+    release_notes.report_unsorted_prs(prs, pending, "4.17.0")
+    err = capsys.readouterr().err
+    assert "2 PRs with contradictory release notes labels" in err
+    assert "pull/4  Both  (release notes: not needed, release notes: use title)" in err
+    assert "1 PRs without any release notes label" in err
+    assert "pull/2  Unlabelled" in err
+    assert "pull/3" not in err and "pull/1" not in err
+    assert "1 PRs labelled backport-to-4.17 are not part of this release" in err
+    assert "pull/5  Pending" in err
+
+
+def make_merged_pr(number, commit, labels=()):
+    return {**make_pr(number, labels=labels), "mergeCommit": {"oid": commit}}
+
+
+# PRs merged into master: "old" before v4.17dev, "early" before and "late"
+# after the branch point of stable-4.17
+EARLIER = release_notes.Contents({"old"}, set())
+BRANCHED = {"early"}
+
+
+def selected(prs, version, branched, earlier=EARLIER):
+    return [
+        pr["number"]
+        for pr in prs
+        if release_notes.in_release(pr, version, earlier, branched)
+    ]
+
+
+def test_in_release_major_before_branching():
+    prs = [
+        make_merged_pr(4, "late"),
+        make_merged_pr(3, "early", ["backport-to-4.16-DONE"]),
+        make_merged_pr(2, "early"),
+        make_merged_pr(1, "old"),
+    ]
+    assert selected(prs, "4.17.0-beta1", None) == [4, 2]
+
+
+def test_in_release_major_after_branching():
+    prs = [
+        make_merged_pr(6, "late", ["backport-to-4.17"]),
+        make_merged_pr(5, "late", ["backport-to-4.17-DONE"]),
+        make_merged_pr(4, "late"),
+        make_merged_pr(3, "early", ["backport-to-4.16-DONE"]),
+        make_merged_pr(2, "early"),
+        make_merged_pr(1, "old"),
+    ]
+    assert selected(prs, "4.17.0", BRANCHED) == [5, 2]
+    assert [
+        pr["number"]
+        for pr in release_notes.pending_backports(prs, "4.17.0", EARLIER, BRANCHED)
+    ] == [6]
+
+
+def test_in_release_minor():
+    # v4.17.0 contains the master commits up to the branch point, and #4 as a
+    # cherry-pick; #2 was merged before v4.17.0, but backported after it
+    earlier = release_notes.Contents({"old", "early"}, {4})
+    prs = [
+        make_merged_pr(5, "early", ["backport-to-4.17-DONE"]),
+        make_merged_pr(4, "late", ["backport-to-4.17-DONE"]),
+        make_merged_pr(3, "late", ["backport-to-4.17"]),
+        make_merged_pr(2, "late", ["backport-to-4.17-DONE"]),
+        make_merged_pr(1, "early", ["backport-to-4.16-DONE"]),
+    ]
+    assert selected(prs, "4.17.1", None, earlier) == [2]
+    assert [
+        pr["number"]
+        for pr in release_notes.pending_backports(prs, "4.17.1", earlier, None)
+    ] == [3]
+
+
+def git(*args):
+    config = ["user.name=x", "user.email=x@example.org", "commit.gpgsign=false"]
+    options = [x for c in config for x in ("-c", c)]
+    subprocess.run(["git", *options, *args], check=True, capture_output=True)
+
+
+def test_branch_point(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q", "-b", "master")
+    for name in ("base", "branch point", "Start work on GAP 4.18"):
+        git("commit", "-q", "--allow-empty", "-m", name)
+    assert release_notes.branch_point(4, 17) is None
+    git("tag", "v4.18dev")
+    assert release_notes.branch_point(4, 17) == release_notes.rev_parse("HEAD^")
+
+
+def test_listed_earlier():
+    content = """## GAP 4.17.0-beta1 (December 2026)
+
+- [#3](https://github.com/gap-system/gap/pull/3) Three
+
+## GAP 4.16.1 (August 2026)
+
+- [#1](https://github.com/gap-system/gap/pull/1), [#2](https://github.com/gap-system/gap/pull/2) One
+"""
+    assert release_notes.listed_earlier(content, "4.17.0") == {1, 2}
+    assert release_notes.listed_earlier(content, "4.16.1") == set()
+
+
+def test_tag_contents(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q", "-b", "master")
+    for name in ("Fix `Foo` (#1)", 'Revert "Fix `Foo` (#1)" (#2)', "No PR (#3) here"):
+        git("commit", "-q", "--allow-empty", "-m", name)
+    git("tag", "v4.17.0")
+    contents = release_notes.tag_contents("v4.17.0")
+    assert contents.numbers == {1, 2}
+    assert release_notes.rev_parse("HEAD") in contents.commits
+    assert len(contents.commits) == 3
+
+
+def test_main_major_after_branching(tmp_path, monkeypatch, capsys):
+    path = write_changes(
+        tmp_path,
+        "# GAP - history of changes\n\n## GAP 4.16.1 (August 2026)\n\n"
+        "- [#7](https://github.com/gap-system/gap/pull/7) Change 7\n",
+    )
+    queries = {
+        "merged:>=2026-05-27": [
+            make_merged_pr(7, "early", ["release notes: use title"]),
+            make_merged_pr(
+                5, "late", ["release notes: use title", "backport-to-4.17-DONE"]
+            ),
+            make_merged_pr(4, "late", ["release notes: use title"]),
+            make_merged_pr(
+                3, "early", ["release notes: not needed", "release notes: use title"]
+            ),
+            make_merged_pr(2, "early", ["release notes: use title"]),
+        ],
+        'label:"backport-to-4.17"': [
+            make_merged_pr(6, "late", ["release notes: use title", "backport-to-4.17"])
+        ],
+    }
+    for prs in queries.values():
+        for pr in prs:
+            pr["title"] = f"Change {pr['number']}"
+    monkeypatch.setattr(release_notes, "verify_command_available", lambda cmd: None)
+    monkeypatch.setattr(release_notes, "repo_root", lambda: str(tmp_path))
+    monkeypatch.setattr(release_notes, "get_tag_date", lambda tag: "2026-05-27")
+    monkeypatch.setattr(release_notes, "branch_point", lambda major, minor: "bp")
+    monkeypatch.setattr(release_notes, "tag_contents", lambda tag: EARLIER)
+    monkeypatch.setattr(
+        release_notes, "rev_list", lambda revs: {"v4.17dev..bp": BRANCHED}[revs]
+    )
+    monkeypatch.setattr(release_notes, "get_pr_list", lambda query: queries[query])
+    monkeypatch.setattr(release_notes, "package_updates", lambda out, version: None)
+
+    release_notes.main("4.17.0")
+
+    content = open(path, encoding="utf-8").read()
+    assert "Change 5" in content and "Change 2" in content
+    assert content.count("Change 7") == 1
+    assert "Change 4" not in content and "Change 3" not in content
+    err = capsys.readouterr().err
+    assert "pull/3  Change 3" in err
+    assert "pull/6  Change 6" in err
