@@ -97,9 +97,12 @@ wine gap.exe -A -q -c 'Read("../tst/testinstall.g");' < /dev/null
 - The Julia GC passes testinstall with Julia 1.12 but is not in CI. The
   directory of `libjulia.dll` must be in PATH, also during the build. GAP
   inside Julia is untested.
-- `make install`, and a distribution; the Windows installer ships Cygwin.
-- CI runs testinstall and testmockpkg only. `tst/testinstall/read.tst`
-  expects POSIX semantics for opening a directory and is removed there.
+- A distribution; the Windows installer ships Cygwin. Under MSYS2,
+  `make install` defaults to the prefix `/mingw64`, the toolchain itself;
+  pass `--prefix` to `configure`.
+- CI runs testinstall, testmockpkg and testmakeinstall, the latter without
+  the manual. `tst/testinstall/read.tst` expects POSIX semantics for
+  opening a directory and is removed there.
 - `InputOutputLocalProcess` polls its pipe every 10 ms; `UNIXSelect` is
   unavailable. Children see no terminal and must flush their output.
 - Windows refuses to delete open files; library code doing so fails there.
