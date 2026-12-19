@@ -43,15 +43,20 @@ updates go above the generated list of packages:
 ## How are release notes created from the GitHub pull requests?
 
 The release notes are composed from all those merged pull requests that belong
-to the release in question. For `4.13.1`, these are the pull requests labelled
-`backport-to-4.13-DONE` that `4.13.0` does not contain yet, judged by the
-`(#123)` at the end of commit subjects, which cherry-picks keep. For `4.13.0`,
-they are those
-merged into `master` since the tag `v4.13dev`; once `stable-4.13` exists, only
-up to its branch point, plus those labelled `backport-to-4.13-DONE` (see
-[`README.md`](README.md)). Pull requests listed in `CHANGES.md` for an earlier
-release, such as those backported to `stable-4.12`, are left out.
-Which of them are listed, and how, is determined by their *labels*:
+to the release in question:
+
+- For `4.13.1`, these are the pull requests labelled `backport-to-4.13-DONE`
+  that `4.13.0` does not contain yet, judged by the `(#123)` at the end of
+  commit subjects, which cherry-picks keep.
+
+- For `4.13.0`, these are the pull requests merged into `master` since the tag
+  `v4.13dev`. Once `stable-4.13` exists, only those up to its branch point
+  count, plus those labelled `backport-to-4.13-DONE` (see
+  [`README.md`](README.md)).
+
+Pull requests listed in `CHANGES.md` for an earlier release, such as those
+backported to `stable-4.12`, are left out. Which of the others are listed, and
+how, is determined by their *labels*:
 
 - Pull requests with the label `release notes: not needed` are **not** listed.
 
