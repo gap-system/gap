@@ -31,14 +31,17 @@ MakeImmutable(PRIMES_COMPACT_FIELDS);
 ##  <Filt Name="Is8BitVectorRep" Arg='obj' Type='Representation'/>
 ##
 ##  <Description>
-##  An object <A>obj</A> in <Ref Filt="Is8BitVectorRep"/> describes
-##  a vector object (see <Ref Filt="IsVectorObj"/>) with entries in a
+##  An object <A>obj</A> in <Ref Filt="Is8BitVectorRep"/> is a compressed
+##  list vector (see <Ref Filt="IsRowVector"/>) with entries in a
 ##  finite field with <M>q</M> elements, for <M>3 \leq q \leq 256</M>.
-##  The base domain of <A>obj</A> is not necessarily the smallest field that
-##  contains all vector entries.
+##  It is not a vector object (see <Ref Filt="IsVectorObj"/>),
+##  but the operations in Chapter <Ref Chap="Vector and Matrix Objects"/>
+##  apply to it;
+##  its base domain is the field over which it is compressed,
+##  which is not necessarily the smallest field that contains all entries.
 ##  <P/>
 ##  <Ref Filt="Is8BitVectorRep"/> implies <Ref Filt="IsCopyable"/>,
-##  thus vector objects in this representation can be mutable.
+##  thus vectors in this representation can be mutable.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

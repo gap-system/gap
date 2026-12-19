@@ -36,12 +36,15 @@ BIND_GLOBAL( "GF2Zero", 0*Z(2) );
 ##  <Filt Name="IsGF2VectorRep" Arg='obj' Type='Representation'/>
 ##
 ##  <Description>
-##  An object <A>obj</A> in <Ref Filt="IsGF2VectorRep"/> describes
-##  a vector object (see <Ref Filt="IsVectorObj"/>) with entries in the
+##  An object <A>obj</A> in <Ref Filt="IsGF2VectorRep"/> is a compressed
+##  list vector (see <Ref Filt="IsRowVector"/>) with entries in the
 ##  finite field with <M>2</M> elements.
+##  It is not a vector object (see <Ref Filt="IsVectorObj"/>),
+##  but the operations in Chapter <Ref Chap="Vector and Matrix Objects"/>
+##  apply to it.
 ##  <P/>
 ##  <Ref Filt="IsGF2VectorRep"/> implies <Ref Filt="IsCopyable"/>,
-##  thus vector objects in this representation can be mutable.
+##  thus vectors in this representation can be mutable.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -236,14 +239,17 @@ DeclareGlobalFunction( "ConvertToMatrixRep" );
 ##  <Filt Name="IsGF2MatrixRep" Arg='obj' Type='Representation'/>
 ##
 ##  <Description>
-##  An object <A>obj</A> in <Ref Filt="IsGF2MatrixRep"/> describes
-##  a matrix object (see <Ref Filt="IsMatrixObj"/>) with entries in the
-##  finite field with <M>2</M> elements, which behaves like the
-##  list of its rows (see <Ref Filt="IsRowListMatrix"/>).
-##  The base domain of <A>obj</A> is the field with <M>2</M> elements.
+##  An object <A>obj</A> in <Ref Filt="IsGF2MatrixRep"/> is a compressed
+##  list matrix (see <Ref Filt="IsMatrix"/>) with entries in the
+##  finite field with <M>2</M> elements, whose rows are in
+##  <Ref Filt="IsGF2VectorRep"/>.
+##  It is not a matrix object (see <Ref Filt="IsMatrixObj"/>),
+##  but the operations in Chapter <Ref Chap="Vector and Matrix Objects"/>
+##  apply to it;
+##  its base domain is the field with <M>2</M> elements.
 ##  <P/>
 ##  <Ref Filt="IsGF2MatrixRep"/> implies <Ref Filt="IsCopyable"/>,
-##  thus matrix objects in this representation can be mutable.
+##  thus matrices in this representation can be mutable.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
