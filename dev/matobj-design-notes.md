@@ -416,6 +416,21 @@ affected packages at the same time.
 - **What does `M in G` return if the matrix group `G` has another
   representation or base domain than `M`?** By the rule for comparisons,
   it would have to raise an error.
+- **Do we want to store a product in an existing matrix?** With
+  `AddMatrix` and `MultMatrix` one can add matrices and multiply by
+  scalars in place. But there is no operation that computes `A * B` and
+  stores the result in a given matrix `Z`. This could avoid allocations
+  in inner loops that compute many products and need each of them only
+  briefly. We should first measure how much this helps. If we add such an
+  operation, we also have to decide the following:
+  - Do we also want a variant that adds the product to `Z`, that is,
+    computes `Z + A * B` or `Z + A * B * c`, similar to `AddMatrix`?
+  - Do we want the same for the product of a vector and a matrix? This
+    might help when computing orbits of vectors.
+  - Is it an error if `Z` is identical to `A` or `B`? Usually the product
+    cannot be computed correctly in this case without a temporary copy.
+  - What is a good name? `MultMatrix` already means multiplying by a
+    scalar.
 - **How are matrix objects printed?**
 
 ## Status (December 2026)
