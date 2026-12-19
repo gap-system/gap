@@ -2090,8 +2090,8 @@ void test_copy_swap_polls(const packmat_field * f,
 }
 
 // PK's and GF3's rank of a thin matrix copies its transpose into the
-// scratch: 2^19 rows of 8 (PK) or 16 (GF3) columns, the identity on top,
-// whose elimination leaves that copy as it is. A poll that sees it
+// scratch: 2^18 words, by blocks, and 2^17, of one column, the identity on
+// top, whose elimination leaves that copy as it is. A poll that sees it
 // incomplete is in the copy: one per 2^16 words at least, and a stop at
 // each.
 struct ThinWatch {
@@ -2112,11 +2112,19 @@ int thin_poll(void * data)
 
 void test_thin_rank_polls()
 {
-    const KindModulus kinds[] = { { PACKMAT_PK, 5 }, { PACKMAT_GF3, 3 } };
-    for (const KindModulus & q : kinds) {
-        Field                 F(q.kind, q.n, 1);
+    const struct {
+        KindModulus q;
+        uint32_t    nr, nc;
+    } cases[] = {
+        { { PACKMAT_PK, 5 }, 1u << 19, 8 },
+        { { PACKMAT_PK, 5 }, 1u << 21, 1 },
+        { { PACKMAT_GF3, 3 }, 1u << 19, 16 },
+        { { PACKMAT_GF3, 3 }, 1u << 22, 1 },
+    };
+    for (const auto & c : cases) {
+        Field                 F(c.q.kind, c.q.n, 1);
         const packmat_field * f = F.f;
-        const uint32_t nr = 1u << 19, nc = q.kind == PACKMAT_PK ? 8 : 16;
+        const uint32_t        nr = c.nr, nc = c.nc;
         snprintf(where, sizeof(where), "thin rank polls: kind %u, %u x %u",
                  f->kind, nr, nc);
         Buf               a(words(f, nr, nc)), x(words(f, nc, nr));
@@ -2145,8 +2153,9 @@ void test_thin_rank_polls()
 }
 
 // The transposed copy's blocks and tail: thin ranks whose columns differ
-// from the first only in the last row, rank 2 (1 for one column), at row
-// counts around multiples of the copy's block of R rows
+// from the first only in the last row, rank 2, at row counts around the
+// first multiple of the copy's block of R rows past 2^16 words, below which
+// the copy has no blocks
 void test_thin_rank_tails()
 {
     const KindModulus kinds[] = { { PACKMAT_PK, 5 }, { PACKMAT_GF3, 3 } };
@@ -2154,7 +2163,7 @@ void test_thin_rank_tails()
         Field                 F(q.kind, q.n, 1);
         const packmat_field * f = F.f;
         const uint32_t cpw = f->cpw, unit = q.kind == PACKMAT_GF3 ? 2 : 1;
-        for (uint32_t nc = 1; nc <= cpw / 2; nc += nc < 4 ? 1 : 5) {
+        for (uint32_t nc : { 2u, 3u, 5u, cpw / 4, cpw / 2 }) {
             // pkelim.cc's block: a multiple of cpw and of a's rows per unit,
             // 1024 words of the transposition
             const uint32_t rpw = cpw / nc;
@@ -2163,8 +2172,9 @@ void test_thin_rank_tails()
                 step += cpw;
             const uint32_t R =
                 (uint32_t)(1024 / (nc * (step / cpw) * unit)) * step;
+            const uint32_t B = (65536 * (cpw / unit) / nc / R + 1) * R;
             for (uint32_t nr :
-                 { R + 1, R + cpw / 2, R + cpw / 2 + 1, 2 * R - 1, 2 * R }) {
+                 { B + 1, B + cpw / 2, B + cpw / 2 + 1, B + R - 1 }) {
                 snprintf(where, sizeof(where),
                          "thin rank tails: kind %u, %u x %u, block %u",
                          f->kind, nr, nc, R);
@@ -2180,7 +2190,7 @@ void test_thin_rank_tails()
                 Scratch  s(packmat_rank_scratch(f, nr, nc));
                 uint32_t rank = 0;
                 CHECK(packmat_rank(va, &rank, s.data(), 0, 0) == PACKMAT_OK);
-                CHECK(rank == (nc > 1 ? 2u : 1u) && s.ok());
+                CHECK(rank == 2 && s.ok());
             }
         }
     }

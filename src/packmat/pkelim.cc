@@ -1311,12 +1311,11 @@ size_t rank_scratch(const packmat_field * f, uint32_t nrows, uint32_t ncols)
 // Words of the transposition buffer of transpose_rows, on the stack
 const size_t TRANSPOSE_WORDS = 1024;
 
-// a^T into the rows of c (rows at units), for a whose rows share units:
-// blocks of a's rows that are whole units of a and of c's rows, each
-// transposed in a buffer, copied and ticked; at most cpw / 2 rows at the
-// end by cells. True if the caller must stop.
+// transpose_rows by blocks of a's rows that are whole units of a and of c's
+// rows, each transposed in a buffer, copied and ticked; at most cpw / 2
+// rows at the end by cells. Out of line for its buffer.
 template <class K>
-bool transpose_rows(packmat_mat a, Rows c, Poll & p)
+ELIM_NOINLINE bool transpose_blocks(packmat_mat a, Rows c, Poll & p)
 {
     const uint32_t nr = a.nrows, nc = a.ncols;
     const uint32_t rpw = layout_rpw(K::CPW, nc);
@@ -1353,6 +1352,21 @@ bool transpose_rows(packmat_mat a, Rows c, Poll & p)
             K::set_cell(c.row(j), i, K::cell(u, i % rpw * nc + j));
     }
     return p.tick((uint64_t)nc * (c.s - lo));
+}
+
+// a^T into the rows of c (rows at units), for a whose rows share units: at
+// once if its words make one tick, else by blocks; a column is copied, as
+// it has a row's layout. True if the caller must stop.
+template <class K>
+bool transpose_rows(packmat_mat a, Rows c, Poll & p)
+{
+    const uint64_t words = (uint64_t)a.ncols * c.s;
+    if (a.ncols == 1)
+        return copy_polled(c.w, a.w, c.s, p);
+    if (words > POLL_WORK)
+        return transpose_blocks<K>(a, c, p);
+    ops(a.f).transpose(packmat_mat_view(a.f, c.w, a.ncols, a.nrows), a);
+    return p.tick(words);
 }
 
 template <class K>
