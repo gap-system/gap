@@ -1753,8 +1753,22 @@ scale_planes(const packmat_mat & d, const packmat_mat & a, uint64_t s)
         return;
     }
     if (d.w != a.w) {
-        packmat_zero(d);
-        addmul(d, a, s);
+        // each row of M_s has a nonzero entry, whose product starts plane k
+        MulMat M;
+        mul_matrix(d.f, s, M);
+        const Ops & op = ops(D.pf);
+        for (uint32_t k = 0; k < D.e; k++) {
+            bool first = true;
+            for (uint32_t j = 0; j < D.e; j++) {
+                if (!M.a[k][j])
+                    continue;
+                if (first)
+                    op.scale(D[k], A[j], M.a[k][j]);
+                else
+                    op.addmul(D[k], A[j], M.a[k][j]);
+                first = false;
+            }
+        }
         return;
     }
     InPlace ip;
