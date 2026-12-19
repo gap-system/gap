@@ -12,6 +12,103 @@
 
 #############################################################################
 ##
+#V  AttributesForInvariantForms
+##
+##  The attributes of matrix groups whose values are records that describe
+##  invariant forms via the components `matrix' and `baseDomain'.
+##
+BindGlobal( "AttributesForInvariantForms", MakeImmutable( [
+    InvariantBilinearForm, InvariantQuadraticForm, InvariantSesquilinearForm,
+    InvariantBilinearFormUpToScalars, InvariantQuadraticFormUpToScalars,
+    InvariantSesquilinearFormUpToScalars ] ) );
+
+
+#############################################################################
+##
+#F  MatrixGroupInRepresentation( <filt>, <R>, <G> )
+##
+InstallGlobalFunction( MatrixGroupInRepresentation, function( filt, R, G )
+    local convert, H, attr, form;
+
+    if filt = fail or filt( One( G ) ) then
+      return G;
+    fi;
+
+    convert:= M -> ImmutableMatrix( R, Matrix( filt, R, M ), true );
+    H:= GroupWithGenerators( List( GeneratorsOfGroup( G ), convert ),
+                             convert( One( G ) ) );
+    UseIsomorphismRelation( G, H );
+    SetDimensionOfMatrixGroup( H, DimensionOfMatrixGroup( G ) );
+    if IsField( R ) then
+      SetFieldOfMatrixGroup( H, FieldOfMatrixGroup( G ) );
+    fi;
+
+    for attr in [ Name, IsNaturalGL, IsNaturalSL, IsSubgroupSL,
+                  IsFullSubgroupGLorSLRespectingBilinearForm,
+                  IsFullSubgroupGLorSLRespectingQuadraticForm,
+                  IsFullSubgroupGLorSLRespectingSesquilinearForm,
+                  IsFullSubgroupGLRespectingBilinearFormUpToScalars,
+                  IsFullSubgroupGLRespectingQuadraticFormUpToScalars,
+                  IsFullSubgroupGLRespectingSesquilinearFormUpToScalars ] do
+      if Tester( attr )( G ) then
+        Setter( attr )( H, attr( G ) );
+      fi;
+    od;
+
+    for attr in AttributesForInvariantForms do
+      if Tester( attr )( G ) then
+        form:= ShallowCopy( attr( G ) );
+        form.matrix:= convert( form.matrix );
+        Setter( attr )( H, form );
+      fi;
+    od;
+
+    return H;
+end );
+
+
+#############################################################################
+##
+#F  IsMatrixObjFilter( <obj> )
+##
+##  Return `true' if <obj> is a filter that implies `IsMatrixObj', such as
+##  `IsPlistMatrixRep', and `false' otherwise.
+##
+BindGlobal( "IsMatrixObjFilter",
+    obj -> IsFilter( obj ) and IS_IMPLIED_BY( IsMatrixObj, obj ) );
+
+
+#############################################################################
+##
+#F  ClassicalGroupByConstructor( <cons>, <filt>, <arg1>, <arg2>, ... )
+##
+InstallGlobalFunction( ClassicalGroupByConstructor,
+    function( cons, filt, args... )
+    local rep, G, attr;
+
+    if IsMatrixObjFilter( filt ) then
+      rep:= filt;
+      filt:= IsMatrixGroup;
+    else
+      rep:= ValueOption( "ConstructingFilter" );
+    fi;
+    args:= Concatenation( [ filt ], args );
+    if rep = fail or IsInt( Last( args ) ) or IsRing( Last( args ) ) then
+      return CallFuncList( cons, args : ConstructingFilter:= rep );
+    fi;
+
+    # The last argument describes an invariant form.
+    # The methods for this case belong to the Forms package, and not all of
+    # them support matrix objects.
+    # Thus we construct a group of list matrices first.
+    G:= CallFuncList( cons, args : ConstructingFilter:= fail );
+    attr:= First( AttributesForInvariantForms, a -> Tester( a )( G ) );
+    return MatrixGroupInRepresentation( rep, attr( G ).baseDomain, G );
+end );
+
+
+#############################################################################
+##
 #F  GeneratorsAndFormOfSymplecticGroupOverFiniteField( <filt>, <F>, <d>, <q> )
 ##
 ##  Return '[ <gens>, <form> ]'.
@@ -255,7 +352,7 @@ InstallMethod( GeneralUnitaryGroupCons,
      SetIsFullSubgroupGLorSLRespectingSesquilinearForm(g,true);
 
      # Return the group.
-     return g;
+     return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), f, g );
     end );
 
 
@@ -375,7 +472,7 @@ InstallMethod( SpecialUnitaryGroupCons,
      SetIsSubgroupSL(g,true);
 
      # Return the group.
-     return g;
+     return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), f, g );
     end );
 
 
@@ -1463,7 +1560,8 @@ InstallMethod( GeneralOrthogonalGroupCons,
     fi;
 
     # and return
-    return g;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ),
+                                        GF(q), g );
 end );
 
 InstallMethod( GeneralOrthogonalGroupCons,
@@ -1508,7 +1606,8 @@ InstallMethod( SpecialOrthogonalGroupCons,
     function( filter, e, d, q )
     local G, gens, U, i, F, form;
 
-    G:= GeneralOrthogonalGroupCons( filter, e, d, q );
+    G:= GeneralOrthogonalGroupCons( filter, e, d, q
+                                    : ConstructingFilter:= fail );
     if q mod 2 = 1 then
 
       # Deal with the special cases.
@@ -1546,7 +1645,8 @@ InstallMethod( SpecialOrthogonalGroupCons,
       G:= U;
 
     fi;
-    return G;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ),
+                                        GF(q), G );
     end );
 
 InstallMethod( SpecialOrthogonalGroupCons,
@@ -1817,10 +1917,12 @@ BindGlobal( "OmegaMinus", function( d, q )
         # For even q, 'GO(-1,2,q)' is equal to 'SO(-1,2,q)',
         # and 'Omega(-1,2,q)' is its unique subgroup of index two.
         s:= GroupWithGenerators( [ h ] );
+        SetSize( s, q+1 );
       else
         # For odd q, the group 'SO(-1,2,q)' is cyclic of order q+1,
         # and 'Omega(-1,2,q)' is its unique subgroup of index two.
         s:= GroupWithGenerators( [ h^2 ] );
+        SetSize( s, (q+1)/2 );
       fi;
       form:= InvariantBilinearForm( g );
       SetInvariantBilinearForm( s, rec( matrix:= form.matrix,
@@ -1957,7 +2059,8 @@ InstallMethod( OmegaCons,
                                String(q), ")" ) );
 
     # and return
-    return g;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ),
+                                        GF(q), g );
 end );
 
 
@@ -2007,6 +2110,31 @@ InstallMethod( Omega,
 InstallMethod( Omega,
     [ IsFunction, IsInt, IsPosInt, IsField and IsFinite ],
     { filt, e, d, R } -> OmegaCons( filt, e, d, Size( R ) ) );
+
+
+#############################################################################
+##
+#M  Omega( <filt>, [<e>, ]<d>, <q>[, <form>] )
+#M  Omega( <filt>, <form> )
+##
+##  Admit <filt> that implies `IsMatrixObj'.
+##  This covers also the variants with <form>, for which the Forms package
+##  provides the methods.
+##
+Perform( [ 1 .. 4 ], function( n )
+    InstallOtherMethod( Omega,
+        "for a representation of matrices",
+        Concatenation( [ IsFunction ],
+                       ListWithIdenticalEntries( n, IsObject ) ),
+        SUM_FLAGS,
+        function( arg )
+        if not IsMatrixObjFilter( arg[1] ) then
+          TryNextMethod();
+        fi;
+        return CallFuncList( ClassicalGroupByConstructor,
+                             Concatenation( [ Omega ], arg ) );
+        end );
+    end );
 
 
 #############################################################################

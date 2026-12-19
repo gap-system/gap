@@ -273,7 +273,7 @@ InstallMethod( GeneralSemilinearGroupCons,
 
     field:= GF(q);
     B:= Basis( field );
-    gl:= GL( d, q );
+    gl:= GL( d, q : ConstructingFilter:= fail );
     gens:= List( GeneratorsOfGroup( gl ), x -> BlownUpMat( B, x ) );
 
     frobact:= List( BasisVectors( B ), x -> Coefficients( B, x^p ) );
@@ -291,7 +291,8 @@ InstallMethod( GeneralSemilinearGroupCons,
 
     SetSize( g, f * Size( gl ) );
 
-    return g;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ),
+                                        GF(p), g );
     end );
 
 
@@ -314,7 +315,7 @@ InstallMethod( SpecialSemilinearGroupCons,
 
     field:= GF(q);
     B:= Basis( field );
-    sl:= SL( d, q );
+    sl:= SL( d, q : ConstructingFilter:= fail );
     gens:= List( GeneratorsOfGroup( sl ), x -> BlownUpMat( B, x ) );
 
     frobact:= List( BasisVectors( B ), x -> Coefficients( B, x^p ) );
@@ -332,7 +333,8 @@ InstallMethod( SpecialSemilinearGroupCons,
 
     SetSize( g, f * Size( sl ) );
 
-    return g;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ),
+                                        GF(p), g );
     end );
 
 

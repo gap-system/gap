@@ -404,9 +404,33 @@ The following conventions hold for such a group <C>G</C>.
   can be constructed as <C>Matrix( M, Representative( G ) )</C>,
   and the result can be tested for membership in <C>G</C>.
 </Item>
+<Item>
+  The functions that construct classical groups,
+  such as <Ref Func="SymplecticGroup" Label="for dimension and a ring"/>
+  (see Section <Ref Sect="Classical Groups"/>),
+  admit as their first argument a filter that implies
+  <Ref Filt="IsMatrixObj"/>
+  and for which <Ref Oper="NewMatrix"/> is supported,
+  for example those listed in Section
+  <Ref Sect="Available Representations of Matrix Objects"/>.
+  The elements of the returned group and the invariant forms stored in it
+  are matrix objects in this filter.
+  An error is signalled if the filter does not support the ring over which
+  the group is defined;
+  for example, <Ref Filt="IsGF2MatrixRep"/> admits only the field with two
+  elements.
+</Item>
 </List>
 
-<#Include Label="ConstructingFiltersForMatrixGroupElements">
+<Example><![CDATA[
+gap> g:= GU( IsGenericMatrixRep, 3, 2 );
+GU(3,2)
+gap> IsGenericMatrixRep( One( g ) );
+true
+gap> IsGenericMatrixRep( InvariantSesquilinearForm( g ).matrix );
+true
+]]></Example>
+
 <#Include Label="CheckMatrixGroupGenerators">
 
 </Section>
@@ -417,7 +441,7 @@ The following conventions hold for such a group <C>G</C>.
 
 Vector and matrix objects have a number of different representations in &GAP;
 which are optimised for different things;
-see the list <Ref Var="ConstructingFiltersForMatrixGroupElements"/> for
+see Section <Ref Sect="Available Representations of Matrix Objects"/> for
 examples of available
 <Ref Attr="ConstructingFilter" Label="for a matrix object"/> values
 of matrix objects.

@@ -37,9 +37,10 @@
 ##  <P/>
 ##  In the case of matrix groups, also the internal representation of the
 ##  group elements can be prescribed.
-##  For convenience, one can enter one of the filters in the list
-##  <Ref Var="ConstructingFiltersForMatrixGroupElements"/>,
-##  which then implies <Ref Filt="IsMatrixGroup"/>.
+##  For convenience, one can enter a filter for matrix objects such as
+##  <Ref Filt="IsPlistMatrixRep"/>,
+##  which then implies <Ref Filt="IsMatrixGroup"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <#/GAPDoc>
 
 
@@ -764,7 +765,8 @@ local val, i;
   local argc,g,h;
     argc:=ShallowCopy(arg);
     argc[1]:=use;
-    g:=CallFuncList(oper,argc);
+    # The result does not depend on the representation of the matrices.
+    g:=CallFuncList(oper,argc : ConstructingFilter:=fail);
     h:=Image(IsomorphismPermGroup(g),g);
     if HasName(g) then
       SetName(h,Concatenation("Perm_",Name(g)));
