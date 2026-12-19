@@ -200,8 +200,8 @@ static int ext_check(const packmat_field * f)
 {
     uint32_t p, e;
     if (f->ranked != 1 || !ext_order(f->n, &p, &e) || f->degree != e ||
-        f->prime != 1 || f->unused != 0 || f->norm != clz64(f->n) ||
-        f->ninv != preinvert(f->n << f->norm))
+        f->prime != 1 || f->short_ops != ext_short_ops(p, e) ||
+        f->norm != clz64(f->n) || f->ninv != preinvert(f->n << f->norm))
         return 0;
     const ExtInfo & x = ext_info(f);
     packmat_field   plane;
@@ -270,7 +270,7 @@ int packmat_field_init(packmat_field * f, int kind, uint64_t n, int ranked)
     f->ninv = preinvert(n << f->norm);
     f->ranked = ranked ? 1 : 0;
     f->prime = (uint32_t)is_prime(*f);
-    f->unused = 0;
+    f->short_ops = 0;
     uint16_t * rank = packmat_field_rank(f);
     for (uint64_t x = 0; rank && x < n; x++)
         rank[x] = (uint16_t)x;
@@ -294,7 +294,7 @@ int packmat_field_init_ext(packmat_field * f,
     f->ninv = preinvert(q << f->norm);
     f->ranked = 1;
     f->prime = 1;
-    f->unused = 0;
+    f->short_ops = ext_short_ops(p, e);
 
     ExtInfo & x = const_cast<ExtInfo &>(ext_info(f));
     packmat_field_init(&x.plane, packmat_choose_kind(p, 1), p, 0);
@@ -329,7 +329,7 @@ int packmat_field_check(const packmat_field * f)
             return 0;
         if (f->norm != clz64(f->n) || f->ninv != preinvert(f->n << f->norm))
             return 0;
-        if (f->prime != (uint32_t)is_prime(*f) || f->unused != 0)
+        if (f->prime != (uint32_t)is_prime(*f) || f->short_ops != 0)
             return 0;
     }
     const uint16_t * rank = rank_table(f);

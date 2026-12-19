@@ -1963,6 +1963,16 @@ static BOOL MayOverlap(IndexList a, IndexList b)
 
 enum { RES_IMM, RES_MUT, RES_SAME };
 
+// r = a + b for vectors
+static inline void AddVectors(packmat_mat r, packmat_mat a, packmat_mat b)
+{
+    const packmat_short_ops * so = packmat_short_vec(a.f, a.ncols);
+    if (so)
+        so->add(r.w, a.w, b.w, a.ncols);
+    else
+        packmat_add(r, a, b);
+}
+
 // SumDiff, ProdScalar and AddMulVector look up the type data, the flags
 // and the context once, each a chain of dependent loads (munk: 15 of the
 // 60 ns of a loop of v + w at 8 went to FIELD and the flag tests).
@@ -1982,8 +1992,10 @@ static ALWAYS_INLINE Obj SumDiff(const char * funcname,
     const packmat_mat vb = ViewLike(va, b), vr = ViewLike(va, res);
     if (diff)
         packmat_sub(vr, va, vb);
-    else
+    else if (mat)
         packmat_add(vr, va, vb);
+    else
+        AddVectors(vr, va, vb);
     return res;
 }
 
@@ -2053,8 +2065,13 @@ static Obj ProdScalar(Obj obj, Obj s)
         return TRY_NEXT_METHOD;
     Obj res =
         NewLike(obj, CheckedSibling(tdata, SiblingOf(mat, bits & PK_MUT)));
-    const packmat_mat vo = ViewIn(CheckedField(tdata), obj, mat);
-    packmat_scale(ViewLike(vo, res), vo, r);
+    const packmat_mat         vo = ViewIn(CheckedField(tdata), obj, mat);
+    const packmat_mat         vr = ViewLike(vo, res);
+    const packmat_short_ops * so = packmat_short_vec(vo.f, vo.ncols);
+    if (so && !mat && r != 0)
+        so->scale(vo.f, vr.w, vo.w, vo.ncols, r);
+    else
+        packmat_scale(vr, vo, r);
     return res;
 }
 
@@ -2134,7 +2151,7 @@ static Obj FuncPACKMAT_ADD_VECTOR(Obj self, Obj dst, Obj src)
 {
     const Obj         tdata = AddVectorData(dst, src);
     const packmat_mat vd = ViewIn(FIELD(tdata), dst, FALSE);
-    packmat_add(vd, vd, ViewLike(vd, src));
+    AddVectors(vd, vd, ViewLike(vd, src));
     return 0;
 }
 
@@ -2146,8 +2163,13 @@ static void AddMulVector(Obj dst, Obj src, Obj s)
     // after the residue, which checks the context and may run GAP code
     const packmat_mat vd = ViewIn(CheckedField(tdata), dst, FALSE);
     const packmat_mat vs = ViewLike(vd, src);
-    if (r == 1)
-        packmat_add(vd, vd, vs);
+    if (r == 1) {
+        AddVectors(vd, vd, vs);
+        return;
+    }
+    const packmat_short_ops * so = packmat_short_vec(vd.f, vd.ncols);
+    if (so && r != 0)
+        so->addmul(vd.f, vd.w, vs.w, vd.ncols, r);
     else
         packmat_addmul(vd, vs, r);
 }

@@ -137,7 +137,7 @@ typedef struct packmat_field {
     uint32_t norm;      // leading zero bits of n
     uint32_t ranked;    // 1 if a rank table follows
     uint32_t prime;     // 1 if n is prime or the kind EXT, else 0
-    uint32_t unused;    // 0
+    uint32_t short_ops;    // index into PACKMAT_SHORT_OPS, 0 for none
 } packmat_field;
 
 /****************************************************************************
@@ -344,6 +344,39 @@ void packmat_scale(packmat_mat dst, packmat_mat a, uint64_t s);
 
 // dst += s*a; dst may be a.
 void packmat_addmul(packmat_mat dst, packmat_mat a, uint64_t s);
+
+// The same on the words of vectors of 1 to PACKMAT_SHORT_LEN cells over the
+// small EXT fields, by functions for one degree and plane kind: a caller
+// saves the tests for the route, as much work as the vector. d += s*a and
+// d = s*a, s != 0, and d = a + b; d may be a or b.
+enum { PACKMAT_SHORT_LEN = 64 };
+
+typedef void packmat_short_mul(const packmat_field * f,
+                               uint64_t *            d,
+                               const uint64_t *      a,
+                               uint32_t              len,
+                               uint64_t              s);
+typedef void packmat_short_sum(uint64_t *       d,
+                               const uint64_t * a,
+                               const uint64_t * b,
+                               uint32_t         len);
+
+typedef struct packmat_short_ops {
+    packmat_short_mul * addmul;
+    packmat_short_mul * scale;
+    packmat_short_sum * add;
+} packmat_short_ops;
+
+extern const packmat_short_ops PACKMAT_SHORT_OPS[];
+
+// Those for vectors of len cells over f, or NULL
+static inline const packmat_short_ops *
+packmat_short_vec(const packmat_field * f, uint32_t len)
+{
+    return f->short_ops && len - 1 < PACKMAT_SHORT_LEN
+               ? &PACKMAT_SHORT_OPS[f->short_ops]
+               : 0;
+}
 
 // Number of nonzero entries of m, and of entries in which a and b differ.
 uint64_t packmat_weight(packmat_mat m);

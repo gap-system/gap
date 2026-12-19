@@ -941,6 +941,31 @@ void test_polls(const ExtCtx & X, uint32_t n, uint32_t big, uint32_t kb)
 // the coefficients of v_i; at least half of that. v * M by bytes (GF2
 // planes, 5 <= e <= 8, at most 8 columns) counts 2e a row of M, 42 a word
 // at 3 columns; at least 20.
+// v * M stopped at its first poll leaves a valid object where there was
+// garbage: rows of M over many units, in shared units, and of 8 cells
+void test_vec_mul_stop()
+{
+    const struct {
+        size_t   t;
+        uint32_t nc;
+    } cases[] = { { 3, 100 }, { 2, 20 }, { 4, 5 }, { 8, 8 } };
+    for (const auto & c : cases) {
+        const ExtCtx   X(FIELDS[c.t]);
+        const uint32_t k = 1u << 16;
+        snprintf(where, sizeof(where), "v * M stopped, GF(%u^%u), %u columns",
+                 X.R.p, X.R.e, c.nc);
+        const ref::Mat M = rmat(X.R, k, c.nc), V = rmat(X.R, 1, k);
+        Obj            m(X, M), v(X, V), w(X, 1, c.nc);
+        Poller         p = { 0, 1 };
+        CHECK(packmat_mul_scratch(X.f, 1, k, c.nc) == 0);
+        CHECK(packmat_vec_mul_mat(w.v, v.v, m.v, 0, count_poll, &p) ==
+              PACKMAT_INTERRUPTED);
+        CHECK(p.calls == 1 && packmat_check_invariants(w.v));
+        CHECK(packmat_vec_mul_mat(w.v, v.v, m.v, 0, 0, 0) == PACKMAT_OK);
+        CHECK(w.holds(X, rprod(X.R, V, M)));
+    }
+}
+
 void test_product_polls()
 {
     const struct {
@@ -2050,9 +2075,58 @@ void test_block_wrap()
           count == 2);
 }
 
+// PACKMAT_SHORT_OPS: which fields and lengths have functions; what they do,
+// into garbage and in place
+void test_short_ops(const Conway & cw)
+{
+    const ExtCtx   X(cw);
+    const RefGF &  R = X.R;
+    const uint32_t most = R.p == 2               ? 8
+                          : R.p == 3             ? 4
+                          : R.p == 5 || R.p == 7 ? 3
+                                                 : 0;
+    snprintf(where, sizeof(where), "short ops GF(%u^%u)", R.p, R.e);
+    CHECK((X.f->short_ops != 0) == (R.e <= most));
+    for (uint32_t len = 0; len <= PACKMAT_SHORT_LEN + 2; len++) {
+        snprintf(where, sizeof(where), "short ops GF(%u^%u): %u", R.p, R.e,
+                 len);
+        const packmat_short_ops * so = packmat_short_vec(X.f, len);
+        CHECK((so != 0) ==
+              (R.e <= most && len >= 1 && len <= PACKMAT_SHORT_LEN));
+        if (!so)
+            continue;
+        const ref::Mat A = rmat(R, 1, len), B = rmat(R, 1, len);
+        Obj            a(X, A), b(X, B), d(X, 1, len), c(X, A), e(X, B);
+        so->add(d.v.w, a.v.w, b.v.w, len);
+        CHECK(d.holds(X, rsum(R, A, B)));
+        so->add(c.v.w, c.v.w, b.v.w, len);
+        CHECK(c.holds(X, rsum(R, A, B)));
+        so->add(e.v.w, a.v.w, e.v.w, len);
+        CHECK(e.holds(X, rsum(R, A, B)));
+        so->add(e.v.w, e.v.w, e.v.w, len);
+        CHECK(e.holds(X, rscale(R, rsum(R, A, B), R.add(1, 1))));
+        // every scalar once, at some length
+        for (uint64_t s = 1 + (len - 1) % 8; s < R.q; s += 8) {
+            const ref::Mat sA = rscale(R, A, s);
+            Obj            g(X, 1, len), h(X, B), i(X, A), j(X, A);
+            so->scale(X.f, g.v.w, a.v.w, len, s);
+            CHECK(g.holds(X, sA));
+            so->addmul(X.f, h.v.w, a.v.w, len, s);
+            CHECK(h.holds(X, rsum(R, B, sA)));
+            so->scale(X.f, i.v.w, i.v.w, len, s);
+            CHECK(i.holds(X, sA));
+            so->addmul(X.f, j.v.w, j.v.w, len, s);
+            CHECK(j.holds(X, rsum(R, A, sA)));
+        }
+        CHECK(a.holds(X, A) && b.holds(X, B));
+    }
+}
+
 void test_ext()
 {
     test_contexts();
+    for (size_t t = 0; t < NUM_FIELDS; t++)
+        test_short_ops(FIELDS[t]);
     for (size_t t = 0; t < NUM_FIELDS; t++) {
         const ExtCtx     X(FIELDS[t]);
         const uint32_t   cpw = X.f->cpw;
@@ -2143,6 +2217,7 @@ void test_ext()
     test_kron_polls();
     test_zero_polls();
     test_product_polls();
+    test_vec_mul_stop();
     test_kara_polls();
     test_kara2_polls();
 }

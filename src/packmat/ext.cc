@@ -800,36 +800,76 @@ struct PkMul {
 
 /****************************************************************************
 **
-**  Multipliers at e = E, for vectors and rows of few units: M_s from its
-**  columns s x^j = exp[log s + j], a load each, where BitMul, Sparse and
-**  PkMul take 60-200 instructions to set up
+**  Multipliers over GF(C^E), for vectors and rows of few units: M_s from
+**  its columns s x^j = exp[log s + j], a load each, where BitMul, Sparse
+**  and PkMul take 60-200 instructions to set up
 */
 
+// C^E
+template <unsigned C, unsigned E>
+struct Power {
+    static const uint32_t Q = C * Power<C, E - 1>::Q;
+};
+template <unsigned C>
+struct Power<C, 0> {
+    static const uint32_t Q = 1;
+};
+
+// The tables of a context of order Q, at constant offsets
+template <uint32_t Q>
+struct ExtTables {
+    static const size_t BYTES = (Q * sizeof(uint16_t) + 7) & ~(size_t)7;
+    static const size_t INFO = sizeof(packmat_field) + BYTES;
+    static const size_t LOG = INFO + sizeof(ExtInfo);
+
+    static const ExtInfo & info(const packmat_field * f)
+    {
+        return *reinterpret_cast<const ExtInfo *>(
+            reinterpret_cast<const char *>(f) + INFO);
+    }
+    static const uint16_t * log(const packmat_field * f)
+    {
+        PACKMAT_ASSERT(f->n == Q);
+        return reinterpret_cast<const uint16_t *>(
+            reinterpret_cast<const char *>(f) + LOG);
+    }
+    static const uint16_t * exp(const packmat_field * f)
+    {
+        return log(f) + BYTES / sizeof(uint16_t);
+    }
+    static const uint64_t * rows(const packmat_field * f)
+    {
+        return reinterpret_cast<const uint64_t *>(
+            log(f) + 2 * BYTES / sizeof(uint16_t));
+    }
+};
+
 // The index of s x^j for j < E; s != 0
-template <unsigned E>
+template <unsigned C, unsigned E>
 EXT_INLINE void mul_columns(const packmat_field * f, uint64_t s, uint32_t * c)
 {
-    const uint16_t * ex = ext_exp(f);
-    const uint32_t   q1 = (uint32_t)f->n - 1, l = ext_log(f)[s];
+    typedef ExtTables<Power<C, E>::Q> X;
+    const uint16_t *                  ex = X::exp(f);
+    const uint32_t q1 = Power<C, E>::Q - 1, l = X::log(f)[s];
     for (unsigned j = 0; j < E; j++) {
         const uint32_t t = l + j;
         c[j] = ex[t >= q1 ? t - q1 : t];
     }
 }
 
-// The digits d[k][j] = M_s[k][j] for odd p, from the columns
-template <unsigned E>
+// The digits d[k][j] = M_s[k][j], from the columns
+template <unsigned C, unsigned E>
 EXT_INLINE void
 mul_digits(const packmat_field * f, uint64_t s, uint32_t (*d)[E])
 {
-    const ExtInfo & x = ext_info(f);
-    uint32_t        c[E];
-    mul_columns<E>(f, s, c);
+    const uint32_t mu = ExtTables<Power<C, E>::Q>::info(f).mu;
+    uint32_t       c[E];
+    mul_columns<C, E>(f, s, c);
     for (unsigned j = 0; j < E; j++) {
         uint32_t v = c[j];
         for (unsigned k = 0; k < E; k++) {
-            const uint32_t t = (uint32_t)(((uint64_t)v * x.mu) >> 32);
-            d[k][j] = v - t * x.p;
+            const uint32_t t = (uint32_t)(((uint64_t)v * mu) >> 32);
+            d[k][j] = v - t * C;
             v = t;
         }
     }
@@ -850,7 +890,7 @@ struct Gf2Mul<E, true> {
     EXT_INLINE Gf2Mul(const packmat_field * f, uint64_t s)
     {
         uint32_t c[E];
-        mul_columns<E>(f, s, c);
+        mul_columns<2, E>(f, s, c);
         for (unsigned k = 0; k < E; k++)
             for (unsigned j = 0; j < E; j++)
                 m[k][j] = 0 - (uint64_t)((c[j] >> k) & 1);
@@ -904,7 +944,7 @@ struct Gf2Mul<E, false> {
     uint64_t              rows;    // row k of M_s in byte k
 
     EXT_INLINE Gf2Mul(const packmat_field * f, uint64_t s)
-        : rows(ext_rows(f)[s])
+        : rows(ExtTables<(1u << E)>::rows(f)[s])
     {
     }
 
@@ -940,7 +980,7 @@ struct Gf3Mul {
     EXT_INLINE Gf3Mul(const packmat_field * f, uint64_t s)
     {
         uint32_t d[E][E];
-        mul_digits<E>(f, s, d);
+        mul_digits<3, E>(f, s, d);
         for (unsigned k = 0; k < E; k++)
             for (unsigned j = 0; j < E; j++) {
                 nz[k][j] = 0 - (uint64_t)(d[k][j] != 0);
@@ -975,19 +1015,17 @@ struct Gf3Mul {
     }
 };
 
-// PK planes: PkMul at e = E
-template <unsigned E>
+// PK planes: PkMul at p = C, e = E
+template <unsigned C, unsigned E>
 struct PkMulE {
     typedef UnitPk        U;
     static const uint32_t e = E;
-    uint32_t              p;
-    uint64_t              P;
+    static const uint64_t P = C * Pk::LOW;
     uint32_t              a[E][E];
 
     EXT_INLINE PkMulE(const packmat_field * f, uint64_t s)
-        : p(ext_info(f).p), P(Pk::ps(*ext_plane(f)))
     {
-        mul_digits<E>(f, s, a);
+        mul_digits<C, E>(f, s, a);
     }
 
     EXT_INLINE void apply(const U::T * x, U::T * y) const
@@ -996,7 +1034,7 @@ struct PkMulE {
         for (unsigned j = 0; j < E; j++) {
             mul[j][0] = 0;
             mul[j][1] = x[j].a;
-            for (uint32_t c = 2; c < p; c++)
+            for (uint32_t c = 2; c < C; c++)
                 mul[j][c] = Pk::reduce(mul[j][c - 1] + x[j].a, P);
         }
         for (unsigned k = 0; k < E; k++) {
@@ -1007,7 +1045,7 @@ struct PkMulE {
         }
     }
 
-    void add(uint64_t * w, const U::T & y) const
+    static void add(uint64_t * w, const U::T & y)
     {
         w[0] = Pk::reduce(w[0] + y.a, P);
     }
@@ -1019,65 +1057,50 @@ template <unsigned E>
 const uint32_t Gf2Mul<E, false>::e;
 template <unsigned E>
 const uint32_t Gf3Mul<E>::e;
-template <unsigned E>
-const uint32_t PkMulE<E>::e;
+template <unsigned C, unsigned E>
+const uint32_t PkMulE<C, E>::e;
+template <unsigned C, unsigned E>
+const uint64_t PkMulE<C, E>::P;
 
-// Short paths: GF2 planes with e <= 8, GF3 with e <= 4, PK with e <= 3,
-// rows and vectors of at most SHORT_UNITS units
+// Rows of at most SHORT_UNITS units take these multipliers
 const uint32_t SHORT_UNITS = 4;
 
-inline bool short_degree(const packmat_field * pf, uint32_t e)
-{
-    return pf->kind == PACKMAT_GF2   ? e <= 8
-           : pf->kind == PACKMAT_GF3 ? e <= 4
-           : pf->kind == PACKMAT_PK  ? e <= 3
-                                     : false;
-}
-
-// op.template run<Mul>(f, s) for the multiplier of s at e = f->degree,
-// short_degree; each run out of line, so that it has its own frame and
-// this switch none
+// op.template run<Mul>(f, s) for the multiplier of s, f->short_ops != 0,
+// in the order of ext_short_ops; each run out of line, so that it has its
+// own frame and this switch none
 template <class Op>
 EXT_INLINE void with_short_mul(const packmat_field * f, uint64_t s, Op op)
 {
-    switch (ext_plane(f)->kind) {
-    case PACKMAT_GF2:
-        switch (f->degree) {
-        case 2:
-            return op.template run<Gf2Mul<2>>(f, s);
-        case 3:
-            return op.template run<Gf2Mul<3>>(f, s);
-        case 4:
-            return op.template run<Gf2Mul<4>>(f, s);
-        case 5:
-            return op.template run<Gf2Mul<5>>(f, s);
-        case 6:
-            return op.template run<Gf2Mul<6>>(f, s);
-        case 7:
-            return op.template run<Gf2Mul<7>>(f, s);
-        default:
-            return op.template run<Gf2Mul<8>>(f, s);
-        }
-    case PACKMAT_GF3:
-        switch (f->degree) {
-        case 2:
-            return op.template run<Gf3Mul<2>>(f, s);
-        case 3:
-            return op.template run<Gf3Mul<3>>(f, s);
-        default:
-            return op.template run<Gf3Mul<4>>(f, s);
-        }
+    switch (f->short_ops) {
+    case 1:
+        return op.template run<Gf2Mul<2>>(f, s);
+    case 2:
+        return op.template run<Gf2Mul<3>>(f, s);
+    case 3:
+        return op.template run<Gf2Mul<4>>(f, s);
+    case 4:
+        return op.template run<Gf2Mul<5>>(f, s);
+    case 5:
+        return op.template run<Gf2Mul<6>>(f, s);
+    case 6:
+        return op.template run<Gf2Mul<7>>(f, s);
+    case 7:
+        return op.template run<Gf2Mul<8>>(f, s);
+    case 8:
+        return op.template run<Gf3Mul<2>>(f, s);
+    case 9:
+        return op.template run<Gf3Mul<3>>(f, s);
+    case 10:
+        return op.template run<Gf3Mul<4>>(f, s);
+    case 11:
+        return op.template run<PkMulE<5, 2>>(f, s);
+    case 12:
+        return op.template run<PkMulE<5, 3>>(f, s);
+    case 13:
+        return op.template run<PkMulE<7, 2>>(f, s);
     default:
-        if (f->degree == 2)
-            return op.template run<PkMulE<2>>(f, s);
-        return op.template run<PkMulE<3>>(f, s);
+        return op.template run<PkMulE<7, 3>>(f, s);
     }
-}
-
-// Units of a vector of n > 0 cells
-inline uint32_t vec_units(const packmat_field * pf, uint32_t n)
-{
-    return (n - 1) / pf->cpw + 1;
 }
 
 // PK planes take their units for rows of one unit, and for objects of one
@@ -1221,43 +1244,52 @@ short_vec_pass(uint64_t * d, const uint64_t * a, size_t words, const Mul & M)
     }
 }
 
-template <bool ADD, class Mul>
-EXT_NOINLINE void short_vec_run(uint64_t *            d,
-                                const uint64_t *      a,
-                                size_t                words,
-                                const packmat_field * f,
-                                uint64_t              s)
+// Words of a plane of a vector of len cells, 0 < len <= PACKMAT_SHORT_LEN:
+// one unit but for PK
+template <class U>
+EXT_INLINE size_t short_words(uint32_t len)
 {
-    short_vec_pass<ADD>(d, a, words, Mul(f, s));
+    return U::CPW >= PACKMAT_SHORT_LEN ? U::UW
+                                       : ((len - 1) / U::CPW + 1) * U::UW;
 }
 
-template <bool ADD>
-struct ShortVec {
-    uint64_t *       d;
-    const uint64_t * a;
-    size_t           words;
-    template <class Mul>
-    EXT_INLINE void run(const packmat_field * f, uint64_t s) const
-    {
-        short_vec_run<ADD, Mul>(d, a, words, f, s);
-    }
-};
-
-// Vectors of 1 to 64 cells at short_degree, which short_vec takes
-inline bool short_vec_shape(packmat_mat d)
+// The functions of PACKMAT_SHORT_OPS
+template <bool ADD, class Mul>
+void short_mul_vec(const packmat_field * f,
+                   uint64_t *            d,
+                   const uint64_t *      a,
+                   uint32_t              len,
+                   uint64_t              s)
 {
-    return d.nrows == 1 && d.ncols - 1 < 64 &&
-           short_degree(ext_plane(d.f), d.f->degree);
+    short_vec_pass<ADD>(d, a, short_words<typename Mul::U>(len), Mul(f, s));
+}
+
+template <class Mul>
+void short_add_vec(uint64_t *       d,
+                   const uint64_t * a,
+                   const uint64_t * b,
+                   uint32_t         len)
+{
+    typedef typename Mul::U U;
+    const size_t            words = Mul::e * short_words<U>(len);
+    for (size_t w = 0; w < words; w += U::UW) {
+        uint64_t            t[U::UW];
+        const typename U::T y = U::load(b + w, ~(uint64_t)0);
+        for (unsigned h = 0; h < U::UW; h++)
+            t[h] = a[w + h];
+        Mul::add(t, y);
+        for (unsigned h = 0; h < U::UW; h++)
+            d[w + h] = t[h];
+    }
 }
 
 // Rows [from, to) of one unit on GF2 and GF3 planes, at most SHORT_UNITS
 // on PK planes; from < to
-inline bool
-short_row(const packmat_field * pf, uint32_t e, uint32_t from, uint32_t to)
+inline bool short_row(const packmat_field * f, uint32_t from, uint32_t to)
 {
-    if (!short_degree(pf, e))
+    if (!f->short_ops)
         return false;
-    return pf->kind == PACKMAT_PK
+    return ext_plane(f)->kind == PACKMAT_PK
                ? (to - 1) / UnitPk::CPW - from / UnitPk::CPW < SHORT_UNITS
                : (to - 1) / 64 == from / 64;
 }
@@ -1284,16 +1316,6 @@ template <class Op>
 EXT_INLINE void short_mul(const packmat_field * f, uint64_t s, const Op & op)
 {
     with_short_mul(f, s, ShortRow<Op>{ op });
-}
-
-// d = s a, or d += s a if ADD, for vectors of short_vec_shape; s >= p
-template <bool ADD>
-EXT_INLINE void short_vec(packmat_mat d, packmat_mat a, uint64_t s)
-{
-    const packmat_field * pf = ext_plane(d.f);
-    const size_t          words =
-        (size_t)vec_units(pf, d.ncols) * (pf->kind == PACKMAT_GF3 ? 2 : 1);
-    with_short_mul(d.f, s, ShortVec<ADD>{ d.w, a.w, words });
 }
 
 // The loops above as operands of with_bit_masks. They copy the planes: a
@@ -1740,22 +1762,26 @@ scale_planes(const packmat_mat & d, const packmat_mat & a, uint64_t s)
     apply_whole(D, ip);
 }
 
-// The vectors of short_vec first, in functions without the frames of the
-// routes above (a stack guard and six register pairs, about 27
-// instructions); the views go on by reference, so that those take no copy
+// The short vectors first, in functions without the frames of the routes
+// above (a stack guard and six register pairs, about 27 instructions); the
+// views go on by reference, so that those take no copy
 void addmul(packmat_mat d, packmat_mat a, uint64_t s)
 {
-    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) && d.w != a.w &&
-        short_vec_shape(d))
-        return short_vec<true>(d, a, s);
+    if (d.nrows == 1 && s != 0) {
+        const packmat_short_ops * so = packmat_short_vec(d.f, d.ncols);
+        if (so)
+            return so->addmul(d.f, d.w, a.w, d.ncols, s);
+    }
     addmul_planes(d, a, s);
 }
 
 void scale(packmat_mat d, packmat_mat a, uint64_t s)
 {
-    if (d.nrows == 1 && d.ncols - 1 < 64 && s >= char_of(d.f) &&
-        short_vec_shape(d))
-        return short_vec<false>(d, a, s);
+    if (d.nrows == 1 && s != 0) {
+        const packmat_short_ops * so = packmat_short_vec(d.f, d.ncols);
+        if (so)
+            return so->scale(d.f, d.w, a.w, d.ncols, s);
+    }
     scale_planes(d, a, s);
 }
 
@@ -1832,8 +1858,7 @@ void scale_row(
     packmat_mat m, uint32_t i, uint64_t s, uint32_t from, uint32_t to)
 {
     // the short rows first, before the frame of the others
-    if (to - from - 1 < 64 && s >= char_of(m.f) &&
-        short_row(ext_plane(m.f), m.f->degree, from, to))
+    if (to - from - 1 < 64 && s >= char_of(m.f) && short_row(m.f, from, to))
         return short_mul(
             m.f, s, UnitsScaleRow{ Planes(m, Planes::Row()), i, from, to });
     if (from >= to || s == 1)
@@ -1884,7 +1909,7 @@ void addmul_row(packmat_mat d,
 {
     // the short rows first, before the frame of the others
     if (to - from - 1 < 64 && s >= char_of(d.f) && (d.w != a.w || i != j) &&
-        short_row(ext_plane(d.f), d.f->degree, from, to))
+        short_row(d.f, from, to))
         return short_mul(d.f, s,
                          UnitsAddmulRow{ Planes(d, Planes::Row()),
                                          Planes(a, Planes::Row()), i, j, from,
@@ -2293,7 +2318,8 @@ struct VPk {
 const size_t ACC_WORDS = 512;
 
 // Wide rows (n > 32) on GF2 planes, by blocks of columns
-int vec_mul_planes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+EXT_NOINLINE int
+vec_mul_planes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 {
     typedef VGf2    V;
     const Planes    D(d), A(v), M(m);
@@ -2475,7 +2501,8 @@ vec_mul_bytes(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 
 // Rows that share units
 template <class V>
-int vec_mul_by(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
+EXT_NOINLINE int
+vec_mul_by(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 {
     PACKMAT_ASSERT(m.ncols <= ext_plane(d.f)->cpw / 2);
     switch (d.f->degree) {
@@ -2492,6 +2519,8 @@ int vec_mul_by(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
     }
 }
 
+// Writes all of d, unless interrupted. The routes stay out of line: their
+// frames take pages.
 int vec_mul(packmat_mat d, packmat_mat v, packmat_mat m, Poll & pl)
 {
     switch (ext_plane(d.f)->kind) {
@@ -2888,13 +2917,17 @@ int product(packmat_mat  d,
             packmat_poll poll,
             void *       data)
 {
+    if (a.nrows == 1 && a.ncols > 0 && b.ncols > 0 &&
+        vec_mul_fused(d.f, b.ncols)) {
+        Poll      pl(poll, data);
+        const int st = vec_mul(d, a, b, pl);
+        if (st != PACKMAT_OK)
+            packmat_zero(d);
+        return st;
+    }
     packmat_zero(d);
     if (a.nrows == 0 || a.ncols == 0 || b.ncols == 0)
         return PACKMAT_OK;
-    if (a.nrows == 1 && vec_mul_fused(d.f, b.ncols)) {
-        Poll pl(poll, data);
-        return vec_mul(d, a, b, pl);
-    }
     if (small_gf2(a) && small_gf2(b)) {
         switch (d.f->degree) {
         case 2:
@@ -3412,32 +3445,13 @@ int mat_mul_vec_pk(const Planes & D,
 const uint32_t CHUNK_UNITS = 32;
 
 // m * v by chunks of rows that start units of m and of d, with plane
-// buffers on the stack
-int mat_mul_vec(packmat_mat  d,
-                packmat_mat  m,
-                packmat_mat  v,
-                packmat_poll poll,
-                void *       data)
+// buffers on the stack; d is zero
+EXT_NOINLINE int mat_mul_vec_planes(packmat_mat  d,
+                                    packmat_mat  m,
+                                    packmat_mat  v,
+                                    packmat_poll poll,
+                                    void *       data)
 {
-    packmat_zero(d);
-    if (m.nrows == 0 || m.ncols == 0)
-        return PACKMAT_OK;
-    const packmat_field * pk = ext_plane(d.f);
-    if (pk->kind == PACKMAT_GF2 ||
-        ((pk->kind == PACKMAT_GF3 || pk->kind == PACKMAT_PK) &&
-         m.ncols <= pk->cpw / 2)) {
-        Poll pl(poll, data);
-        if (pl.tick(d.f->degree * (((uint64_t)d.ncols + 63) / 64)))
-            return PACKMAT_INTERRUPTED;
-        if (pk->kind == PACKMAT_GF2)
-            return mat_mul_vec_gf2(d, m, v, pl);
-        const Planes D(d), M(m), V(v);
-        if (pk->kind == PACKMAT_GF3)
-            return D.e == 2 ? mat_mul_vec_gf3<2>(D, M, V, pl)
-                            : mat_mul_vec_gf3<0>(D, M, V, pl);
-        return D.e == 2 ? mat_mul_vec_pk<2>(D, M, V, pl)
-                        : mat_mul_vec_pk<0>(D, M, V, pl);
-    }
     const Planes          D(d), M(m), V(v);
     const packmat_field * pf = D.pf;
     const Ops &           op = ops(pf);
@@ -3477,6 +3491,36 @@ int mat_mul_vec(packmat_mat  d,
             return st;
     }
     return PACKMAT_OK;
+}
+
+// m * v on all planes at once first, in a function without the frame of
+// the others
+int mat_mul_vec(packmat_mat  d,
+                packmat_mat  m,
+                packmat_mat  v,
+                packmat_poll poll,
+                void *       data)
+{
+    packmat_zero(d);
+    if (m.nrows == 0 || m.ncols == 0)
+        return PACKMAT_OK;
+    const packmat_field * pk = ext_plane(d.f);
+    if (pk->kind == PACKMAT_GF2 ||
+        ((pk->kind == PACKMAT_GF3 || pk->kind == PACKMAT_PK) &&
+         m.ncols <= pk->cpw / 2)) {
+        Poll pl(poll, data);
+        if (pl.tick(d.f->degree * (((uint64_t)d.ncols + 63) / 64)))
+            return PACKMAT_INTERRUPTED;
+        if (pk->kind == PACKMAT_GF2)
+            return mat_mul_vec_gf2(d, m, v, pl);
+        const Planes D(d), M(m), V(v);
+        if (pk->kind == PACKMAT_GF3)
+            return D.e == 2 ? mat_mul_vec_gf3<2>(D, M, V, pl)
+                            : mat_mul_vec_gf3<0>(D, M, V, pl);
+        return D.e == 2 ? mat_mul_vec_pk<2>(D, M, V, pl)
+                        : mat_mul_vec_pk<0>(D, M, V, pl);
+    }
+    return mat_mul_vec_planes(d, m, v, poll, data);
 }
 
 // Rows [r0, r0 + rows) of D, cells [c0, c1), times M; a poll tick of
@@ -4121,7 +4165,7 @@ struct QgPick {
 QgPivot * qg_pivot_of(const packmat_field * f)
 {
     QgPivot * fn = qg_pivot_any;
-    if (short_degree(ext_plane(f), f->degree))
+    if (f->short_ops)
         with_short_mul(f, 1, QgPick{ &fn });
     return fn;
 }
@@ -5013,3 +5057,28 @@ const Ops ext_ops = { add,
                       0 };
 
 }    // namespace packmat
+
+using namespace packmat;
+
+#define SHORT_OPS(...)                                                       \
+    { short_mul_vec<true, __VA_ARGS__>, short_mul_vec<false, __VA_ARGS__>,   \
+      short_add_vec<__VA_ARGS__> }
+
+// In the order of ext_short_ops
+const packmat_short_ops PACKMAT_SHORT_OPS[] = {
+    { 0, 0, 0 },
+    SHORT_OPS(Gf2Mul<2>),
+    SHORT_OPS(Gf2Mul<3>),
+    SHORT_OPS(Gf2Mul<4>),
+    SHORT_OPS(Gf2Mul<5>),
+    SHORT_OPS(Gf2Mul<6>),
+    SHORT_OPS(Gf2Mul<7>),
+    SHORT_OPS(Gf2Mul<8>),
+    SHORT_OPS(Gf3Mul<2>),
+    SHORT_OPS(Gf3Mul<3>),
+    SHORT_OPS(Gf3Mul<4>),
+    SHORT_OPS(PkMulE<5, 2>),
+    SHORT_OPS(PkMulE<5, 3>),
+    SHORT_OPS(PkMulE<7, 2>),
+    SHORT_OPS(PkMulE<7, 3>),
+};

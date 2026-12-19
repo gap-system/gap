@@ -449,7 +449,7 @@ void test_prime_flag()
     h.prime = 0;
     CHECK(!packmat_field_check(&h));
     h.prime = 1;
-    h.unused = 1;
+    h.short_ops = 1;
     CHECK(!packmat_field_check(&h));
 }
 

@@ -78,6 +78,25 @@ inline const uint64_t * ext_rows(const packmat_field * f)
         ext_exp(f) + ext_table_bytes(f->n) / sizeof(uint16_t));
 }
 
+// packmat_field.short_ops of GF(p^e), the index in PACKMAT_SHORT_OPS
+// (ext.cc): GF2 planes with e <= 8, GF3 with e <= 4, PK with e <= 3; 0 for
+// the others
+inline uint32_t ext_short_ops(uint32_t p, uint32_t e)
+{
+    switch (p) {
+    case 2:
+        return e <= 8 ? e - 1 : 0;
+    case 3:
+        return e <= 4 ? 6 + e : 0;
+    case 5:
+        return e <= 3 ? 9 + e : 0;
+    case 7:
+        return e <= 3 ? 11 + e : 0;
+    default:
+        return 0;
+    }
+}
+
 /****************************************************************************
 **
 **  Field arithmetic on indices
