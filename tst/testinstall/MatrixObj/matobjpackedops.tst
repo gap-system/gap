@@ -178,6 +178,10 @@ gap> DistanceOfVectors( v, w );
 Error, DistanceOfVectors: <a> and <b> must have the same length
 gap> PACKMAT_ADD_VECTOR( Immutable( v ), v );
 Error, AddVector: <dst> must be a mutable vector (not a data object)
+gap> PACKMAT_ADD_VECTOR( v, M );
+Error, AddVector: <src> must be a packed vector (not a data object)
+gap> PACKMAT_ADD_VECTOR( M, v );
+Error, AddVector: <dst> must be a packed vector (not a data object)
 gap> PACKMAT_MULT_VECTOR( Immutable( v ), 1 );
 Error, MultVector: <v> must be a mutable vector (not a data object)
 gap> SwapMatrixRows( M, 1, 3 );

@@ -30,11 +30,12 @@
 **
 **  so that two objects have the same base domain object iff their types
 **  have identical data. The field bag is a kernel buffer: a stamp at offset
-**  8, the core's packmat_field at offset 16, then, if the field is ranked,
-**  the tables FFE value -> residue and residue -> FFE value. The stamp says
-**  the bag was checked in this session; bags start unchecked, and every
-**  workspace load starts a new session, so a bag is checked once before
-**  its first use.
+**  8, the offsets of two tables as uint32_t at 16, the core's packmat_field
+**  at offset 24, then, if the field is ranked, the tables FFE value ->
+**  residue and residue -> FFE value (else their offsets are 0). The stamp
+**  says the bag was checked in this session; bags start unchecked, and
+**  every workspace load starts a new session, so a bag is checked once
+**  before its first use.
 **
 **  The type of the field bag has as data the immutable list of the four
 **  types, [ matrix, immutable matrix, vector, immutable vector ], made after
@@ -83,7 +84,14 @@ enum {
     DIMS_OFFSET = 8,
     CELLS_OFFSET = 16,
     STAMP_OFFSET = 8,
-    FIELD_OFFSET = 16,
+    TABLES_OFFSET = 16,
+    FIELD_OFFSET = 24,
+};
+
+// Places in the offsets of a field bag's tables
+enum {
+    TAB_INVERSE = 0,    // FFE value -> residue
+    TAB_VALUES = 1,     // residue -> FFE value
 };
 
 // Positions in the type data. TDATA_ENTRY is Z(q) for FFEs, else the type
@@ -172,6 +180,11 @@ static inline uint64_t * STAMP_OF_BAG(Obj bag)
     return (uint64_t *)((char *)ADDR_OBJ(bag) + STAMP_OFFSET);
 }
 
+static inline uint32_t * TABLES_OF_BAG(Obj bag)
+{
+    return (uint32_t *)((char *)ADDR_OBJ(bag) + TABLES_OFFSET);
+}
+
 // Bytes of a table of n uint16_t, in whole words
 static size_t TableSize(uint64_t n)
 {
@@ -184,16 +197,18 @@ static size_t InverseSize(uint64_t n, int ranked)
     return ranked ? 2 * TableSize(n) : 0;
 }
 
-// FFE value -> residue, after the context
-static inline uint16_t * INVERSE(packmat_field * f)
+// The offsets of the tables in a bag whose context takes fsize bytes; 0 if
+// not ranked
+static void TableOffsets(uint32_t * t, size_t fsize, uint64_t n, int ranked)
 {
-    return (uint16_t *)((char *)f + packmat_field_size(f->kind, f->n, 1));
+    t[TAB_INVERSE] = ranked ? (uint32_t)(FIELD_OFFSET + fsize) : 0;
+    t[TAB_VALUES] = ranked ? t[TAB_INVERSE] + (uint32_t)TableSize(n) : 0;
 }
 
-// residue -> FFE value, after INVERSE
-static inline uint16_t * VALUES(packmat_field * f)
+// Table t (TAB_*) of a field bag
+static inline uint16_t * TABLE_OF_BAG(Obj bag, int t)
 {
-    return INVERSE(f) + TableSize(f->n) / sizeof(uint16_t);
+    return (uint16_t *)((char *)ADDR_OBJ(bag) + TABLES_OF_BAG(bag)[t]);
 }
 
 // out of line: inlined into FIELD, its arrays and spills (a stack canary,
@@ -209,6 +224,13 @@ static inline packmat_field * FIELD(Obj tdata)
     return FIELD_OF_BAG(bag);
 }
 
+// Table t of a ranked context
+static inline const uint16_t * FieldTable(Obj tdata, int t)
+{
+    FIELD(tdata);
+    return TABLE_OF_BAG(ELM_PLIST(tdata, TDATA_FIELD), t);
+}
+
 static inline packmat_mat MAT_VIEW(Obj M)
 {
     const uint32_t * d = CONST_DIMS(M);
@@ -220,16 +242,25 @@ static inline packmat_mat VEC_VIEW(Obj v)
     return packmat_vec_view(FIELD(TDATA(v)), CELLS(v), CONST_DIMS(v)[0]);
 }
 
+// The type of a data object, else 0; also 0 for a data object without a
+// type, which TYPE_OBJ maps to TYPE_KERNEL_OBJECT: it is in no packed
+// filter
+static inline Obj TypeOfDatObj(Obj obj)
+{
+    return TNUM_OBJ(obj) == T_DATOBJ ? TYPE_DATOBJ(obj) : 0;
+}
+
+static inline BOOL HasFilter(Obj flags, Obj filt)
+{
+    return SAFE_C_ELM_FLAGS(flags, INT_INTOBJ(FLAG1_FILT(filt)));
+}
+
 // DoFilter for a packed filter, without its call through TYPE_OBJ, which
-// costs ~2 ns per argument. A data object without a type, which TYPE_OBJ
-// maps to TYPE_KERNEL_OBJECT, is in no packed filter.
+// costs ~2 ns per argument
 static inline BOOL IsDatObjIn(Obj obj, Obj filt)
 {
-    if (TNUM_OBJ(obj) != T_DATOBJ)
-        return FALSE;
-    const Obj type = TYPE_DATOBJ(obj);
-    return type != 0 &&
-           SAFE_C_ELM_FLAGS(FLAGS_TYPE(type), INT_INTOBJ(FLAG1_FILT(filt)));
+    const Obj type = TypeOfDatObj(obj);
+    return type != 0 && HasFilter(FLAGS_TYPE(type), filt);
 }
 
 static inline BOOL IS_PACKED_MAT(Obj obj)
@@ -242,15 +273,20 @@ static inline BOOL IS_PACKED_VEC(Obj obj)
     return IsDatObjIn(obj, IsPackedVectorRepFilt);
 }
 
-// IS_MUTABLE_OBJ of a packed object, without its two indirect calls.
-// HPC-GAP also checks the read-only region.
-static inline BOOL IsMutablePacked(Obj obj)
+// IS_MUTABLE_OBJ of a packed object whose type has these flags, without its
+// two indirect calls. HPC-GAP also checks the read-only region.
+static inline BOOL IsMutableWith(Obj obj, Obj flags)
 {
 #ifdef HPCGAP
     return IS_MUTABLE_OBJ(obj);
 #else
-    return IsDatObjIn(obj, IsMutableFilt);
+    return HasFilter(flags, IsMutableFilt);
 #endif
+}
+
+static inline BOOL IsMutablePacked(Obj obj)
+{
+    return IsMutableWith(obj, FLAGS_TYPE(TYPE_DATOBJ(obj)));
 }
 
 // RequireMutable for a packed object
@@ -265,26 +301,18 @@ enum { PK_MAT = 1, PK_VEC = 2, PK_MUT = 4 };
 
 static inline int PackedBits(Obj obj)
 {
-    if (TNUM_OBJ(obj) != T_DATOBJ)
-        return 0;
-    const Obj type = TYPE_DATOBJ(obj);
+    const Obj type = TypeOfDatObj(obj);
     if (type == 0)
         return 0;
     const Obj flags = FLAGS_TYPE(type);
     int       bits;
-    if (SAFE_C_ELM_FLAGS(flags,
-                         INT_INTOBJ(FLAG1_FILT(IsPackedMatrixRepFilt))))
+    if (HasFilter(flags, IsPackedMatrixRepFilt))
         bits = PK_MAT;
-    else if (SAFE_C_ELM_FLAGS(flags,
-                              INT_INTOBJ(FLAG1_FILT(IsPackedVectorRepFilt))))
+    else if (HasFilter(flags, IsPackedVectorRepFilt))
         bits = PK_VEC;
     else
         return 0;
-#ifdef HPCGAP
-    if (IS_MUTABLE_OBJ(obj))
-#else
-    if (SAFE_C_ELM_FLAGS(flags, INT_INTOBJ(FLAG1_FILT(IsMutableFilt))))
-#endif
+    if (IsMutableWith(obj, flags))
         bits |= PK_MUT;
     return bits;
 }
@@ -304,18 +332,25 @@ static inline packmat_mat ViewIn(const packmat_field * f, Obj obj, BOOL mat)
                : packmat_vec_view(f, CELLS(obj), d[0]);
 }
 
-// INVERSE and VALUES of the context of a field bag that FIELD has
-// checked, from the end of the bag, whose size CheckField checks
-static inline const uint16_t * InverseOfBag(Obj bag, uint64_t n)
+// Entry x of table t (TAB_*) of the context of tdata, which FIELD has
+// checked; x without tables
+static inline uint64_t TableEntry(Obj tdata, int t, uint64_t x)
 {
-    return (const uint16_t *)((const char *)CONST_ADDR_OBJ(bag) +
-                              SIZE_OBJ(bag) - InverseSize(n, 1));
+    const char * bag =
+        (const char *)CONST_ADDR_OBJ(ELM_PLIST(tdata, TDATA_FIELD));
+    const uint32_t off = ((const uint32_t *)(bag + TABLES_OFFSET))[t];
+    return off ? ((const uint16_t *)(bag + off))[x] : x;
 }
 
-static inline const uint16_t * ValuesOfBag(Obj bag, uint64_t n)
+static inline uint64_t ResidueOfFFV(Obj tdata, FFV v)
 {
-    return (const uint16_t *)((const char *)CONST_ADDR_OBJ(bag) +
-                              SIZE_OBJ(bag) - TableSize(n));
+    return TableEntry(tdata, TAB_INVERSE, v);
+}
+
+// View of obj, with the context and the dimensions of m
+static inline packmat_mat ViewLike(packmat_mat m, Obj obj)
+{
+    return packmat_mat_view(m.f, CELLS(obj), m.nrows, m.ncols);
 }
 
 static void RequirePackedMat(const char * funcname, Obj M)
@@ -604,10 +639,8 @@ static Obj EntryObj(Obj tdata, uint64_t r)
 {
     Obj entry = ELM_PLIST(tdata, TDATA_ENTRY);
     if (IS_FFE(entry)) {
-        const packmat_field * f = FIELD(tdata);
-        Obj                   bag = ELM_PLIST(tdata, TDATA_FIELD);
-        const FFV v = f->ranked ? ValuesOfBag(bag, f->n)[r] : (FFV)r;
-        return NEW_FFE(FLD_FFE(entry), v);
+        FIELD(tdata);
+        return NEW_FFE(FLD_FFE(entry), TableEntry(tdata, TAB_VALUES, r));
     }
     Obj res = ObjInt_UInt8(r);
     Obj x = NewBag(T_POSOBJ, 2 * sizeof(Obj));
@@ -676,10 +709,9 @@ static BOOL OtherFFEResidue(Obj tdata, FF ff, Obj x, uint64_t * r)
     const UInt cx = (SIZE_FF(fx) - 1) / (sub - 1);
     if (l % cx != 0)
         return FALSE;
-    const UInt      lq = l / cx * ((SIZE_FF(ff) - 1) / (sub - 1));
-    packmat_field * f = FIELD(tdata);
-    *r = f->ranked ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[lq + 1]
-                   : lq + 1;
+    const UInt lq = l / cx * ((SIZE_FF(ff) - 1) / (sub - 1));
+    FIELD(tdata);
+    *r = ResidueOfFFV(tdata, lq + 1);
     return TRUE;
 }
 
@@ -693,12 +725,8 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
         if (IS_FFE(x)) {
             const FF ff = FLD_FFE(entry);
             if (FLD_FFE(x) == ff) {
-                // not INVERSE: packmat_field_size factors q for EXT
-                const packmat_field * f = FIELD(tdata);
-                const FFV             v = VAL_FFE(x);
-                return f->ranked ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD),
-                                                f->n)[v]
-                                 : v;
+                FIELD(tdata);
+                return ResidueOfFFV(tdata, VAL_FFE(x));
             }
             uint64_t r;
             if (!OtherFFEResidue(tdata, ff, x, &r))
@@ -723,13 +751,15 @@ static uint64_t EntryResidue(Obj tdata, Obj x)
 // GAP code.
 static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
 {
-    const uint64_t n = packmat_field_characteristic(FIELD(tdata));
+    const packmat_field * f = FIELD(tdata);
     if (IS_INTOBJ(s)) {
-        const Int x = INT_INTOBJ(s);
+        const uint64_t n = packmat_field_characteristic(f);
+        const Int      x = INT_INTOBJ(s);
         *r = x >= 0 ? (uint64_t)x % n : n - 1 - (uint64_t)(-(x + 1)) % n;
         return TRUE;
     }
     if (IS_LARGEINT(s)) {
+        const uint64_t n = packmat_field_characteristic(f);
         *r = UInt8_ObjInt(ModInt(s, ObjInt_UInt8(n)));
         return TRUE;
     }
@@ -755,18 +785,14 @@ static BOOL ScalarResidueOrFail(Obj tdata, Obj s, uint64_t * r)
     return TRUE;
 }
 
-// ScalarResidueOrFail, inline for an FFE of the base field: the inverse
-// table from the end of the field bag, without INVERSE's call into the core
-static inline BOOL ScalarResidueFast(Obj tdata, Obj s, uint64_t * r)
+// ScalarResidueOrFail, inline for an FFE of the base field
+static ALWAYS_INLINE BOOL ScalarResidueFast(Obj tdata, Obj s, uint64_t * r)
 {
     if (IS_FFE(s)) {
         Obj entry = ELM_PLIST(tdata, TDATA_ENTRY);
         if (IS_FFE(entry) && FLD_FFE(s) == FLD_FFE(entry)) {
-            const packmat_field * f = FIELD(tdata);
-            const FFV             v = VAL_FFE(s);
-            *r = f->ranked
-                     ? InverseOfBag(ELM_PLIST(tdata, TDATA_FIELD), f->n)[v]
-                     : v;
+            FIELD(tdata);
+            *r = ResidueOfFFV(tdata, VAL_FFE(s));
             return TRUE;
         }
     }
@@ -907,6 +933,7 @@ static Obj FuncPACKMAT_FIELD_BAG(Obj self, Obj n, Obj one)
     const size_t fsize = packmat_field_size(kind, nn, ranked);
     Obj bag = NewKernelBuffer(FIELD_OFFSET + fsize + InverseSize(nn, ranked));
 
+    TableOffsets(TABLES_OF_BAG(bag), fsize, nn, ranked);
     packmat_field * f = FIELD_OF_BAG(bag);
     if (!ranked) {
         packmat_field_init(f, kind, nn, 0);
@@ -914,8 +941,8 @@ static Obj FuncPACKMAT_FIELD_BAG(Obj self, Obj n, Obj one)
     }
 
     // the FFE values of the residues, from GAP's tables
-    uint16_t *  inv = (uint16_t *)((char *)f + fsize);
-    uint16_t *  val = inv + TableSize(nn) / sizeof(uint16_t);
+    uint16_t *  inv = TABLE_OF_BAG(bag, TAB_INVERSE);
+    uint16_t *  val = TABLE_OF_BAG(bag, TAB_VALUES);
     const FFV * succ = SUCC_FF(ff);
     const UInt  p = CHAR_FF(ff);
     for (UInt c = 0; c < nn; c++)
@@ -1019,6 +1046,7 @@ static NOINLINE void CheckField(Obj tdata)
     Obj             bag = ELM_PLIST(tdata, TDATA_FIELD);
     Obj             one = ELM_PLIST(tdata, TDATA_ONE);
     packmat_field * f = FIELD_OF_BAG(bag);
+    uint32_t        tables[2];
 
     // the size first, so that the checks below stay inside the bag
     const size_t fsize =
@@ -1027,6 +1055,9 @@ static NOINLINE void CheckField(Obj tdata)
         SIZE_OBJ(bag) !=
             FIELD_OFFSET + fsize + InverseSize(f->n, f->ranked) ||
         !packmat_field_check(f))
+        goto bad;
+    TableOffsets(tables, fsize, f->n, f->ranked);
+    if (memcmp(tables, TABLES_OF_BAG(bag), sizeof tables) != 0)
         goto bad;
 
     if (IS_FFE(one)) {
@@ -1038,8 +1069,8 @@ static NOINLINE void CheckField(Obj tdata)
         if (f->ranked) {
             // values from GAP's tables, their inverse, GAP's order, and for
             // GF(p^e) GAP's Conway polynomial
-            const uint16_t * inv = INVERSE(f);
-            const uint16_t * val = VALUES(f);
+            const uint16_t * inv = TABLE_OF_BAG(bag, TAB_INVERSE);
+            const uint16_t * val = TABLE_OF_BAG(bag, TAB_VALUES);
             const FFV *      succ = SUCC_FF(ff);
             for (uint64_t c = 0; c < f->n; c++) {
                 const FFV v = FFEValue(succ, CHAR_FF(ff), val, c);
@@ -1152,7 +1183,7 @@ static void FillDecode8Bit(Decode8Bit * dec, UInt q, Obj tdata)
     const UInt       e = ELS_BYTE_FIELDINFO_8BIT(info);
     const UInt1 *    getelt = GETELT_FIELDINFO_8BIT(info);
     const Obj *      felt = CONST_FFE_FELT_FIELDINFO_8BIT(info);
-    const uint16_t * inv = INVERSE(FIELD(tdata));
+    const uint16_t * inv = FieldTable(tdata, TAB_INVERSE);
     UInt             bytes = 1;
     for (UInt u = 0; u < e; u++)
         bytes *= q;
@@ -1571,7 +1602,7 @@ static Obj FuncPACKMAT_COMPRESSED(Obj self, Obj obj)
     if (q > 2) {
         Obj              info = GetFieldInfo8Bit(q);
         const UInt1 *    felt = FELT_FFE_FIELDINFO_8BIT(info);
-        const uint16_t * val = VALUES(FIELD(tdata));
+        const uint16_t * val = FieldTable(tdata, TAB_VALUES);
         for (UInt r = 0; r < q; r++)
             enc[r] = felt[val[r]];
     }
@@ -1932,10 +1963,13 @@ static BOOL MayOverlap(IndexList a, IndexList b)
 
 enum { RES_IMM, RES_MUT, RES_SAME };
 
-// SumDiff, ProdScalar and AddVectorFull look up the type data, the flags
+// SumDiff, ProdScalar and AddMulVector look up the type data, the flags
 // and the context once, each a chain of dependent loads (munk: 15 of the
 // 60 ns of a loop of v + w at 8 went to FIELD and the flag tests).
-static Obj SumDiff(const char * funcname, Obj a, Obj b, BOOL diff)
+static ALWAYS_INLINE Obj SumDiff(const char * funcname,
+                                 Obj          a,
+                                 Obj          b,
+                                 BOOL         diff)
 {
     const int  ba = PackedBits(a);
     const int  bb = PackedBits(b);
@@ -1944,13 +1978,12 @@ static Obj SumDiff(const char * funcname, Obj a, Obj b, BOOL diff)
     FIELD(tdata);
     Obj res =
         NewLike(a, CheckedSibling(tdata, SiblingOf(mat, (ba | bb) & PK_MUT)));
-    const packmat_field * f = CheckedField(tdata);
+    const packmat_mat va = ViewIn(CheckedField(tdata), a, mat);
+    const packmat_mat vb = ViewLike(va, b), vr = ViewLike(va, res);
     if (diff)
-        packmat_sub(ViewIn(f, res, mat), ViewIn(f, a, mat),
-                    ViewIn(f, b, mat));
+        packmat_sub(vr, va, vb);
     else
-        packmat_add(ViewIn(f, res, mat), ViewIn(f, a, mat),
-                    ViewIn(f, b, mat));
+        packmat_add(vr, va, vb);
     return res;
 }
 
@@ -2020,8 +2053,8 @@ static Obj ProdScalar(Obj obj, Obj s)
         return TRY_NEXT_METHOD;
     Obj res =
         NewLike(obj, CheckedSibling(tdata, SiblingOf(mat, bits & PK_MUT)));
-    const packmat_field * f = CheckedField(tdata);
-    packmat_scale(ViewIn(f, res, mat), ViewIn(f, obj, mat), r);
+    const packmat_mat vo = ViewIn(CheckedField(tdata), obj, mat);
+    packmat_scale(ViewLike(vo, res), vo, r);
     return res;
 }
 
@@ -2077,73 +2110,89 @@ static Obj FuncPACKMAT_MULT_MATRIX(Obj self, Obj M, Obj s)
 *F * * * * * * * * * * * * * * * *  vectors * * * * * * * * * * * * * * * * *
 */
 
-// AddVector( dst, src[, s[, from, to]] ): dst += s * src; s is Fail for
-// 1, from is 0 for the whole vector
-static void AddVectorFull(Obj dst, Obj src, Obj s, Obj from, Obj to)
+// The type data of dst and src, checked as arguments of AddVector, by one
+// look at the flags of each
+static inline Obj AddVectorData(Obj dst, Obj src)
 {
-    // three flag tests, where PackedBits of both would take six
     const char * name = "AddVector";
-    if (!IS_PACKED_VEC(dst))
+    const Obj    type = TypeOfDatObj(dst);
+    if (type == 0 || !HasFilter(FLAGS_TYPE(type), IsPackedVectorRepFilt))
         RequireArgumentEx(name, dst, "<dst>", "must be a packed vector");
-    if (!IsMutablePacked(dst))
+    if (!IsMutableWith(dst, FLAGS_TYPE(type)))
         RequireArgumentEx(name, dst, "<dst>", "must be a mutable vector");
     if (!IS_PACKED_VEC(src))
         RequireArgumentEx(name, src, "<src>", "must be a packed vector");
-    const Obj  tdata = SameData(name, dst, src);
-    const UInt len = CONST_DIMS(dst)[0];
-    if (CONST_DIMS(src)[0] != len)
+    const Obj tdata = SameData(name, dst, src);
+    if (CONST_DIMS(src)[0] != CONST_DIMS(dst)[0])
         ErrorMayQuit("AddVector: <dst> and <src> must have the same length",
                      0, 0);
-    uint32_t lo = 0, hi = (uint32_t)len;
-    if (from)
-        GetRange(name, from, to, len, &lo, &hi);
-    uint64_t r = 1;
-    if (s == Fail)
-        FIELD(tdata);
-    else
-        r = ScalarResidue(name, tdata, s);    // checks the context
-    // after the residue, which may run GAP code
-    const packmat_field * f = CheckedField(tdata);
-    const packmat_mat vd = ViewIn(f, dst, FALSE), vs = ViewIn(f, src, FALSE);
-    if (lo == 0 && hi == len) {
-        if (r == 1)
-            packmat_add(vd, vd, vs);
-        else
-            packmat_addmul(vd, vs, r);
-        return;
-    }
-    packmat_vec_addmul(vd, vs, r, lo, hi);
+    return tdata;
 }
 
+// AddVector( dst, src ): dst += src
 static Obj FuncPACKMAT_ADD_VECTOR(Obj self, Obj dst, Obj src)
 {
-    AddVectorFull(dst, src, Fail, 0, 0);
+    const Obj         tdata = AddVectorData(dst, src);
+    const packmat_mat vd = ViewIn(FIELD(tdata), dst, FALSE);
+    packmat_add(vd, vd, ViewLike(vd, src));
     return 0;
+}
+
+// AddVector( dst, src, s ): dst += s * src
+static void AddMulVector(Obj dst, Obj src, Obj s)
+{
+    const Obj      tdata = AddVectorData(dst, src);
+    const uint64_t r = ScalarResidue("AddVector", tdata, s);
+    // after the residue, which checks the context and may run GAP code
+    const packmat_mat vd = ViewIn(CheckedField(tdata), dst, FALSE);
+    const packmat_mat vs = ViewLike(vd, src);
+    if (r == 1)
+        packmat_add(vd, vd, vs);
+    else
+        packmat_addmul(vd, vs, r);
 }
 
 static Obj FuncPACKMAT_ADD_VECTOR_MUL(Obj self, Obj dst, Obj src, Obj s)
 {
-    AddVectorFull(dst, src, s, 0, 0);
+    AddMulVector(dst, src, s);
     return 0;
 }
 
 static Obj FuncPACKMAT_ADD_VECTOR_MUL_LEFT(Obj self, Obj dst, Obj s, Obj src)
 {
-    AddVectorFull(dst, src, s, 0, 0);
+    AddMulVector(dst, src, s);
     return 0;
+}
+
+// AddVector( dst, src, s, from, to )
+static void AddMulRange(Obj dst, Obj src, Obj s, Obj from, Obj to)
+{
+    const char * name = "AddVector";
+    const Obj    tdata = AddVectorData(dst, src);
+    uint32_t     lo, hi;
+    GetRange(name, from, to, CONST_DIMS(dst)[0], &lo, &hi);
+    const uint64_t    r = ScalarResidue(name, tdata, s);
+    const packmat_mat vd = ViewIn(CheckedField(tdata), dst, FALSE);
+    const packmat_mat vs = ViewLike(vd, src);
+    if (lo != 0 || hi != vd.ncols)
+        packmat_vec_addmul(vd, vs, r, lo, hi);
+    else if (r == 1)
+        packmat_add(vd, vd, vs);
+    else
+        packmat_addmul(vd, vs, r);
 }
 
 static Obj FuncPACKMAT_ADD_VECTOR_RANGE(
     Obj self, Obj dst, Obj src, Obj s, Obj from, Obj to)
 {
-    AddVectorFull(dst, src, s, from, to);
+    AddMulRange(dst, src, s, from, to);
     return 0;
 }
 
 static Obj FuncPACKMAT_ADD_VECTOR_RANGE_LEFT(
     Obj self, Obj dst, Obj s, Obj src, Obj from, Obj to)
 {
-    AddVectorFull(dst, src, s, from, to);
+    AddMulRange(dst, src, s, from, to);
     return 0;
 }
 
