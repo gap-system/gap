@@ -183,6 +183,27 @@ currently planning. Some are more detailed than others.
   replace `RECOG.IsScalarMat` and similar code in recog, genss and nofoma.
   The homalg package already declares a property with this name for its
   own matrices.
+- **More in-place operations.** With `AddMatrix` and `MultMatrix` one can
+  already add matrices and multiply them by scalars in place. We want to
+  add operations that do the following with a given mutable object. For
+  each of them there will be a generic method that works entry by entry,
+  but many representations can do much better.
+  - Set all entries of a matrix or vector to zero. Currently one can use
+    `MultMatrix( M, 0 )` or `MultVector( v, 0 )` for this, as the GAP
+    library, cvec and recog do in four places.
+  - Set a square matrix to the identity matrix.
+  - Add a product `A * B`, or a scalar multiple of it, to a matrix `Z`.
+    This is useful for sums of products and for multiplying matrices
+    block by block. In order to store just the product in `Z`, one first
+    sets `Z` to zero. Similarly, add a product `v * M` to a vector. It is
+    an error if the object to be changed is also one of the factors,
+    because then a temporary copy would be needed, and avoiding such
+    copies is the purpose of this operation.
+
+  The last operation can avoid allocations in inner loops that compute
+  many products and need each of them only briefly. Before we add it, we
+  should measure how much this helps. AbstractAlgebra, Nemo and OSCAR
+  provide similar functions, called `zero!`, `one!` and `addmul!`.
 - **Further candidates.** The following would each replace code in a few
   places: finding the first nonzero entry in a column, starting from a
   given row; the upper or lower triangular part of a matrix; the inverse
@@ -416,21 +437,11 @@ affected packages at the same time.
 - **What does `M in G` return if the matrix group `G` has another
   representation or base domain than `M`?** By the rule for comparisons,
   it would have to raise an error.
-- **Do we want to store a product in an existing matrix?** With
-  `AddMatrix` and `MultMatrix` one can add matrices and multiply by
-  scalars in place. But there is no operation that computes `A * B` and
-  stores the result in a given matrix `Z`. This could avoid allocations
-  in inner loops that compute many products and need each of them only
-  briefly. We should first measure how much this helps. If we add such an
-  operation, we also have to decide the following:
-  - Do we also want a variant that adds the product to `Z`, that is,
-    computes `Z + A * B` or `Z + A * B * c`, similar to `AddMatrix`?
-  - Do we want the same for the product of a vector and a matrix? This
-    might help when computing orbits of vectors.
-  - Is it an error if `Z` is identical to `A` or `B`? Usually the product
-    cannot be computed correctly in this case without a temporary copy.
-  - What is a good name? `MultMatrix` already means multiplying by a
-    scalar.
+- **What are good names for the new in-place operations?** `SetZero` and
+  `SetOne` are not available, because they are the setters of the
+  attributes `Zero` and `One`. We could use `SetToZero( M )`,
+  `SetToOne( M )` and, similar to `AddMatrix( M, N, c )`,
+  `AddMatrixProduct( Z, A, B, c )`.
 - **How are matrix objects printed?**
 
 ## Status (December 2026)
