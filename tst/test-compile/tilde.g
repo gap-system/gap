@@ -32,8 +32,17 @@ test_nested := function()
     Display(x);
 end;
 
+# while a literal is built, '~' holds the entries assigned so far, not
+# the one being evaluated
+test_partial := function()
+    Display([ 1, 2, Length(~) ]);
+    Display([ Length(~), 2 ]);
+    Display(rec( a := [ RecNames(~) ], b := rec( c := RecNames(~) ) ));
+end;
+
 runtest := function()
     test_list();
     test_rec();
     test_nested();
+    test_partial();
 end;

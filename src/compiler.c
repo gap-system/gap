@@ -2411,7 +2411,7 @@ static CVar CompPermExpr(Expr expr)
 static CVar CompListExpr1(Expr expr);
 static void CompListExpr2(CVar list, Expr expr);
 static CVar CompRecExpr1(Expr expr);
-static void CompRecExpr2(CVar rec, Expr expr);
+static void CompRecExpr2(CVar rec, Expr expr, BOOL tilde);
 
 static CVar CompListExpr(Expr expr)
 {
@@ -2434,8 +2434,13 @@ static CVar CompListTildeExpr(Expr expr)
     CVar                list;           // list value, result
     CVar                tilde;          // old value of tilde
 
-    // create the list value before 'tilde', which is freed first
-    list = CompListExpr1(expr);
+    Int len = SIZE_EXPR(expr) / sizeof(Expr);
+
+    // create the list value before 'tilde', which is freed first; as in
+    // 'EvalListTildeExpr', it holds only the entries assigned so far
+    list = CVAR_TEMP(NewTemp("list"));
+    Emit("%c = NEW_PLIST( T_PLIST, %d );\n", list, len);
+    SetInfoCVar(list, W_LIST);
 
     // remember the old value of '~'
     tilde = CVAR_TEMP( NewTemp( "tilde" ) );
@@ -2444,8 +2449,17 @@ static CVar CompListTildeExpr(Expr expr)
     // assign the list to '~'
     Emit( "STATE(Tilde) = %c;\n", list );
 
-    // evaluate the subexpressions into the list value
-    CompListExpr2( list, expr );
+    // evaluate the subexpressions into the list value; code run for an
+    // entry may change its representation, hence 'ASS_LIST'
+    for (Int i = 1; i <= len; i++) {
+        Expr sub = READ_EXPR(expr, i - 1);
+        if (sub == 0)
+            continue;
+        CVar val = CompExpr(sub);
+        Emit("ASS_LIST( %c, %d, %c );\n", list, i, val);
+        if (IS_TEMP_CVAR(val))
+            FreeTemp(TEMP_CVAR(val));
+    }
 
     // restore old value of '~'
     Emit( "STATE(Tilde) = %c;\n", tilde );
@@ -2516,7 +2530,7 @@ static void CompListExpr2(CVar list, Expr expr)
         else if (TNUM_EXPR(READ_EXPR(expr, i - 1)) == EXPR_REC) {
             sub = CompRecExpr1(READ_EXPR(expr, i - 1));
             Emit( "SET_ELM_PLIST( %c, %d, %c );\n", list, i, sub );
-            CompRecExpr2(sub, READ_EXPR(expr, i - 1));
+            CompRecExpr2(sub, READ_EXPR(expr, i - 1), FALSE);
             if ( IS_TEMP_CVAR( sub ) )  FreeTemp( TEMP_CVAR( sub ) );
         }
 
@@ -2623,7 +2637,7 @@ static CVar CompRecExpr(Expr expr)
 
     // compile the record expression
     rec = CompRecExpr1( expr );
-    CompRecExpr2( rec, expr );
+    CompRecExpr2(rec, expr, FALSE);
 
     return rec;
 }
@@ -2649,7 +2663,7 @@ static CVar CompRecTildeExpr(Expr expr)
     Emit( "STATE(Tilde) = %c;\n", rec );
 
     // evaluate the subexpressions into the record value
-    CompRecExpr2( rec, expr );
+    CompRecExpr2(rec, expr, TRUE);
 
     // restore the old value of '~'
     Emit( "STATE(Tilde) = %c;\n", tilde );
@@ -2688,9 +2702,13 @@ static CVar CompRecExpr1(Expr expr)
 
 /****************************************************************************
 **
-*F  CompRecExpr2( <rec>, <expr> ) . . . . . . . . . . . . . . . . . . . local
+*F  CompRecExpr2( <rec>, <expr>, <tilde> )  . . . . . . . . . . . . . . local
+**
+**  A component that is a list or record literal is assigned before its
+**  entries are filled in, unless <tilde> is true: then '~' is <rec>, and,
+**  as in 'RecExpr2', it must see each component only once complete.
 */
-static void CompRecExpr2(CVar rec, Expr expr)
+static void CompRecExpr2(CVar rec, Expr expr, BOOL tilde)
 {
     CVar                rnam;           // name of component
     CVar                sub;            // value of subexpression
@@ -2726,7 +2744,7 @@ static void CompRecExpr2(CVar rec, Expr expr)
         }
 
         // special case if subexpression is a list expression
-        else if ( TNUM_EXPR( tmp ) == EXPR_LIST ) {
+        else if (!tilde && TNUM_EXPR(tmp) == EXPR_LIST) {
             sub = CompListExpr1( tmp );
             Emit( "AssPRec( %c, (UInt)%c, %c );\n", rec, rnam, sub );
             CompListExpr2( sub, tmp );
@@ -2734,10 +2752,10 @@ static void CompRecExpr2(CVar rec, Expr expr)
         }
 
         // special case if subexpression is a record expression
-        else if ( TNUM_EXPR( tmp ) == EXPR_REC ) {
+        else if (!tilde && TNUM_EXPR(tmp) == EXPR_REC) {
             sub = CompRecExpr1( tmp );
             Emit( "AssPRec( %c, (UInt)%c, %c );\n", rec, rnam, sub );
-            CompRecExpr2( sub, tmp );
+            CompRecExpr2(sub, tmp, FALSE);
             if ( IS_TEMP_CVAR( sub ) )  FreeTemp( TEMP_CVAR( sub ) );
         }
 
