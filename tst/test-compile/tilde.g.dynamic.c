@@ -4,17 +4,17 @@
 
 /* global variables used in handlers */
 static GVar G_test__list;
-static Obj  GF_test__list;
+static Obj  GC_test__list;
 static GVar G_Display;
-static Obj  GF_Display;
+static Obj  GC_Display;
 static GVar G_IsIdenticalObj;
-static Obj  GF_IsIdenticalObj;
+static Obj  GC_IsIdenticalObj;
 static GVar G_test__rec;
-static Obj  GF_test__rec;
+static Obj  GC_test__rec;
 static GVar G_inner;
-static Obj  GF_inner;
+static Obj  GC_inner;
 static GVar G_test__nested;
-static Obj  GF_test__nested;
+static Obj  GC_test__nested;
 static GVar G_runtest;
 
 /* record names used in handlers */
@@ -56,7 +56,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Display( x ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_x );
  }
@@ -65,8 +66,10 @@ static Obj  HdlrFunc2 (
  }
  
  /* Display( IsIdenticalObj( x[2], x ) ); */
- t_1 = GF_Display;
- t_3 = GF_IsIdenticalObj;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_IsIdenticalObj;
+ CHECK_BOUND( t_3, "IsIdenticalObj" );
  C_ELM_LIST_FPL( t_4, l_x, INTOBJ_INT(2) )
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_2ARGS( t_3, t_4, l_x );
@@ -102,7 +105,8 @@ static Obj  HdlrFunc2 (
  l_x = t_1;
  
  /* Display( x ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_x );
  }
@@ -158,7 +162,8 @@ static Obj  HdlrFunc3 (
  l_x = t_1;
  
  /* Display( x ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_x );
  }
@@ -167,8 +172,10 @@ static Obj  HdlrFunc3 (
  }
  
  /* Display( IsIdenticalObj( x.c, x ) ); */
- t_1 = GF_Display;
- t_3 = GF_IsIdenticalObj;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_IsIdenticalObj;
+ CHECK_BOUND( t_3, "IsIdenticalObj" );
  t_4 = ELM_REC( l_x, R_c );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_2ARGS( t_3, t_4, l_x );
@@ -254,7 +261,8 @@ static Obj  HdlrFunc5 (
  t_5 = STATE(Tilde);
  C_ELM_LIST_FPL( t_4, t_5, INTOBJ_INT(1) )
  SET_ELM_PLIST( t_3, 2, t_4 );
- t_4 = GF_inner;
+ t_4 = GC_inner;
+ CHECK_BOUND( t_4, "inner" );
  if ( TNUM_OBJ( t_4 ) == T_FUNCTION ) {
   t_3 = CALL_0ARGS( t_4 );
  }
@@ -285,7 +293,8 @@ static Obj  HdlrFunc5 (
  l_x = t_1;
  
  /* Display( x ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_x );
  }
@@ -309,7 +318,8 @@ static Obj  HdlrFunc6 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* test_list(  ); */
- t_1 = GF_test__list;
+ t_1 = GC_test__list;
+ CHECK_BOUND( t_1, "test_list" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -318,7 +328,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* test_rec(  ); */
- t_1 = GF_test__rec;
+ t_1 = GC_test__rec;
+ CHECK_BOUND( t_1, "test_rec" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -327,7 +338,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* test_nested(  ); */
- t_1 = GF_test__nested;
+ t_1 = GC_test__nested;
+ CHECK_BOUND( t_1, "test_nested" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_0ARGS( t_1 );
  }
@@ -473,12 +485,12 @@ static Int InitKernel ( StructInitInfo * module )
 {
  
  /* global variables used in handlers */
- InitFopyGVar( "test_list", &GF_test__list );
- InitFopyGVar( "Display", &GF_Display );
- InitFopyGVar( "IsIdenticalObj", &GF_IsIdenticalObj );
- InitFopyGVar( "test_rec", &GF_test__rec );
- InitFopyGVar( "inner", &GF_inner );
- InitFopyGVar( "test_nested", &GF_test__nested );
+ InitCopyGVar( "test_list", &GC_test__list );
+ InitCopyGVar( "Display", &GC_Display );
+ InitCopyGVar( "IsIdenticalObj", &GC_IsIdenticalObj );
+ InitCopyGVar( "test_rec", &GC_test__rec );
+ InitCopyGVar( "inner", &GC_inner );
+ InitCopyGVar( "test_nested", &GC_test__nested );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "tilde.g:FileName("FILE_CRC")" );

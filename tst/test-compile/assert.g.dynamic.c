@@ -4,11 +4,11 @@
 
 /* global variables used in handlers */
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_SetAssertionLevel;
-static Obj  GF_SetAssertionLevel;
+static Obj  GC_SetAssertionLevel;
 static GVar G_AssertionLevel;
-static Obj  GF_AssertionLevel;
+static Obj  GC_AssertionLevel;
 static GVar G_runtest;
 static GVar G_BreakOnError;
 
@@ -31,8 +31,10 @@ static Obj  HdlrFunc2 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( AssertionLevel(  ), "\n" ); */
- t_1 = GF_Print;
- t_3 = GF_AssertionLevel;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_3 = GC_AssertionLevel;
+ CHECK_BOUND( t_3, "AssertionLevel" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( t_3 );
  }
@@ -87,7 +89,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* SetAssertionLevel( 2 ); */
- t_1 = GF_SetAssertionLevel;
+ t_1 = GC_SetAssertionLevel;
+ CHECK_BOUND( t_1, "SetAssertionLevel" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, INTOBJ_INT(2) );
  }
@@ -96,8 +99,10 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( AssertionLevel(  ), "\n" ); */
- t_1 = GF_Print;
- t_3 = GF_AssertionLevel;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_3 = GC_AssertionLevel;
+ CHECK_BOUND( t_3, "AssertionLevel" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( t_3 );
  }
@@ -175,7 +180,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( "end of function\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "end of function\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -259,9 +265,9 @@ static Int InitKernel ( StructInitInfo * module )
 {
  
  /* global variables used in handlers */
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "SetAssertionLevel", &GF_SetAssertionLevel );
- InitFopyGVar( "AssertionLevel", &GF_AssertionLevel );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "SetAssertionLevel", &GC_SetAssertionLevel );
+ InitCopyGVar( "AssertionLevel", &GC_AssertionLevel );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "assert.g:FileName("FILE_CRC")" );

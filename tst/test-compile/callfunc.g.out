@@ -8,6 +8,15 @@ f1
 true
 f7
 true
+gp0
+gp1
+gp7
+gf0
+true
+gf1
+true
+gf7
+true
 test with a custom function
 p0
 p1
@@ -17,6 +26,15 @@ f0
 f1
 [ 1 ]
 f7
+[ 1, 2, 3, 4, 5, 6, 7 ]
+gp0
+gp1
+gp7
+gf0
+[  ]
+gf1
+[ 1 ]
+gf7
 [ 1, 2, 3, 4, 5, 6, 7 ]
 test with a non-function
 p0
@@ -45,6 +63,36 @@ Error, no 1st choice method found for `CallFuncList' on 2 arguments
 The 1st argument is 'fail' which might point to an earlier problem
 
 f7
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `CallFuncList' on 2 arguments
+The 1st argument is 'fail' which might point to an earlier problem
+
+gp0
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `CallFuncList' on 2 arguments
+The 1st argument is 'fail' which might point to an earlier problem
+
+gp1
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `CallFuncList' on 2 arguments
+The 1st argument is 'fail' which might point to an earlier problem
+
+gp7
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `CallFuncList' on 2 arguments
+The 1st argument is 'fail' which might point to an earlier problem
+
+gf0
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `CallFuncList' on 2 arguments
+The 1st argument is 'fail' which might point to an earlier problem
+
+gf1
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `CallFuncList' on 2 arguments
+The 1st argument is 'fail' which might point to an earlier problem
+
+gf7
 Error, no method found! For debugging hints type ?Recovery from NoMethodFound
 Error, no 1st choice method found for `CallFuncList' on 2 arguments
 The 1st argument is 'fail' which might point to an earlier problem
