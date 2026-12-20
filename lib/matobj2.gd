@@ -1541,13 +1541,15 @@ DeclareOperation( "CompatibleVector", [ IsMatrixOrMatrixObj ] );
 ##
 ##  <Description>
 ##  Called with a matrix or matrix object <A>M</A>, this attribute
-##  returns a plain list of immutable vectors over the base domain of
-##  <A>M</A>, in the representation given by the
+##  returns an immutable plain list of immutable vectors over the base
+##  domain of <A>M</A>, in the representation given by the
 ##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
 ##  of <A>M</A>,
 ##  where the <M>i</M>-th entry has the entries of the <M>i</M>-th row of
 ##  <A>M</A>.
-##  To get one row, use <Ref Oper="RowOfMatrix"/>.
+##  Later changes of <A>M</A> do not change the result.
+##  To get one row, or a row that can be changed,
+##  use <Ref Oper="RowOfMatrix"/>.
 ##  <Example><![CDATA[
 ##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
 ##  gap> rows:= RowsOfMatrix( M );;
@@ -1589,14 +1591,13 @@ DeclareAttribute( "RowsOfMatrix", IsMatrixOrMatrixObj );
 ##  value of <A>M</A>, so that it can be multiplied with <A>M</A>.
 ##  For a list matrix <A>M</A>, it is a shallow copy of
 ##  <A>M</A><C>[</C><A>i</A><C>]</C>.
-##  If its <Ref Attr="ConstructingFilter" Label="for a vector object"/>
-##  value implies <Ref Filt="IsCopyable"/> then the result is mutable,
+##  The result is mutable, also if <A>M</A> is immutable,
 ##  and changing it does not change <A>M</A>.
 ##  <P/>
 ##  Unlike <A>M</A><C>[</C><A>i</A><C>]</C>, this works for every matrix
 ##  object, and unlike
-##  <Ref Attr="RowsOfMatrix" Label="for a matrix object"/> it copies only
-##  one row.
+##  <Ref Attr="RowsOfMatrix" Label="for a matrix object"/>, which returns
+##  immutable rows, it copies only one row.
 ##  <P/>
 ##  <Example><![CDATA[
 ##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;

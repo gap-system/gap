@@ -122,7 +122,18 @@ want to separate the two kinds, and what follows from that.
    the following works for all matrices: `RowOfMatrix( M, i )` returns a
    copy of a row, row and column operations such as `AddMatrixRows`,
    `MultMatrixRow` and `SwapMatrixRows` modify `M` in place, and `M[i,j]`
-   gives access to single entries. The algorithms in the library, for
+   gives access to single entries.
+
+   The copy returned by `RowOfMatrix` is always mutable, also if `M` is
+   immutable, and changing it never changes `M`. Code that changes a row
+   it got from a matrix therefore needs no `ShallowCopy`. In contrast,
+   `RowsOfMatrix( M )` returns an immutable list of immutable rows, which
+   do not change when `M` changes. This is how `RowsOfMatrix` behaves
+   already. It is meant for reading, for example as the starting points
+   of orbits, which must be immutable, or for selecting rows for a new
+   matrix via `Matrix( rows{ [ 1, 3 ] }, M )`.
+
+   The algorithms in the library, for
    example for echelon forms, nullspaces and solving linear systems, will
    only use these. We will add further operations for rows, and possibly
    also for columns, as needed, based on what we see in existing code and
@@ -283,6 +294,7 @@ representation can use the hash function that suits it best.
     elements of `G`. This is not the same as the existing function
     `NaturalGModule( G )`, which returns a module for use with the
     MeatAxe, that is, a record that contains the generators of `G`.
+
   - `Orbits( G )` and `OrbitsDomain( G )`, without a second argument,
     compute the orbits of `G` on `NaturalModule( G )`. Currently they
     raise an error for matrix groups. They will still do so if the

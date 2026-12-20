@@ -127,7 +127,8 @@ The following rules hold.
   There it is the row itself, so <C>M[i][j]:= x</C> changes <C>M</C>
   just as <C>M[i,j]:= x</C> does;
   supporting this in every representation would be costly.
-  For every matrix, <Ref Oper="RowOfMatrix"/> returns a copy of a row,
+  For every matrix, <Ref Oper="RowOfMatrix"/> returns a mutable copy of
+  a row,
   the row and column operations in Section
   <Ref Sect="Basic operations for row/column reductions"/>
   change <C>M</C> in place,
