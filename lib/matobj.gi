@@ -316,6 +316,15 @@ InstallMethod( CompatibleVectorFilter,
     {} -> -RankFilter(IsMatrix),
     M -> IsPlistRep );
 
+# Correct for every representation, since vector times matrix object falls
+# back to 'Unpack'. Ranked below the 'IsMatrix' default, which also matches
+# matrix objects that are lists of rows.
+InstallMethod( CompatibleVectorFilter,
+    "for IsMatrixObj",
+    [ IsMatrixObj ],
+    {} -> -RankFilter(IsMatrixObj) - 1,
+    M -> IsPlistVectorRep );
+
 # compatibility method for representations as list of elements
 # (covers the cases of the second argument in `IsRowVector` or `IsMatrix`)
 InstallOtherMethod( ZeroVector, "for an integer and a plain list",
