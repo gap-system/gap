@@ -38,5 +38,15 @@ true
 gap> IsomorphismGroups(g,SL(2,5));
 fail
 
+# inputs that IsomorphismGroups filters out
+gap> IsomorphismNonsolvableSmallGroups(AlternatingGroup(5),SymmetricGroup(5));
+fail
+gap> IsomorphismNonsolvableSmallGroups(SymmetricGroup(5),SL(2,5));
+fail
+gap> IsomorphismNonsolvableSmallGroups(AlternatingGroup(7),AlternatingGroup(7));
+Error, IsomorphismNonsolvableSmallGroups: groups are not small
+gap> IsomorphismNonsolvableSmallGroups(SymmetricGroup(3),SymmetricGroup(3));
+Error, IsomorphismNonsolvableSmallGroups: groups are solvable
+
 #
 gap> STOP_TEST("IsomorphismGroups.tst");
