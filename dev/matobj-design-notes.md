@@ -481,8 +481,9 @@ objects and vector objects exists on the branch
 distributed with GAP. The following pull requests are related:
 
 - merged: `Trace` for matrix objects (#6883), objects with memory (#6919);
-- open bug fixes: matrices over residue class rings (#6886), products of
-  `IsPlistVectorRep` vectors with matrix objects (#6932);
+- open bug fixes: matrices over residue class rings (#6886), a clear
+  error for products of `IsPlistVectorRep` vectors with matrix objects
+  whose vectors are in another representation (#6932);
 - waiting for an agreement on this design: `Vector( list, M )` and
   `RowOfMatrix` (#6884), and `CompatibleVectorFilter` for all matrix
   objects (#6933).
