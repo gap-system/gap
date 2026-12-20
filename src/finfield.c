@@ -1245,6 +1245,9 @@ static Obj FuncLOG_FFE_DEFAULT(Obj self, Obj opZ, Obj opR)
 **  element <z>, which must of course be  an element  of a prime field, i.e.,
 **  the smallest integer <i> such that '<i> * <z>^0 = <z>'.
 */
+
+// For each field <ff> of characteristic p a buffer of 2p entries: first
+// 'IntToFFVTable(<ff>)', then 'FFVToIntTable(<ff>)'
 static Obj IntFF;
 #ifdef HPCGAP
 static Int NumFF;
@@ -1256,6 +1259,8 @@ static Obj INT_FF(FF ff)
     Int                 q;              // size of finite field
     Int                 p;              // char of finite field
     const FFV *         succ;           // successor table of finite field
+    FFV *               ffvs;           // values of the integers
+    FFV *               ints;           // integers of the values
     FFV                 z;              // one element of finite field
     UInt                i;              // loop variable
 
@@ -1268,15 +1273,20 @@ static Obj INT_FF(FF ff)
 #endif
         q = SIZE_FF( ff );
         p = CHAR_FF( ff );
-        conv = NEW_PLIST_IMM( T_PLIST, p-1 );
+        conv = NewKernelBuffer(sizeof(Obj) + 2 * p * sizeof(FFV));
         succ = SUCC_FF( ff );
-        SET_LEN_PLIST( conv, p-1 );
+        ffvs = (FFV *)(1 + ADDR_OBJ(conv));
+        ints = ffvs + p;
+        ffvs[0] = 0;
+        ints[0] = 0;
         z = 1;
         for ( i = 1; i < p; i++ ) {
-            SET_ELM_PLIST( conv, (z-1)/((q-1)/(p-1))+1, INTOBJ_INT(i) );
+            ffvs[i] = z;
+            ints[(z-1)/((q-1)/(p-1))+1] = i;
             z = succ[ z ];
         }
 #ifdef HPCGAP
+        MakeBagReadOnly(conv);
         GROW_PLIST(IntFF, ff);
         ATOMIC_SET_ELM_PLIST( IntFF, ff, conv );
         MEMBAR_WRITE();
@@ -1295,6 +1305,15 @@ static Obj INT_FF(FF ff)
 #endif
 }
 
+const FFV * IntToFFVTable(FF ff)
+{
+    return (const FFV *)(1 + CONST_ADDR_OBJ(INT_FF(ff)));
+}
+
+const FFV * FFVToIntTable(FF ff)
+{
+    return IntToFFVTable(ff) + CHAR_FF(ff);
+}
 
 static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
 {
@@ -1302,7 +1321,6 @@ static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
     FF                  ff;             // finite field
     Int                 q;              // size of finite field
     Int                 p;              // char of finite field
-    Obj                 conv;           // conversion table
 
     // get the value
     v  = VAL_FFE( z );
@@ -1312,11 +1330,10 @@ static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
         return INTOBJ_INT( 0 );
     }
 
-    // get the field, size, characteristic, and conversion table
+    // get the field, size, and characteristic
     ff   = FLD_FFE( z );
     q    = SIZE_FF( ff );
     p    = CHAR_FF( ff );
-    conv = INT_FF( ff );
 
     // check the argument
     if ( (v-1) % ((q-1)/(p-1)) != 0 ) {
@@ -1327,7 +1344,7 @@ static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
     v = (v-1) / ((q-1)/(p-1)) + 1;
 
     // return the integer value
-    return ELM_PLIST( conv, v );
+    return INTOBJ_INT( FFVToIntTable(ff)[v] );
 }
 
 

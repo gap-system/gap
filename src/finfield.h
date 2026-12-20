@@ -371,6 +371,23 @@ FF FiniteFieldBySize(UInt q);
 
 /****************************************************************************
 **
+*F  IntToFFVTable(<ff>) . . . . . . . . . . . . . . . . integers to values
+*F  FFVToIntTable(<ff>) . . . . . . . . . . . values in GF(p) to integers
+**
+**  For p = 'CHAR_FF(<ff>)' and 0 <= <i> < p, 'IntToFFVTable(<ff>)[<i>]' is
+**  the value of <i> * 1 in <ff>, and 'FFVToIntTable(<ff>)[<v>]' is the <i>
+**  for which <i> * 1 has the value <v> in GF(p). If <ff> is GF(p), the two
+**  tables are inverse to each other.
+**
+**  Both functions make the tables on first use, so they may allocate. The
+**  pointers they return are valid until the next allocation.
+*/
+const FFV * IntToFFVTable(FF ff);
+const FFV * FFVToIntTable(FF ff);
+
+
+/****************************************************************************
+**
 *F  CommonFF(<f1>,<d1>,<f2>,<d2>) . . . . . . . . . . . . find a common field
 **
 **  'CommonFF' returns  a small finite field  that can represent  elements of
