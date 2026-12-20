@@ -694,8 +694,11 @@ DeclareOperation( "StandardBasisVector",
 ##  need not return a vector in the representation of <A>v</A>,
 ##  see the example below.
 ##  <P/>
-##  In all cases, an error is raised if an entry does not lie in the base
-##  domain of the result.
+##  If the result is a vector object then an error is raised if an entry
+##  does not lie in its base domain.
+##  The entries of list vectors are not checked this way,
+##  since their base domain is determined by the entries,
+##  see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>.
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="Vector" Label="for filter, base domain, and list"/>
 ##  need not perform consistency checks.
@@ -1449,8 +1452,11 @@ DeclareOperation( "CompanionMatrix",
 ##  need not return a matrix in the representation of <A>M</A>,
 ##  see the example below.
 ##  <P/>
-##  In all cases, an error is raised if an entry does not lie in the base
-##  domain of the result.
+##  If the result is a matrix object then an error is raised if an entry
+##  does not lie in its base domain.
+##  The entries of list matrices are not checked this way,
+##  since their base domain is determined by the entries,
+##  see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>.
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
 ##  need not perform consistency checks.
