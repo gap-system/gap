@@ -295,6 +295,22 @@ representation can use the hash function that suits it best.
     `NaturalGModule( G )`, which returns a module for use with the
     MeatAxe, that is, a record that contains the generators of `G`.
 
+    The result is `FullRowModule( CompatibleVectorFilter( G ),
+    BaseDomain( G ), DegreeOfMatrixGroup( G ) )`. For this,
+    `FullRowModule` and its synonym `FullRowSpace` get a variant that
+    takes the representation of the vectors as the first argument, see
+    item 7. Currently a full row module stores only its base domain and
+    the length of its vectors, and all its methods create list vectors.
+    The new variant will store a zero vector and create the other vectors
+    from it. Without a representation, `FullRowModule( R, n )` and `R^n`
+    keep returning modules of list vectors.
+
+    Subspaces and bases of `NaturalModule( G )` must work as well, but
+    currently spaces of vector objects mostly do not. For example, if the
+    elements of `G` are in `IsGenericMatrixRep` over `GF(5)`, then
+    `Dimension( VectorSpace( GF(5), RowsOfMatrix( One( G ) ) ) )` raises
+    an error, because `SemiEchelonMat` tries to convert the vectors into
+    a compressed matrix.
   - `Orbits( G )` and `OrbitsDomain( G )`, without a second argument,
     compute the orbits of `G` on `NaturalModule( G )`. Currently they
     raise an error for matrix groups. They will still do so if the
