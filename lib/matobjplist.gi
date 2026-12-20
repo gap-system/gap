@@ -534,6 +534,31 @@ InstallMethod( \*,
   { s, v } -> MakeIsPlistVectorRep( v![BDPOS],
                   PROD_SCL_LIST_DEFAULT( s, v![ELSPOS] ), true ) );
 
+# Matrix objects are in 'IsScalar', so the two methods above would take
+# one as a scalar. Only matrices whose vectors are plist vectors over the
+# same base domain multiply with <v>; all other products are errors.
+BindGlobal( "PLIST_VECTOR_MATRIX_CHECK", function( v, M )
+    if not IsIdenticalObj( CompatibleVectorFilter( M ), IsPlistVectorRep )
+       or BaseDomain( v ) <> BaseDomain( M ) then
+      ErrorNoReturn( "<v> is not compatible with <M>; ",
+                     "create it from <M>, e.g. by 'ZeroVector( n, <M> )'" );
+    fi;
+    end );
+
+InstallMethod( \*,
+  [ "IsPlistVectorRep", "IsMatrixObj" ],
+  function( v, M )
+    PLIST_VECTOR_MATRIX_CHECK( v, M );
+    return Vector( Unpack( v ) * Unpack( M ), v );
+  end );
+
+InstallMethod( \*,
+  [ "IsMatrixObj", "IsPlistVectorRep" ],
+  function( M, v )
+    PLIST_VECTOR_MATRIX_CHECK( v, M );
+    return Vector( Unpack( M ) * Unpack( v ), v );
+  end );
+
 InstallMethod( \/,
   [ "IsPlistVectorRep", "IsScalar" ],
   function( v, s )
