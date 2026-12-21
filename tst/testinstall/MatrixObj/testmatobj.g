@@ -302,4 +302,7 @@ TestPositionNonZeroInRow := function(mat)
     if PositionNonZeroInRow(mat, 3, 3) <> ncols + 1 then
         Error("PositionNonZeroInRow(_,3,3) failure");
     fi;
+    if PositionNonZeroInRow(mat, 3, ncols + 2) <> ncols + 1 then
+        Error("PositionNonZeroInRow(_,3,ncols+2) failure");
+    fi;
 end;

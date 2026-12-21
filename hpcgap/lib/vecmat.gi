@@ -2001,9 +2001,6 @@ InstallOtherMethod(PositionNonZero,
   for i in [from+1..Length(vec)] do
     if vec[i]<>z then return i;fi;
   od;
-  if Length(vec) <= from then
-    return from + 1;
-  fi;
   return Length(vec)+1;
 end);
 

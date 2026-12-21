@@ -251,7 +251,7 @@ InstallMethod( PositionNonZero, "for a zmodnz vector", [ IsZmodnZVectorRep ],
     return PositionNonZero( v![ELSPOS] );
   end );
 
-InstallOtherMethod( PositionNonZero, "for a zmodnz vector and start",
+InstallMethod( PositionNonZero, "for a zmodnz vector and start",
   [ IsZmodnZVectorRep,IsInt ],
   function( v,s )
     return PositionNonZero( v![ELSPOS],s );

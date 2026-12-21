@@ -2342,14 +2342,18 @@ DeclareOperation( "PositionNot", [ IsList, IsObject, IS_INT ] );
 ##  <A>vec</A> are zero.
 ##  <P/>
 ##  If a starting index <A>from</A> is given,
-##  it returns the position of the first occurrence starting the search
-##  <E>after</E> position <A>from</A>.
+##  it returns the position of the first non-zero element
+##  <E>after</E> position <A>from</A>,
+##  or <C>Length(</C> <A>vec</A> <C>)+1</C> if there is none,
+##  in particular if <A>from</A> is at least <C>Length(</C> <A>vec</A> <C>)</C>.
 ##  <P/>
 ##  <Ref Oper="PositionNonZero"/> implements a special case of
 ##  <Ref Oper="PositionNot"/>.
 ##  Namely, the element to be avoided is the zero element,
 ##  and the list must be (at least) homogeneous
 ##  because otherwise the zero element cannot be specified implicitly.
+##  For <A>from</A> greater than the length of <A>vec</A>, however,
+##  <Ref Oper="PositionNot"/> returns <A>from</A><C>+1</C>.
 ##  <P/>
 ##  <Example><![CDATA[
 ##  gap> PositionNonZero( [ 1, 1, 2, 3, 2 ] );
