@@ -24,5 +24,15 @@ gap> mat:= Matrix( Rationals, [ [ 1, 1 ], [ 0, 1 ] ] );;
 gap> Unpack( mat^2 ) = Unpack( mat )^2;
 true
 
+# The same for IsPackedMatrixRep.
+gap> F:= GF(7);;
+gap> matobj:= Matrix( IsPackedMatrixRep, F, [ [ 1, 1 ], [ 0, 2 ] ] * One( F ) );;
+gap> matobj * IdentityMat( 2, F );
+Error, <matobj> * <mat> is not defined
+gap> IdentityMat( 2, F ) * matobj;
+Error, <mat> * <matobj> is not defined
+gap> ForAll( [ -3 .. 3 ], i -> Unpack( matobj^i ) = Unpack( matobj )^i );
+true
+
 #
 gap> STOP_TEST( "arith.tst" );

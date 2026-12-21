@@ -366,6 +366,7 @@ described in this chapter is supported.
 <#Include Label="Is8BitVectorRep">
 <#Include Label="IsPlistVectorRep">
 <#Include Label="IsZmodnZVectorRep">
+<#Include Label="IsPackedVectorRep">
 
 </Section>
 
@@ -381,6 +382,7 @@ described in this chapter is supported.
 <#Include Label="IsPlistMatrixRep">
 <#Include Label="IsGenericMatrixRep">
 <#Include Label="IsZmodnZMatrixRep">
+<#Include Label="IsPackedMatrixRep">
 
 </Section>
 

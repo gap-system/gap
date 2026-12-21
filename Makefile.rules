@@ -82,6 +82,7 @@ SOURCES += src/objfgelm.cc
 SOURCES += src/objpcgel.cc
 SOURCES += src/objset.c
 SOURCES += src/opers.cc
+SOURCES += src/packmat.cc
 SOURCES += src/permutat.cc
 SOURCES += src/plist.c
 SOURCES += src/pperm.cc
