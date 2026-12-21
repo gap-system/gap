@@ -47,7 +47,7 @@ that represent a faithful action on vectors.
 <Section Label="Attributes and Properties for Matrix Groups">
 <Heading>Attributes and Properties for Matrix Groups</Heading>
 
-<#Include Label="DimensionOfMatrixGroup">
+<#Include Label="DegreeOfMatrixGroup">
 <#Include Label="DefaultFieldOfMatrixGroup">
 <#Include Label="FieldOfMatrixGroup">
 <#Include Label="TransposedMatrixGroup">

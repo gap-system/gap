@@ -76,11 +76,13 @@ InstallMethod( CoKernel,
 ##
 #O  Degree( <obj> )
 ##
-##  is the degree of a univariate Laurent polynomial, a character ...
+##  is the degree of a univariate Laurent polynomial, a character,
+##  a matrix group ...
 ##
 DeclareOperation( "Degree", [ IsObject ] );
 
 InstallMethod( Degree, [ IsClassFunction ], DegreeOfCharacter );
+InstallMethod( Degree, [ IsMatrixGroup ], DegreeOfMatrixGroup );
 InstallMethod( Degree, [ IsRationalFunction ],
     function( ratfun )
     if IsLaurentPolynomial( ratfun ) then
