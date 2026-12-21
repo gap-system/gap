@@ -642,34 +642,36 @@ static Obj SumFFEFFE(Obj opL, Obj opR)
     return NEW_FFE( fX, vX );
 }
 
+// For each field <ff> of characteristic p a buffer of 2p entries: first
+// 'IntToFFVTable(<ff>)', then 'FFVToIntTable(<ff>)'
+static Obj IntFF;
+
+static Obj INT_FF(FF ff);
+
+// Return the value of the integer <op> times 1 in <fX>. The first call for
+// <fX> may allocate, so callers fetch 'SUCC_FF( <fX> )' afterwards.
 static inline FFV IntToFFE(Obj op, FF fX)
 {
-    FFV         base;
-    FFV         res;
-    FFV         vX;
-    const FFV * sX;
-    Int         pX;
+    Int pX;
+    Int i;
+    Obj conv;
 
+    // in GF(2), odd integers are 1, whose value is 1
     pX = CHAR_FF( fX );
-    sX = SUCC_FF( fX );
-
-    vX = ((INT_INTOBJ(op) % pX) + pX) % pX;
-    if ( vX == 0 ) {
-        return 0;
+    if ( pX == 2 ) {
+        return INT_INTOBJ(op) & 1;
     }
 
-    base = 1;
-    res = 0;
-    while (vX != 0) {
-        if (vX & 1) {
-            res = SUM_FFV(res, base, sX);
-        }
-        vX >>= 1;
-        if (vX != 0) {
-            base = SUM_FFV(base, base, sX);
-        }
+    i = ((INT_INTOBJ(op) % pX) + pX) % pX;
+#ifdef HPCGAP
+    conv = ATOMIC_ELM_PLIST( IntFF, fX );
+#else
+    conv = ELM_PLIST( IntFF, fX );
+#endif
+    if ( conv == 0 ) {
+        conv = INT_FF( fX );
     }
-    return res;
+    return ((const FFV *)(1 + CONST_ADDR_OBJ(conv)))[i];
 }
 
 static inline Obj SumFFEInt(Obj opL, Obj opR)
@@ -680,10 +682,10 @@ static inline Obj SumFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -802,10 +804,10 @@ static Obj DiffFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -823,10 +825,10 @@ static Obj DiffIntFFE(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opR );
-    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = IntToFFE( opL, fX );
+    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = VAL_FFE( opR );
@@ -903,10 +905,10 @@ static inline Obj ProdFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -1028,10 +1030,10 @@ static Obj QuoFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -1051,10 +1053,10 @@ static Obj QuoIntFFE(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opR );
-    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = IntToFFE( opL, fX );
+    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = VAL_FFE( opR );
@@ -1246,9 +1248,6 @@ static Obj FuncLOG_FFE_DEFAULT(Obj self, Obj opZ, Obj opR)
 **  the smallest integer <i> such that '<i> * <z>^0 = <z>'.
 */
 
-// For each field <ff> of characteristic p a buffer of 2p entries: first
-// 'IntToFFVTable(<ff>)', then 'FFVToIntTable(<ff>)'
-static Obj IntFF;
 #ifdef HPCGAP
 static Int NumFF;
 #endif
