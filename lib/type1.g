@@ -225,7 +225,7 @@ BIND_GLOBAL( "NEW_TYPE", function ( family, flags, data, parent )
             then
                 # if there is no parent type, ensure that all non-standard entries
                 # of <cached> are not set; this is necessary because lots of types
-                # have LEN_POSOBJ(<type>) = 6, but entries 5 and 6 are unbound.
+                # have LEN_POSOBJ(<type>) = 6, but entry 6 is unbound.
                 if IS_IDENTICAL_OBJ(parent, fail) then
                     match := true;
                     for i in [ POS_FIRST_FREE_TYPE .. LEN_POSOBJ( cached ) ] do
