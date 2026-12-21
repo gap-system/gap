@@ -16,6 +16,7 @@
 
 #include "scanner.h"
 
+#include "bool.h"
 #include "error.h"
 #include "gapstate.h"
 #include "gaputils.h"
@@ -138,6 +139,40 @@ static inline BOOL IsAsciiIdent(Char c)
 
 /****************************************************************************
 **
+*F  NewSyntaxErrorRecord( <s>, <msg>, <error>, <tokenoffset> ) . . diagnostic
+**
+**  Build a record describing a syntax error or warning, for collection into
+**  'ScannerState.diagnostics'. The positions are those the caret printer in
+**  'SyntaxErrorOrWarning' uses. When the input ends without a newline, the
+**  scanner has discarded the line before the error is reported, and the end
+**  is unknown; 'endPos' is then set to 'pos'.
+*/
+static Obj NewSyntaxErrorRecord(ScannerState * s,
+                                const Char *   msg,
+                                UInt           error,
+                                Int            tokenoffset)
+{
+    Int startLine = s->SymbolStartLine[tokenoffset];
+    Int startPos = s->SymbolStartPos[tokenoffset];
+    Int endLine = GetInputLineNumber(s->input);
+    Int pos = (tokenoffset == 0) ? GetInputLinePosition(s->input)
+                                 : s->SymbolStartPos[tokenoffset - 1];
+    if (endLine == startLine && pos < startPos)
+        pos = startPos;
+
+    Obj record = NEW_PREC(6);
+    AssPRec(record, RNamName("message"), MakeImmString(msg));
+    AssPRec(record, RNamName("isError"), error ? True : False);
+    AssPRec(record, RNamName("line"), INTOBJ_INT(startLine));
+    AssPRec(record, RNamName("pos"), INTOBJ_INT(startPos));
+    AssPRec(record, RNamName("endLine"), INTOBJ_INT(endLine));
+    AssPRec(record, RNamName("endPos"), INTOBJ_INT(pos));
+    return record;
+}
+
+
+/****************************************************************************
+**
 *F  SyntaxErrorOrWarning( <msg> ) . . . . . . raise a syntax error or warning
 **
 **  Helper function used by 'SyntaxError' and 'SyntaxWarning'.
@@ -149,8 +184,22 @@ static void SyntaxErrorOrWarning(ScannerState * s,
                                  Int            tokenoffset)
 {
     GAP_ASSERT(tokenoffset >= 0 && tokenoffset <= 2);
+
+    // classify the first error: is the input merely truncated, i.e., could
+    // appending more text still produce valid input?
+    if (error && s->NrError == 0)
+        s->firstErrorAtEOF = (s->Symbol == S_EOF) || s->pendingEOFError;
+    s->pendingEOFError = FALSE;
+
+    // if diagnostics are being collected, record instead of printing; honour
+    // the same one-message-per-line gate as the printing branch below
+    if (s->diagnostics) {
+        if (s->input->lastErrorLine != s->input->number)
+            PushPlist(s->diagnostics,
+                      NewSyntaxErrorRecord(s, msg, error, tokenoffset));
+    }
     // do not print a message if we found one already on the current line
-    if (s->input->lastErrorLine != s->input->number) {
+    else if (s->input->lastErrorLine != s->input->number) {
 
         // open error output
         TypOutputFile output = { 0 };
@@ -620,10 +669,13 @@ static UInt GetNumber(ScannerState * s, Int readDecimalPoint, Char c)
         seenADigit = TRUE;
         c = GET_NEXT_CHAR();
     }
-    if (!seenADigit)
+    if (!seenADigit) {
+        if (c == '\377')
+            s->pendingEOFError = TRUE;
         SyntaxError(s,
                     "Badly formed number: need a digit before or after the "
                     "decimal point");
+    }
     if (c == '\\')
         SyntaxError(s, "Badly formed number");
 
@@ -640,9 +692,12 @@ static UInt GetNumber(ScannerState * s, Int readDecimalPoint, Char c)
 
         // Here we are into the unsigned exponent of a number in scientific
         // notation, so we just read digits
-        if (!IsDigit(c))
+        if (!IsDigit(c)) {
+            if (c == '\377')
+                s->pendingEOFError = TRUE;
             SyntaxError(s, "Badly formed number: need at least one digit in "
                            "the exponent");
+        }
         while (IsDigit(c)) {
             i = AddCharToValue(s, i, c);
             c = GET_NEXT_CHAR();
@@ -706,8 +761,11 @@ static inline Char GetOctalDigits(ScannerState * s, Char c)
     Char result;
     result = 8 * (c - '0');
     c = GET_NEXT_CHAR();
-    if ( c < '0' || c > '7' )
+    if ( c < '0' || c > '7' ) {
+        if (c == '\377')
+            s->pendingEOFError = TRUE;
         SyntaxError(s, "Expecting octal digit");
+    }
     result = result + (c - '0');
 
     return result;
@@ -723,6 +781,8 @@ static inline Char CharHexDigit(ScannerState * s)
 {
     Char c = GET_NEXT_CHAR();
     if (!isxdigit((unsigned int)c)) {
+        if (c == '\377')
+            s->pendingEOFError = TRUE;
         SyntaxError(s, "Expecting hexadecimal digit");
     }
     if (c >= 'a') {
@@ -767,6 +827,8 @@ static Char GetEscapedChar(ScannerState * s)
     } else if (c >= '0' && c <= '7') {
         result += GetOctalDigits(s, c);
     } else {
+        if (c == '\377')
+            s->pendingEOFError = TRUE;
         SyntaxError(s, "Expecting hexadecimal escape, or two more octal digits");
     }
   } else if ( c >= '1' && c <= '7' ) {
@@ -843,6 +905,7 @@ static Char GetStr(ScannerState * s, Char c)
 
     if (c == '\377') {
         FlushRestOfInputLine(s->input);
+        s->pendingEOFError = TRUE;
         SyntaxError(s, "String must end with \" before end of file");
     }
 
@@ -919,6 +982,7 @@ static Char GetTripStr(ScannerState * s, Char c)
 
     if (c == '\377') {
         FlushRestOfInputLine(s->input);
+        s->pendingEOFError = TRUE;
         SyntaxError(s, "String must end with \"\"\" before end of file");
     }
 
@@ -995,6 +1059,8 @@ static void GetChar(ScannerState * s)
     if ( c == '\'' ) {
       c = GET_NEXT_CHAR();
     } else {
+      if (c == '\377')
+        s->pendingEOFError = TRUE;
       SyntaxError(s, "Missing single quote in character constant");
     }
   }
