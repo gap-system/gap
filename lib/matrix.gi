@@ -1501,12 +1501,22 @@ InstallEarlyMethod( RowOfMatrix,
     end );
 
 # 'IsList( <M>[1] )' rejects 'Vector( <R>, <list> )' for a plain <list>.
+# A plain list matrix stores no base domain; checking the characteristic
+# costs O(Length(<list>)), the field of all of <M> O(rows * columns).
 InstallEarlyMethod( Vector,
     function( list, M )
-    local v;
+    local p, v;
 
     if IsPlistRep( M ) and IsList( list ) and Length( M ) > 0
        and IsList( M[1] ) then
+      if Length( M[1] ) > 0 and IsFFE( M[1][1] ) and not IsEmpty( list ) then
+        p:= Characteristic( M[1][1] );
+        if not ( IsFFECollection( list )
+                 and Characteristic( list[1] ) = p ) then
+          ErrorNoReturn( "<list> must contain finite field elements ",
+                         "of characteristic ", p );
+        fi;
+      fi;
       v:= PlainListCopy( list );
       if not IsMutable( list ) then
         MakeImmutable( v );

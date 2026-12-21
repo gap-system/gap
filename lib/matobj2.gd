@@ -721,7 +721,9 @@ DeclareOperation( "StandardBasisVector",
 ##  <A>example_mat</A> as its
 ##  <Ref Attr="ConstructingFilter" Label="for a vector object"/>,
 ##  so that it can be multiplied with <A>example_mat</A>.
-##  This works also for matrices in <Ref Filt="IsMatrix"/>.
+##  This works also for matrices in <Ref Filt="IsMatrix"/>;
+##  for a plain list matrix over a finite field, the entries must be
+##  finite field elements of its characteristic.
 ##  <P/>
 ##  The variants without an example object are intended only for situations
 ##  where no such example object is available.

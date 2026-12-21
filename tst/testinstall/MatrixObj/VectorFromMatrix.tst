@@ -47,5 +47,20 @@ gap> v := Vector( Immutable( w ), mats[6] );;
 gap> IsPlistVectorRep( v ) and not IsMutable( v );
 true
 
+# a list matrix over a finite field needs entries of its characteristic
+gap> M := Z(5)^0 * [ [ 1, 2 ] ];;
+gap> Vector( [ Z(4) ], M );
+Error, <list> must contain finite field elements of characteristic 5
+gap> Vector( [ 1/2 ], M );
+Error, <list> must contain finite field elements of characteristic 5
+gap> Vector( [ Z(5), 1 ], M );
+Error, <list> must contain finite field elements of characteristic 5
+gap> Vector( [ Z(25) ], M );
+[ Z(5^2) ]
+gap> Vector( [ ], M );
+[  ]
+gap> Vector( Vector( IsPlistVectorRep, GF(4), [ Z(4) ] ), M );
+Error, <list> must contain finite field elements of characteristic 5
+
 #
 gap> STOP_TEST( "VectorFromMatrix.tst" );
