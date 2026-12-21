@@ -1,5 +1,5 @@
 #@local F,F9,TestReadMatEntry,dim,m,v,w,checkShift,testlens,types,vecs,i,j
-#@local v1,v2,G,lev
+#@local v1,v2,G,lev,sig,mi,mut,mm,mx,r,ok,enum
 gap> START_TEST("vecmat.tst");
 
 #
@@ -511,6 +511,76 @@ fail
 gap> CopyToVectorRep( [], 6 );
 Error, CopyToVectorRep: Vector cannot be written over GF(6)
 gap> IsGF2VectorRep( CopyToVectorRepNC( [], 2 ) );
+true
+
+# identity matrices of each mutability for IsGF2MatrixRep
+gap> m := MutableCopyMatrix(ImmutableMatrix(GF(2), [[1, 1], [0, 1]] * Z(2)));;
+gap> sig := o -> [IsGF2MatrixRep(o), IsMutable(o), List(o, IsMutable),
+>   ForAll(o, IsLockedRepresentationVector), IsOne(o)];;
+gap> sig(OneMutable(m));
+[ true, true, [ true, true ], true, true ]
+gap> sig(m ^ 0);
+[ true, true, [ true, true ], true, true ]
+gap> sig(One(m));
+[ true, false, [ false, false ], true, true ]
+gap> mi := MutableCopyMatrix(m);; mi[1] := Immutable(mi[1]);;
+gap> sig(mi ^ 0);
+[ true, true, [ false, false ], true, true ]
+gap> sig(Immutable(m) ^ 0);
+[ true, false, [ false, false ], true, true ]
+
+# InverseMutable of an immutable 1x1 matrix
+gap> sig(InverseMutable(ImmutableMatrix(GF(2), [[Z(2)]])));
+[ true, true, [ true ], true, true ]
+
+# scalar multiples keep the mutability of the matrix and its rows
+gap> mut := function(o)
+>   Assert(0, IsGF2MatrixRep(o) and ForAll(o, IsLockedRepresentationVector));
+>   return Concatenation([IsMutable(o)], List(o, IsMutable));
+> end;;
+gap> m := ImmutableMatrix(GF(2), [[1, 1], [0, 1]] * Z(2));;
+gap> mm := MutableCopyMatrix(m);; mx := MutableCopyMatrix(m);;
+gap> mx[1] := Immutable(mx[1]);;
+gap> List([m, mm, mx], x -> mut(Z(2) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(x * Z(2)));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(0 * Z(2) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
+gap> List([m, mm, mx], x -> Z(2) * x = x and IsZero(x * 0 * Z(2)));
+[ true, true, true ]
+gap> r := Z(4) * mm;;
+gap> [IsPlistRep(r), r = List(mm, v -> Z(4) * v), r = mm * Z(4)];
+[ true, true, true ]
+gap> r := Z(2^20) * m;; [r = m * Z(2^20), r[1][1] = Z(2^20)];
+[ true, true ]
+gap> List([One(Z(2^20)), Zero(Z(2^20))],
+>   s -> [IsGF2MatrixRep(s * m), IsGF2MatrixRep(m * s)]);
+[ [ true, true ], [ true, true ] ]
+gap> enum := n -> EnumeratorByFunctions(CollectionsFamily(FamilyObj(1)),
+>   rec(ElementNumber := {e, i} -> i, NumberElement := {e, x} -> x,
+>       Length := e -> n));;
+gap> r := ExtractSubMatrix(m, enum(2), enum(1));;
+gap> [IsGF2MatrixRep(r), r = m{[1, 2]}{[1]}];
+[ true, true ]
+gap> List([m, mm, mx], x -> mut(-x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(AdditiveInverse(x)));
+[ [ false, false, false ], [ false, false, false ], [ false, false, false ] ]
+gap> List([m, mm, mx], x -> mut(AdditiveInverseMutable(x)));
+[ [ true, true, true ], [ true, true, true ], [ true, true, true ] ]
+gap> List([m, mm, mx], x -> mut(x ^ 1));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(ZeroSameMutability(x)));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
+
+# rows of new matrices do not inherit a stored IsZero
+gap> m := ImmutableMatrix(GF(2), [[0, 0], [1, 0]] * Z(2));;
+gap> IsZero(m[1]) and HasIsZero(m[1]);
+true
+gap> ok := x -> ForAll(x, v -> IsZero(v) = ForAll(v, IsZero));;
+gap> ForAll([One(m), m ^ 0, OneMutable(m), Z(2) * MutableCopyMatrix(m),
+>   -m, AdditiveInverseMutable(m), MutableCopyMatrix(m), m ^ 1], ok);
 true
 
 #

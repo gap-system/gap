@@ -988,10 +988,10 @@ InstallMethodWithRandomSource( Randomize,
 InstallOtherMethod( MutableCopyMatrix, "for an 8bit matrix",
   [ Is8BitMatrixRep ],
   function( m )
-    local mm;
-    mm := List(m,ShallowCopy);
-    ConvertToMatrixRep(mm,Q_VEC8BIT(m[1]));
-    return mm;
+    if m![1] = 0 then
+        return [];
+    fi;
+    return COPY_MAT8BIT(m, 2);
   end );
 InstallMethod( MatElm, "for an 8bit matrix and two integers",
   [ Is8BitMatrixRep, IsPosInt, IsPosInt ],
@@ -1021,8 +1021,14 @@ InstallMethod( ExtractSubMatrix, "for an 8bit matrix, and two lists",
   [Is8BitMatrixRep and IsMatrix, IsList, IsList],
   function( m, rows, cols )
     local mm;
+    # only plain lists and ranges select compressed rows
+    if not IsPlistRep(cols) and not IsRangeRep(cols) then
+        cols := PlainListCopy(cols);
+    fi;
     mm := m{rows}{cols};
-    ConvertToMatrixRep(mm,Q_VEC8BIT(m[1]));
+    if Length(mm) > 0 and Length(cols) > 0 then
+        CONV_MAT8BIT(mm, Q_VEC8BIT(m![2]));
+    fi;
     # FIXME: this does not work for empty matrices
     return mm;
   end );

@@ -1,4 +1,4 @@
-#@local m, z, zm, mz, mm;
+#@local m, z, zm, mz, mm, mx, r, mut, ok, enum;
 gap> START_TEST("mat8bit.tst");
 
 ##
@@ -450,66 +450,66 @@ gap> ForAny(mm, IsMutable);
 false
 
 # OneSameMutability for Is8BitMatrixRep
-gap> m := [[1, 0, 1, 1], [0, 1, 1, 1]] * Z(4);
-[ [ Z(2^2), 0*Z(2), Z(2^2), Z(2^2) ], [ 0*Z(2), Z(2^2), Z(2^2), Z(2^2) ] ]
+gap> m := [[1, 0], [1, 1]] * Z(4);
+[ [ Z(2^2), 0*Z(2) ], [ Z(2^2), Z(2^2) ] ]
 gap> ConvertToMatrixRepNC(m);;
 gap> Is8BitMatrixRep(m);
 true
 gap> mm := OneSameMutability(m);
-[ [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ], [ 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ] ]
+[ [ Z(2)^0, 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ]
 gap> IsMutable(mm);
 true
 gap> ForAll(mm, IsMutable);
 true
 gap> MakeImmutable(m[2]);
-[ 0*Z(2), Z(2^2), Z(2^2), Z(2^2) ]
+[ Z(2^2), Z(2^2) ]
 gap> mm := OneSameMutability(m);
-[ [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ], [ 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ] ]
+[ [ Z(2)^0, 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ]
 gap> IsMutable(mm);
 true
 gap> List(mm, IsMutable);
 [ true, true ]
-gap> m := [[1, 0, 1, 1], [0, 1, 1, 1]] * Z(4);
-[ [ Z(2^2), 0*Z(2), Z(2^2), Z(2^2) ], [ 0*Z(2), Z(2^2), Z(2^2), Z(2^2) ] ]
+gap> m := [[1, 0], [1, 1]] * Z(4);
+[ [ Z(2^2), 0*Z(2) ], [ Z(2^2), Z(2^2) ] ]
 gap> ConvertToMatrixRepNC(m);;
 gap> MakeImmutable(m[1]);
-[ Z(2^2), 0*Z(2), Z(2^2), Z(2^2) ]
+[ Z(2^2), 0*Z(2) ]
 gap> Is8BitMatrixRep(m);
 true
 gap> mm := OneSameMutability(m);
-[ [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ], [ 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ] ]
+[ [ Z(2)^0, 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ]
 gap> IsMutable(mm);
 true
 gap> List(mm, IsMutable);
 [ false, false ]
-gap> m := [[1, 0, 1, 1], [0, 1, 1, 1]] * Z(4);
-[ [ Z(2^2), 0*Z(2), Z(2^2), Z(2^2) ], [ 0*Z(2), Z(2^2), Z(2^2), Z(2^2) ] ]
+gap> m := [[1, 0], [1, 1]] * Z(4);
+[ [ Z(2^2), 0*Z(2) ], [ Z(2^2), Z(2^2) ] ]
 gap> ConvertToMatrixRepNC(m);;
 gap> MakeImmutable(m);
-[ [ Z(2^2), 0*Z(2), Z(2^2), Z(2^2) ], [ 0*Z(2), Z(2^2), Z(2^2), Z(2^2) ] ]
+[ [ Z(2^2), 0*Z(2) ], [ Z(2^2), Z(2^2) ] ]
 gap> Is8BitMatrixRep(m);
 true
 gap> mm := OneSameMutability(m);
-[ [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ], [ 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ] ]
+[ [ Z(2)^0, 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ]
 gap> IsMutable(mm);
 false
 gap> ForAny(mm, IsMutable);
 false
 
 # OneMutable/OneImmutable for Is8BitMatrixRep
-gap> m := [[1, 0, 1, 1], [0, 1, 1, 1]] * Z(4);
-[ [ Z(2^2), 0*Z(2), Z(2^2), Z(2^2) ], [ 0*Z(2), Z(2^2), Z(2^2), Z(2^2) ] ]
+gap> m := [[1, 0], [1, 1]] * Z(4);
+[ [ Z(2^2), 0*Z(2) ], [ Z(2^2), Z(2^2) ] ]
 gap> ConvertToMatrixRepNC(m);;
 gap> Is8BitMatrixRep(m);
 true
 gap> mm := OneMutable(m);
-[ [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ], [ 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ] ]
+[ [ Z(2)^0, 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ]
 gap> IsMutable(mm);
 true
 gap> ForAll(mm, IsMutable);
 true
 gap> mm := OneImmutable(m);
-[ [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ], [ 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ] ]
+[ [ Z(2)^0, 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ]
 gap> IsMutable(mm);
 false
 gap> ForAny(mm, IsMutable);
@@ -678,6 +678,60 @@ gap> MakeImmutable(m);
 gap> TriangulizeMat(m);
 Error, no method found! For debugging hints type ?Recovery from NoMethodFound
 Error, no 1st choice method found for `TriangulizeMat' on 1 arguments
+
+# One of a non-square matrix
+gap> m := ImmutableMatrix(GF(7), [[1, 2, 3], [4, 5, 6]] * Z(7)^0);;
+gap> [One(m), OneMutable(m), OneSameMutability(m)];
+[ fail, fail, fail ]
+
+# scalar multiples keep the mutability of the matrix and its rows
+gap> mut := function(o)
+>   Assert(0, Is8BitMatrixRep(o) and ForAll(o, IsLockedRepresentationVector));
+>   return Concatenation([IsMutable(o)], List(o, IsMutable));
+> end;;
+gap> m := ImmutableMatrix(GF(9), [[1, 2], [0, 1]] * Z(3));;
+gap> mm := MutableCopyMatrix(m);; mx := MutableCopyMatrix(m);;
+gap> mx[1] := Immutable(mx[1]);;
+gap> List([m, mm, mx], x -> mut(Z(9) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(x * Z(3)));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(One(GF(3)) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(0 * Z(3) * x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> Z(3) * x = List(x, v -> Z(3) * v));
+[ true, true, true ]
+gap> r := Z(81) * mm;; [IsPlistRep(r), r = List(mm, v -> Z(81) * v)];
+[ true, true ]
+gap> List([One(Z(3^20)), Zero(Z(3^20))],
+>   s -> [Is8BitMatrixRep(s * m), Is8BitMatrixRep(m * s)]);
+[ [ true, true ], [ true, true ] ]
+gap> enum := n -> EnumeratorByFunctions(CollectionsFamily(FamilyObj(1)),
+>   rec(ElementNumber := {e, i} -> i, NumberElement := {e, x} -> x,
+>       Length := e -> n));;
+gap> r := ExtractSubMatrix(m, enum(2), enum(1));;
+gap> [Is8BitMatrixRep(r), r = m{[1, 2]}{[1]}];
+[ true, true ]
+gap> List([m, mm, mx], x -> mut(-x));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
+gap> List([m, mm, mx], x -> mut(AdditiveInverse(x)));
+[ [ false, false, false ], [ false, false, false ], [ false, false, false ] ]
+gap> List([m, mm, mx], x -> mut(AdditiveInverseMutable(x)));
+[ [ true, true, true ], [ true, true, true ], [ true, true, true ] ]
+gap> List([m, mm, mx], x -> mut(x ^ 1));
+[ [ false, false, false ], [ true, true, true ], [ true, false, true ] ]
+gap> List([m, mm, mx], x -> mut(ZeroSameMutability(x)));
+[ [ false, false, false ], [ true, true, true ], [ true, false, false ] ]
+
+# rows of new matrices do not inherit a stored IsZero
+gap> m := ImmutableMatrix(GF(7), [[0, 0], [1, 1]] * Z(7));;
+gap> IsZero(m[1]) and HasIsZero(m[1]);
+true
+gap> ok := x -> ForAll(x, v -> IsZero(v) = ForAll(v, IsZero));;
+gap> ForAll([One(m), m ^ 0, OneMutable(m), Z(7) * m, m * Z(7)^2,
+>   -m, AdditiveInverseMutable(m), MutableCopyMatrix(m), m ^ 1], ok);
+true
 
 #
 gap> STOP_TEST("mat8bit.tst");
