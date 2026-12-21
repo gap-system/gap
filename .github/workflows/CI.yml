@@ -147,7 +147,7 @@ jobs:
       - uses: gap-actions/setup-cygwin@v2
         if: ${{ runner.os == 'Windows' }}
         with:
-          extra-pkgs-to-install: 'libmpc-devel,libmpfr-devel,pkg-config'
+          extra-pkgs-to-install: 'curl,libmpc-devel,libmpfr-devel,pkg-config'
 
       # There are two cygwin installs on github actions (ours,
       # and a preinstalled one which we can't use as not enough packages are installed.
@@ -157,6 +157,14 @@ jobs:
         name: "Remove tests which do not work on github actions in Windows"
         run: |
                rm tst/testinstall/testunix/streamio.tst tst/testinstall/testunix/streams.tst
+
+      # Prevent a stalled web server from blocking GAP until the job times out.
+      # Use the checkout's `gap.ini` as the location of the user's one depends
+      # on the operating system. The `utils` package honors the limit only if
+      # `curl` is available, so that must be installed.
+      - name: "Limit the time for each download in GAP"
+        run: |
+               echo 'SetUserPreference( "utils", "DownloadMaxTime", 30 );' >> gap.ini
 
       - name: "Set up compiler and linker flags"
         run: |
