@@ -742,9 +742,13 @@ true
 gap> pkgdirs:= ShallowCopy( GAPInfo.PackageDirectories );;
 gap> rootpaths:= GAPInfo.RootPaths;;
 gap> libpkgdirs:= DirectoriesLibrary( "pkg" );;
-gap> ExtendPackageDirectories( [ "/nonexistent/pkgdir",
->        Filename( mockpkgpath, "PackageInfo.g" ) ] );
+gap> ExtendPackageDirectories( [ "/nonexistent/pkgdir" ] );
+#I  skipping missing or unreadable package directory /nonexistent/pkgdir/
+gap> old_warning_level := InfoLevel( InfoWarning );;
+gap> SetInfoLevel( InfoWarning, 0 ); # avoid printing the absolute path
+gap> ExtendPackageDirectories( [ Filename( mockpkgpath, "PackageInfo.g" ) ] );
 gap> ExtendRootDirectories( [ "/nonexistent/rootdir" ] );
+gap> SetInfoLevel( InfoWarning, old_warning_level );
 gap> DirectoriesLibrary( "pkg" ) = libpkgdirs;
 true
 gap> TestPackageAvailability( "non-existing-package" );
