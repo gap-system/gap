@@ -369,6 +369,9 @@ InstallGlobalFunction( InitializePackagesInfoRecords, function( arg )
         names:= DirectoryContents( pkgdir );
         if names = fail then
           # 'pkgdir' is missing or unreadable
+          Info( InfoWarning, 1,
+                "skipping missing or unreadable package directory ",
+                Filename( pkgdir, "" ) );
           continue;
         fi;
         # Loop over subdirectories of this package directory.
