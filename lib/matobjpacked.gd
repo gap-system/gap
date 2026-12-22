@@ -48,8 +48,9 @@
 ##  These matrices need less memory than those in
 ##  <Ref Filt="IsGenericMatrixRep"/>. For fields with at most <M>256</M>
 ##  elements, <Ref Filt="IsGF2MatrixRep"/> and <Ref Filt="Is8BitMatrixRep"/>
-##  can need even less. Arithmetic is not faster so far, because it is done
-##  in <Ref Filt="IsGenericMatrixRep"/>.
+##  can need even less. Products of matrices, inverses, transposed matrices
+##  and submatrices are not computed faster so far, because this is done by
+##  converting to <Ref Filt="IsGenericMatrixRep"/> and back.
 ##  <P/>
 ##  This representation is new in &GAP; 4.18.
 ##  <P/>

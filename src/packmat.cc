@@ -49,6 +49,8 @@ extern "C" {
 
 }    // extern "C"
 
+#include "packmat_kernels.h"
+
 #include <string.h>
 
 
@@ -71,6 +73,9 @@ enum DataPos {
     // For the other base domains: the type of the elements, which are
     // positional objects with the residue as only component
     DATA_ELEMENT_TYPE = 4,
+
+    // the number n of elements of the base domain, an integer
+    DATA_MODULUS = 5,
 };
 
 // The part of a packed matrix before the entries
@@ -142,6 +147,11 @@ static Obj BaseDomain(Obj obj)
 static UInt EntrySize(Obj obj)
 {
     return INT_INTOBJ(ELM_PLIST(TypeData(obj), DATA_ENTRY_SIZE));
+}
+
+static UInt8 Modulus(Obj obj)
+{
+    return UInt8_ObjInt(ELM_PLIST(TypeData(obj), DATA_MODULUS));
 }
 
 static UInt NrRows(Obj obj)
@@ -241,6 +251,16 @@ static UInt4 ResidueOfElement(Obj data, Obj x)
     Obj r = CALL_2ARGS(ResidueInBaseDomainFunc,
                        ELM_PLIST(data, DATA_BASE_DOMAIN), x);
     return UInt_ObjInt(r);
+}
+
+// The residue of a scalar s, which is an element of the base domain, an
+// integer, or a rational number whose denominator is invertible modulo n; an
+// error for anything else. May run GAP code.
+static UInt4 ResidueOfScalar(Obj data, Obj s)
+{
+    if (IS_INT(s) || TNUM_OBJ(s) == T_RAT)
+        return UInt_ObjInt(MOD(s, ELM_PLIST(data, DATA_MODULUS)));
+    return ResidueOfElement(data, s);
 }
 
 
@@ -474,6 +494,306 @@ static Obj FuncPACKMAT_LT(Obj self, Obj a, Obj b)
 
 /****************************************************************************
 **
+*F * * * * * * * * * *  loops over the entries of objects  * * * * * * * * * *
+**
+**  The functions in this section call the loops in packmat_kernels.h. Each is
+**  a template over the type T of the entries, and is called through the macro
+**  'CALL_FOR_ENTRY_TYPE', which chooses T. All objects passed to them must
+**  have the same base domain. The arguments i and j are numbers of entries,
+**  counted as for 'GetEntry'. No memory is allocated, so pointers to the
+**  entries stay valid.
+*/
+
+// Call func<T>( obj, ... ), where T is the type of the entries of obj
+#define CALL_FOR_ENTRY_TYPE(func, obj, ...)                                  \
+    (EntrySize(obj) == 1   ? func<UInt1>(obj, __VA_ARGS__)                   \
+     : EntrySize(obj) == 2 ? func<UInt2>(obj, __VA_ARGS__)                   \
+                           : func<UInt4>(obj, __VA_ARGS__))
+
+// Store the entrywise sum of a and b in r. All have the same dimensions.
+template <typename T>
+static void Add(Obj r, Obj a, Obj b)
+{
+    AddRuns((T *)Entries(r), (const T *)ConstEntries(a),
+            (const T *)ConstEntries(b), NrRows(r) * NrCols(r), Modulus(r));
+}
+
+// Store the entrywise difference of a and b in r. All have the same
+// dimensions.
+template <typename T>
+static void Subtract(Obj r, Obj a, Obj b)
+{
+    SubtractRuns((T *)Entries(r), (const T *)ConstEntries(a),
+                 (const T *)ConstEntries(b), NrRows(r) * NrCols(r),
+                 Modulus(r));
+}
+
+// Store c times the entries i, ..., i+len-1 of a at the same place in r,
+// which may be a itself
+template <typename T>
+static void Multiply(Obj r, Obj a, UInt i, UInt len, UInt4 c)
+{
+    MultiplyRun((T *)Entries(r) + i, (const T *)ConstEntries(a) + i, c, len,
+                Modulus(r));
+}
+
+// Add c times the entries j, ..., j+len-1 of a to the entries i, ..., i+len-1
+// of r
+template <typename T>
+static void AddMultiple(Obj r, UInt i, Obj a, UInt j, UInt len, UInt4 c)
+{
+    AddMultipleOfRun((T *)Entries(r) + i, (const T *)ConstEntries(a) + j, c,
+                     len, Modulus(r));
+}
+
+// The column of the first non-zero entry after column <start>, in the row of
+// a that begins with entry i. Columns are counted from 1. If there is no such
+// entry, the result is start+1 or the number of columns plus 1, whichever is
+// larger.
+template <typename T>
+static UInt ColumnOfNonZero(Obj a, UInt i, UInt start)
+{
+    return FirstNonZero((const T *)ConstEntries(a) + i, start, NrCols(a)) + 1;
+}
+
+
+/****************************************************************************
+**
+*F * * * * * * * * * *  sums, differences and multiples  * * * * * * * * * * *
+**
+**  The functions that change <dst> or <obj> do not check that it is mutable,
+**  since they are installed as methods only for mutable objects.
+*/
+
+static void RequireSameShape(const char * funcname, Obj a, Obj b)
+{
+    RequirePacked(funcname, a);
+    RequirePacked(funcname, b);
+    if (BaseDomain(a) != BaseDomain(b))
+        ErrorMayQuit("the operands must have the same base domain", 0, 0);
+    if (NrRows(a) != NrRows(b) || NrCols(a) != NrCols(b))
+        ErrorMayQuit("the operands must have the same dimensions", 0, 0);
+}
+
+// A new object of the given type, with the dimensions of obj and all entries
+// zero
+static Obj NewLike(Obj obj, Obj type)
+{
+    Obj            res = NewBag(T_DATOBJ, SIZE_OBJ(obj));
+    PackedHeader * header = (PackedHeader *)ADDR_OBJ(res);
+    header->nrows = NrRows(obj);
+    header->ncols = NrCols(obj);
+    SetTypeDatObj(res, type);
+    return res;
+}
+
+/****************************************************************************
+**
+*F  FuncPACKMAT_SUM( <self>, <a>, <b>, <type> ) . . . . . . . . . . . a + b
+*F  FuncPACKMAT_DIFF( <self>, <a>, <b>, <type> )  . . . . . . . . . . a - b
+*F  FuncPACKMAT_PROD_SCALAR( <self>, <a>, <s>, <type> ) . . . . . . . s * a
+**
+**  The result is immutable if <a> and <b> are. Otherwise it has the type
+**  <type>, which must be one of the types made by 'PackedTypes' for the base
+**  domain of <a>; this is not checked.
+*/
+static Obj FuncPACKMAT_SUM(Obj self, Obj a, Obj b, Obj type)
+{
+    RequireSameShape(SELF_NAME, a, b);
+    Obj sum = NewLike(a, type);
+    CALL_FOR_ENTRY_TYPE(Add, sum, a, b);
+    if (!IS_MUTABLE_OBJ(a) && !IS_MUTABLE_OBJ(b))
+        MakeImmutable(sum);
+    return sum;
+}
+
+static Obj FuncPACKMAT_DIFF(Obj self, Obj a, Obj b, Obj type)
+{
+    RequireSameShape(SELF_NAME, a, b);
+    Obj diff = NewLike(a, type);
+    CALL_FOR_ENTRY_TYPE(Subtract, diff, a, b);
+    if (!IS_MUTABLE_OBJ(a) && !IS_MUTABLE_OBJ(b))
+        MakeImmutable(diff);
+    return diff;
+}
+
+static Obj FuncPACKMAT_PROD_SCALAR(Obj self, Obj a, Obj s, Obj type)
+{
+    RequirePacked(SELF_NAME, a);
+    const UInt4 c = ResidueOfScalar(TypeData(a), s);
+    Obj         prod = NewLike(a, type);
+    CALL_FOR_ENTRY_TYPE(Multiply, prod, a, 0, NrRows(a) * NrCols(a), c);
+    if (!IS_MUTABLE_OBJ(a))
+        MakeImmutable(prod);
+    return prod;
+}
+
+// Convert the range [ <from> .. <to> ] of positions in a vector of length max
+// to the number of its first entry, counted from 0, and its length. An empty
+// range need not lie in [ 1 .. max ].
+static void GetRange(Obj from, Obj to, UInt max, UInt * start, UInt * len)
+{
+    if (LT(to, from)) {
+        *start = 0;
+        *len = 0;
+        return;
+    }
+    *start = GetIndex(from, "<from>", max);
+    *len = GetIndex(to, "<to>", max) + 1 - *start;
+}
+
+// dst := dst + s * src
+static Obj FuncPACKMAT_ADD_MULTIPLE(Obj self, Obj dst, Obj src, Obj s)
+{
+    RequireSameShape(SELF_NAME, dst, src);
+    const UInt4 c = ResidueOfScalar(TypeData(dst), s);
+    CALL_FOR_ENTRY_TYPE(AddMultiple, dst, 0, src, 0,
+                        NrRows(dst) * NrCols(dst), c);
+    return 0;
+}
+
+// The same as FuncPACKMAT_ADD_MULTIPLE, but only for the entries <from> to
+// <to> of two vectors
+static Obj FuncPACKMAT_ADD_MULTIPLE_RANGE(
+    Obj self, Obj dst, Obj src, Obj s, Obj from, Obj to)
+{
+    RequirePackedVec(SELF_NAME, dst);
+    RequireSameShape(SELF_NAME, dst, src);
+    UInt start, len;
+    GetRange(from, to, NrCols(dst), &start, &len);
+    const UInt4 c = ResidueOfScalar(TypeData(dst), s);
+    CALL_FOR_ENTRY_TYPE(AddMultiple, dst, start, src, start, len, c);
+    return 0;
+}
+
+// obj := s * obj
+static Obj FuncPACKMAT_MULT_SCALAR(Obj self, Obj obj, Obj s)
+{
+    RequirePacked(SELF_NAME, obj);
+    const UInt4 c = ResidueOfScalar(TypeData(obj), s);
+    CALL_FOR_ENTRY_TYPE(Multiply, obj, obj, 0, NrRows(obj) * NrCols(obj), c);
+    return 0;
+}
+
+// The same as FuncPACKMAT_MULT_SCALAR, but only for the entries <from> to
+// <to> of a vector
+static Obj
+FuncPACKMAT_MULT_SCALAR_RANGE(Obj self, Obj vec, Obj s, Obj from, Obj to)
+{
+    RequirePackedVec(SELF_NAME, vec);
+    UInt start, len;
+    GetRange(from, to, NrCols(vec), &start, &len);
+    const UInt4 c = ResidueOfScalar(TypeData(vec), s);
+    CALL_FOR_ENTRY_TYPE(Multiply, vec, vec, start, len, c);
+    return 0;
+}
+
+
+/****************************************************************************
+**
+*F * * * * * * * * * * * *  rows of a mutable matrix * * * * * * * * * * * * *
+**
+**  That <mat> is mutable is not checked, since these functions are installed
+**  as methods only for mutable matrices.
+*/
+
+static Obj FuncPACKMAT_SWAP_ROWS(Obj self, Obj mat, Obj row1, Obj row2)
+{
+    RequirePackedMat(SELF_NAME, mat);
+    const UInt i = GetIndex(row1, "<row1>", NrRows(mat));
+    const UInt j = GetIndex(row2, "<row2>", NrRows(mat));
+    const UInt bytes = NrCols(mat) * EntrySize(mat);
+    UInt1 *    entries = (UInt1 *)Entries(mat);
+    SwapBytes(entries + i * bytes, entries + j * bytes, bytes);
+    return 0;
+}
+
+// Multiply row <row> by <s>
+static Obj FuncPACKMAT_MULT_ROW(Obj self, Obj mat, Obj row, Obj s)
+{
+    RequirePackedMat(SELF_NAME, mat);
+    const UInt  nc = NrCols(mat);
+    const UInt  i = GetIndex(row, "<row>", NrRows(mat));
+    const UInt4 c = ResidueOfScalar(TypeData(mat), s);
+    CALL_FOR_ENTRY_TYPE(Multiply, mat, mat, i * nc, nc, c);
+    return 0;
+}
+
+// Add <s> times row <row2> to row <row1>
+static Obj FuncPACKMAT_ADD_ROWS(Obj self, Obj mat, Obj row1, Obj row2, Obj s)
+{
+    RequirePackedMat(SELF_NAME, mat);
+    const UInt  nc = NrCols(mat);
+    const UInt  i = GetIndex(row1, "<row1>", NrRows(mat));
+    const UInt  j = GetIndex(row2, "<row2>", NrRows(mat));
+    const UInt4 c = ResidueOfScalar(TypeData(mat), s);
+    CALL_FOR_ENTRY_TYPE(AddMultiple, mat, i * nc, mat, j * nc, nc, c);
+    return 0;
+}
+
+
+/****************************************************************************
+**
+*F * * * * * * * * * * * positions of non-zero entries * * * * * * * * * * * *
+*/
+
+/****************************************************************************
+**
+*F  FuncPACKMAT_POS_NONZERO( <self>, <vec>, <from> )
+**
+**  The position of the first non-zero entry of <vec> after position <from>.
+**  If there is none, the result is the length of <vec> plus 1, or <from> plus
+**  1 if that is larger, as 'PositionNonZero' returns for lists.
+*/
+static Obj FuncPACKMAT_POS_NONZERO(Obj self, Obj vec, Obj from)
+{
+    RequirePackedVec(SELF_NAME, vec);
+    RequireNonnegativeSmallInt(SELF_NAME, from);
+    return ObjInt_UInt(
+        CALL_FOR_ENTRY_TYPE(ColumnOfNonZero, vec, 0, INT_INTOBJ(from)));
+}
+
+/****************************************************************************
+**
+*F  FuncPACKMAT_POS_NONZERO_IN_ROW( <self>, <mat>, <row>, <from> )
+**
+**  The column of the first non-zero entry in row <row> of <mat> after column
+**  <from>, or the number of columns plus 1 if there is none, also for larger
+**  <from> (unlike 'FuncPACKMAT_POS_NONZERO'). A negative <from> means 0, as
+**  in the default method for 'PositionNonZeroInRow'.
+*/
+static Obj
+FuncPACKMAT_POS_NONZERO_IN_ROW(Obj self, Obj mat, Obj row, Obj from)
+{
+    RequirePackedMat(SELF_NAME, mat);
+    RequireInt(SELF_NAME, from);
+    const UInt nc = NrCols(mat);
+    const UInt i = GetIndex(row, "<row>", NrRows(mat));
+
+    UInt start;
+    if (LT(from, INTOBJ_INT(0)))
+        start = 0;
+    else if (LT(from, INTOBJ_INT(nc)))
+        start = INT_INTOBJ(from);
+    else
+        start = nc;
+    return INTOBJ_INT(
+        CALL_FOR_ENTRY_TYPE(ColumnOfNonZero, mat, i * nc, start));
+}
+
+// The position of the last non-zero entry of <vec>, or 0 if there is none
+static Obj FuncPACKMAT_POS_LAST_NONZERO(Obj self, Obj vec)
+{
+    RequirePackedVec(SELF_NAME, vec);
+    UInt i = NrCols(vec);
+    while (i > 0 && GetEntry(vec, i - 1) == 0)
+        i--;
+    return INTOBJ_INT(i);
+}
+
+
+/****************************************************************************
+**
 *F * * * * * * * * * * * * * initialize module * * * * * * * * * * * * * * * *
 */
 
@@ -494,6 +814,19 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_3ARGS(PACKMAT_ASS_VEC, vec, pos, x),
     GVAR_FUNC_2ARGS(PACKMAT_EQ, a, b),
     GVAR_FUNC_2ARGS(PACKMAT_LT, a, b),
+    GVAR_FUNC_3ARGS(PACKMAT_SUM, a, b, type),
+    GVAR_FUNC_3ARGS(PACKMAT_DIFF, a, b, type),
+    GVAR_FUNC_3ARGS(PACKMAT_PROD_SCALAR, a, s, type),
+    GVAR_FUNC_3ARGS(PACKMAT_ADD_MULTIPLE, dst, src, s),
+    GVAR_FUNC_5ARGS(PACKMAT_ADD_MULTIPLE_RANGE, dst, src, s, from, to),
+    GVAR_FUNC_2ARGS(PACKMAT_MULT_SCALAR, obj, s),
+    GVAR_FUNC_4ARGS(PACKMAT_MULT_SCALAR_RANGE, vec, s, from, to),
+    GVAR_FUNC_3ARGS(PACKMAT_SWAP_ROWS, mat, row1, row2),
+    GVAR_FUNC_3ARGS(PACKMAT_MULT_ROW, mat, row, s),
+    GVAR_FUNC_4ARGS(PACKMAT_ADD_ROWS, mat, row1, row2, s),
+    GVAR_FUNC_2ARGS(PACKMAT_POS_NONZERO, vec, from),
+    GVAR_FUNC_3ARGS(PACKMAT_POS_NONZERO_IN_ROW, mat, row, from),
+    GVAR_FUNC_1ARGS(PACKMAT_POS_LAST_NONZERO, vec),
     { 0, 0, 0, 0, 0 }
 };
 

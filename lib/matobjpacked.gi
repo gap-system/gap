@@ -11,7 +11,8 @@
 #############################################################################
 #
 # Matrix and vector objects over GF(p) and Integers mod n which store all
-# entries in one object. The functions PACKMAT_* are in src/packmat.cc.
+# entries in one object. Functions with names in capitals after the prefix,
+# such as PACKMAT_SUM, are in src/packmat.cc.
 #
 
 #############################################################################
@@ -47,10 +48,10 @@ InstallMethod( PackedTypes, [ IsSemiring ],
     # stored in the types. Its entries are explained at 'enum DataPos' in
     # src/packmat.cc.
     if IsInternalRep( One( R ) ) then
-      data := [ R, size, Z(n), fail ];
+      data := [ R, size, Z(n), fail, n ];
     else
       data := [ R, size, fail,
-                ElementsFamily( FamilyObj( R ) )!.typeOfZmodnZObj ];
+                ElementsFamily( FamilyObj( R ) )!.typeOfZmodnZObj, n ];
     fi;
 
     filt := IsMutable and CanEasilyCompareElements;
@@ -64,7 +65,7 @@ InstallMethod( PackedTypes, [ IsSemiring ],
 # convert x itself, for example if x is written over a larger field.
 BindGlobal( "PACKMAT_ResidueInBaseDomain", function( R, x )
     if not x in R then
-      ErrorNoReturn( "the entry ", x, " must lie in the base domain ", R );
+      ErrorNoReturn( "the element ", x, " must lie in the base domain ", R );
     fi;
     return Int( x );
   end );
@@ -182,10 +183,146 @@ InstallMethod( \<, [ "IsPackedVectorRep", "IsPackedVectorRep" ], PACKMAT_LT );
 
 #############################################################################
 ##
-##  Arithmetic and similar operations
+##  Sums, differences and scalar multiples
 ##
-##  There are no kernel functions for arithmetic on packed objects yet. The
-##  methods in this section convert their arguments to 'IsGenericMatrixRep'
+##  The kernel functions check that the operands have the same base domain and
+##  the same dimensions. The type of the result is an argument, since the types
+##  of the operands may contain properties such as 'IsDiagonalMatrix'. If no
+##  operand is mutable, the result becomes immutable.
+##
+InstallMethod( \+, [ "IsPackedMatrixRep", "IsPackedMatrixRep" ],
+  { M, N } -> PACKMAT_SUM( M, N, PackedTypes( BaseDomain( M ) ).matrix ) );
+InstallMethod( \+, [ "IsPackedVectorRep", "IsPackedVectorRep" ],
+  { v, w } -> PACKMAT_SUM( v, w, PackedTypes( BaseDomain( v ) ).vector ) );
+InstallMethod( \-, [ "IsPackedMatrixRep", "IsPackedMatrixRep" ],
+  { M, N } -> PACKMAT_DIFF( M, N, PackedTypes( BaseDomain( M ) ).matrix ) );
+InstallMethod( \-, [ "IsPackedVectorRep", "IsPackedVectorRep" ],
+  { v, w } -> PACKMAT_DIFF( v, w, PackedTypes( BaseDomain( v ) ).vector ) );
+
+# The default methods for '-M' and '-v' call this operation.
+Perform( [ IsPackedMatrixRep, IsPackedVectorRep ], function( filt )
+    InstallMethod( AdditiveInverseMutable, [ filt ], function( obj )
+        obj := ShallowCopy( obj );
+        PACKMAT_MULT_SCALAR( obj, -1 );
+        return obj;
+      end );
+  end );
+
+BindGlobal( "PACKMAT_InverseOfScalar", function( s )
+    s := Inverse( s );
+    if s = fail then
+      ErrorNoReturn( "the scalar must be invertible" );
+    fi;
+    return s;
+  end );
+
+# A scalar is a rational number or an element of the base domain. The filter
+# 'IsScalar' does not fit here, since matrices are in it, too.
+Perform( [ IsRat, IsFFE, IsZmodnZObj ], function( filt )
+    InstallMethod( \*, [ IsPackedMatrixRep, filt ],
+      { M, s } -> PACKMAT_PROD_SCALAR( M, s,
+                      PackedTypes( BaseDomain( M ) ).matrix ) );
+    InstallMethod( \*, [ IsPackedVectorRep, filt ],
+      { v, s } -> PACKMAT_PROD_SCALAR( v, s,
+                      PackedTypes( BaseDomain( v ) ).vector ) );
+    InstallMethod( \*, [ filt, IsPackedMatrixRep ], { s, M } -> M * s );
+    InstallMethod( \*, [ filt, IsPackedVectorRep ], { s, v } -> v * s );
+    InstallMethod( \/, [ IsPackedMatrixRep, filt ],
+      { M, s } -> M * PACKMAT_InverseOfScalar( s ) );
+    InstallMethod( \/, [ IsPackedVectorRep, filt ],
+      { v, s } -> v * PACKMAT_InverseOfScalar( s ) );
+  end );
+
+
+#############################################################################
+##
+##  Changing a matrix or a vector in place
+##
+##  The base domains are commutative, so multiplying from the left and from
+##  the right is the same.
+##
+InstallMethod( AddMatrix,
+  [ "IsPackedMatrixRep and IsMutable", "IsPackedMatrixRep" ],
+  function( M, N ) PACKMAT_ADD_MULTIPLE( M, N, 1 ); end );
+InstallMethod( AddMatrix,
+  [ "IsPackedMatrixRep and IsMutable", "IsPackedMatrixRep", "IsScalar" ],
+  PACKMAT_ADD_MULTIPLE );
+InstallMethod( AddVector,
+  [ "IsPackedVectorRep and IsMutable", "IsPackedVectorRep" ],
+  function( v, w ) PACKMAT_ADD_MULTIPLE( v, w, 1 ); end );
+InstallMethod( AddVector,
+  [ "IsPackedVectorRep and IsMutable", "IsPackedVectorRep", "IsObject" ],
+  PACKMAT_ADD_MULTIPLE );
+InstallMethod( AddVector,
+  [ "IsPackedVectorRep and IsMutable", "IsObject", "IsPackedVectorRep" ],
+  function( v, s, w ) PACKMAT_ADD_MULTIPLE( v, w, s ); end );
+InstallMethod( AddVector,
+  [ "IsPackedVectorRep and IsMutable", "IsPackedVectorRep", "IsObject",
+    "IsPosInt", "IsPosInt" ],
+  PACKMAT_ADD_MULTIPLE_RANGE );
+InstallMethod( AddVector,
+  [ "IsPackedVectorRep and IsMutable", "IsObject", "IsPackedVectorRep",
+    "IsPosInt", "IsPosInt" ],
+  function( v, s, w, from, to )
+    PACKMAT_ADD_MULTIPLE_RANGE( v, w, s, from, to );
+  end );
+
+InstallMethod( SwapMatrixRows,
+  [ "IsPackedMatrixRep and IsMutable", "IsInt", "IsInt" ],
+  PACKMAT_SWAP_ROWS );
+
+InstallMethod( MultMatrixLeft,
+  [ "IsPackedMatrixRep and IsMutable", "IsScalar" ], PACKMAT_MULT_SCALAR );
+InstallMethod( MultMatrixRight,
+  [ "IsPackedMatrixRep and IsMutable", "IsScalar" ], PACKMAT_MULT_SCALAR );
+InstallMethod( MultVectorLeft,
+  [ "IsPackedVectorRep and IsMutable", "IsObject" ], PACKMAT_MULT_SCALAR );
+InstallMethod( MultVectorRight,
+  [ "IsPackedVectorRep and IsMutable", "IsObject" ], PACKMAT_MULT_SCALAR );
+InstallMethod( MultVectorLeft,
+  [ "IsPackedVectorRep and IsMutable", "IsObject", "IsInt", "IsInt" ],
+  PACKMAT_MULT_SCALAR_RANGE );
+InstallMethod( MultVectorRight,
+  [ "IsPackedVectorRep and IsMutable", "IsObject", "IsInt", "IsInt" ],
+  PACKMAT_MULT_SCALAR_RANGE );
+InstallMethod( MultMatrixRowLeft,
+  [ "IsPackedMatrixRep and IsMutable", "IsInt", "IsObject" ],
+  PACKMAT_MULT_ROW );
+InstallMethod( MultMatrixRowRight,
+  [ "IsPackedMatrixRep and IsMutable", "IsInt", "IsObject" ],
+  PACKMAT_MULT_ROW );
+InstallMethod( AddMatrixRowsLeft,
+  [ "IsPackedMatrixRep and IsMutable", "IsInt", "IsInt", "IsObject" ],
+  PACKMAT_ADD_ROWS );
+InstallMethod( AddMatrixRowsRight,
+  [ "IsPackedMatrixRep and IsMutable", "IsInt", "IsInt", "IsObject" ],
+  PACKMAT_ADD_ROWS );
+
+
+#############################################################################
+##
+##  Positions of non-zero entries
+##
+# 'PositionNonZeroInRow( M, row )' calls 'PositionNonZeroInRow( M, row, 0 )'.
+InstallMethod( PositionNonZeroInRow,
+  [ "IsPackedMatrixRep", "IsPosInt", "IsInt" ], PACKMAT_POS_NONZERO_IN_ROW );
+
+InstallMethod( PositionNonZero, [ "IsPackedVectorRep" ],
+  v -> PACKMAT_POS_NONZERO( v, 0 ) );
+# 'InstallMethod' would reject this, since 'PositionNonZero' with two arguments
+# is declared only for lists and not for vector objects.
+InstallOtherMethod( PositionNonZero, [ "IsPackedVectorRep", "IsInt" ],
+  PACKMAT_POS_NONZERO );
+InstallMethod( PositionLastNonZero, [ "IsPackedVectorRep" ],
+  PACKMAT_POS_LAST_NONZERO );
+
+
+#############################################################################
+##
+##  Products, inverses and similar operations
+##
+##  There are no kernel functions for these operations on packed objects yet.
+##  The methods in this section convert their arguments to 'IsGenericMatrixRep'
 ##  and 'IsPlistVectorRep', compute there, and convert the result back. This
 ##  is slow, but makes the operations available with little code. The calls of
 ##  'PACKMAT_InstallViaGeneric' are to be replaced by fast methods over time.
@@ -193,8 +330,7 @@ InstallMethod( \<, [ "IsPackedVectorRep", "IsPackedVectorRep" ], PACKMAT_LT );
 ##  The default methods in lib/matobj.gi would not be enough: there are none
 ##  for M * N and for transposing, and the others do not check sizes and base
 ##  domains, fail for matrices without rows or for singular matrices, or
-##  change the representation. (The methods here do not check the lengths in
-##  v + w either.)
+##  change the representation.
 ##
 # Convert a matrix to the representation filtM, a vector to filtV.
 BindGlobal( "PACKMAT_Convert", function( filtM, filtV, obj )
@@ -213,9 +349,7 @@ BindGlobal( "PACKMAT_Convert", function( filtM, filtV, obj )
   end );
 
 BindGlobal( "PACKMAT_InstallViaGeneric", function( op, filters... )
-    # 'InstallMethod' would reject 'PositionNonZero' with two arguments, as
-    # that is declared only for lists and not for vector objects.
-    InstallOtherMethod( op, filters, function( args... )
+    InstallMethod( op, filters, function( args... )
       args := List( args,
           x -> PACKMAT_Convert( IsGenericMatrixRep, IsPlistVectorRep, x ) );
       return PACKMAT_Convert( IsPackedMatrixRep, IsPackedVectorRep,
@@ -223,18 +357,12 @@ BindGlobal( "PACKMAT_InstallViaGeneric", function( op, filters... )
     end );
   end );
 
-PACKMAT_InstallViaGeneric( \+, IsPackedMatrixRep, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( \*, IsPackedMatrixRep, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( \*, IsPackedMatrixRep, IsPackedVectorRep );
 PACKMAT_InstallViaGeneric( \*, IsPackedVectorRep, IsPackedMatrixRep );
-PACKMAT_InstallViaGeneric( AdditiveInverseMutable, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( InverseMutable, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( TransposedMatMutable, IsPackedMatrixRep );
 PACKMAT_InstallViaGeneric( ExtractSubMatrix, IsPackedMatrixRep, IsList, IsList );
-PACKMAT_InstallViaGeneric( \+, IsPackedVectorRep, IsPackedVectorRep );
-PACKMAT_InstallViaGeneric( \-, IsPackedVectorRep, IsPackedVectorRep );
-PACKMAT_InstallViaGeneric( PositionNonZero, IsPackedVectorRep );
-PACKMAT_InstallViaGeneric( PositionNonZero, IsPackedVectorRep, IsInt );
 PACKMAT_InstallViaGeneric( ChangedBaseDomain, IsPackedMatrixRep, IsSemiring );
 PACKMAT_InstallViaGeneric( ChangedBaseDomain, IsPackedVectorRep, IsSemiring );
 

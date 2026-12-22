@@ -1,11 +1,11 @@
 #@local rings, shapes, randomRow, randomMat, check, R, M, N, v
-#@local TestEntries, TestOrder, TestArithmetic
+#@local TestEntries, TestOrder, TestArithmetic, TestLinear, ops, indexOps, run, w
 gap> START_TEST( "matobjpacked.tst" );
 
 #
 gap> rings := [ GF(2), GF(3), GF(251), GF(257), GF(65521), GF(65537),
 >      GF(4294967291), Integers mod 5, Integers mod 6, Integers mod 256,
->      Integers mod 257, Integers mod 2^32 ];;
+>      Integers mod 257, Integers mod 65536, Integers mod 2^32 ];;
 gap> shapes := Cartesian( [ 0 .. 3 ], [ 0 .. 3 ] );;
 
 # many entries are 0, 1 or -1, so that equal beginnings are common
@@ -76,6 +76,121 @@ gap> TestOrder := function( R )
 gap> Perform( rings, TestOrder );
 
 #
+# Sums, scalar multiples and row operations, compared with the results in
+# IsGenericMatrixRep and IsPlistVectorRep
+#
+gap> ops := [
+>      [ "M + N", { M, N, v, w, s } -> M + N ],
+>      [ "M - N", { M, N, v, w, s } -> M - N ],
+>      [ "M + M", { M, N, v, w, s } -> M + M ],
+>      [ "M - M", { M, N, v, w, s } -> M - M ],
+>      [ "-M", { M, N, v, w, s } -> -M ],
+>      [ "s * M", { M, N, v, w, s } -> s * M ],
+>      [ "M * s", { M, N, v, w, s } -> M * s ],
+>      [ "M / -1", { M, N, v, w, s } -> M / -1 ],
+>      [ "v + w", { M, N, v, w, s } -> v + w ],
+>      [ "v - w", { M, N, v, w, s } -> v - w ],
+>      [ "-v", { M, N, v, w, s } -> -v ],
+>      [ "s * v", { M, N, v, w, s } -> s * v ],
+>      [ "v * s", { M, N, v, w, s } -> v * s ],
+>      [ "v / -1", { M, N, v, w, s } -> v / -1 ],
+>      [ "AddMatrix(M,N)",
+>        function( M, N, v, w, s ) AddMatrix( M, N ); end ],
+>      [ "AddMatrix(M,N,s)",
+>        function( M, N, v, w, s ) AddMatrix( M, N, s ); end ],
+>      [ "AddMatrix(M,M,s)",
+>        function( M, N, v, w, s ) AddMatrix( M, M, s ); end ],
+>      [ "MultMatrixLeft",
+>        function( M, N, v, w, s ) MultMatrixLeft( M, s ); end ],
+>      [ "MultMatrixRight",
+>        function( M, N, v, w, s ) MultMatrixRight( M, s ); end ],
+>      [ "AddVector(v,w)",
+>        function( M, N, v, w, s ) AddVector( v, w ); end ],
+>      [ "AddVector(v,w,s)",
+>        function( M, N, v, w, s ) AddVector( v, w, s ); end ],
+>      [ "AddVector(v,s,w)",
+>        function( M, N, v, w, s ) AddVector( v, s, w ); end ],
+>      [ "AddVector(v,v,s)",
+>        function( M, N, v, w, s ) AddVector( v, v, s ); end ],
+>      [ "MultVectorLeft",
+>        function( M, N, v, w, s ) MultVectorLeft( v, s ); end ],
+>      [ "MultVectorRight",
+>        function( M, N, v, w, s ) MultVectorRight( v, s ); end ],
+>      [ "PositionNonZero", { M, N, v, w, s } -> PositionNonZero( v ) ],
+>      [ "PositionLastNonZero",
+>        { M, N, v, w, s } -> PositionLastNonZero( v ) ],
+>    ];;
+
+# rows i and j of M; positions k and l in v or in a row
+gap> indexOps := [
+>      [ "SwapMatrixRows",
+>        function( M, v, w, s, i, j, k, l ) SwapMatrixRows( M, i, j ); end ],
+>      [ "MultMatrixRowLeft",
+>        function( M, v, w, s, i, j, k, l ) MultMatrixRowLeft( M, i, s ); end ],
+>      [ "MultMatrixRowRight",
+>        function( M, v, w, s, i, j, k, l ) MultMatrixRowRight( M, i, s ); end ],
+>      [ "AddMatrixRowsLeft",
+>        function( M, v, w, s, i, j, k, l ) AddMatrixRowsLeft( M, i, j, s ); end ],
+>      [ "AddMatrixRowsRight",
+>        function( M, v, w, s, i, j, k, l ) AddMatrixRowsRight( M, i, j, s ); end ],
+>      [ "PositionNonZeroInRow",
+>        { M, v, w, s, i, j, k, l } -> PositionNonZeroInRow( M, i ) ],
+>      [ "PositionNonZeroInRow(M,i,k)",
+>        { M, v, w, s, i, j, k, l } -> PositionNonZeroInRow( M, i, k ) ],
+>      [ "PositionNonZero",
+>        { M, v, w, s, i, j, k, l } -> PositionNonZero( v, k ) ],
+>      [ "AddVector(v,w,s,k,l)",
+>        function( M, v, w, s, i, j, k, l ) AddVector( v, w, s, k, l ); end ],
+>      [ "AddVector(v,s,w,k,l)",
+>        function( M, v, w, s, i, j, k, l ) AddVector( v, s, w, k, l ); end ],
+>      [ "MultVectorLeft",
+>        function( M, v, w, s, i, j, k, l ) MultVectorLeft( v, s, k, l ); end ],
+>      [ "MultVectorRight",
+>        function( M, v, w, s, i, j, k, l ) MultVectorRight( v, s, k, l ); end ],
+>    ];;
+
+# Return the result of an operation, if any, and its arguments afterwards
+gap> run := function( op, args )
+>      args := List( args, function( x )
+>          if IsMatrixObj( x ) or IsVectorObj( x ) then x := ShallowCopy( x ); fi;
+>          return x;
+>        end );
+>      return List( Concatenation( CallFuncListWrap( op, args ), args ), function( x )
+>          if IsMatrixObj( x ) or IsVectorObj( x ) then x := Unpack( x ); fi;
+>          return x;
+>        end );
+>    end;;
+gap> TestLinear := function( R )
+>      local scalars, d, entries, mats, vecs, A, B, a, b, args, op;
+>      scalars := [ 0, 1, -1, 10^20, -7^30, -One( R ), Random( R ), Random( R ) ];
+>      for d in [ [ 1, 0 ], [ 1, 1 ], [ 2, 3 ], [ 7, 2 ], [ 3, 70 ] ] do
+>        for entries in [ [ Random( R ), Random( R ), One( R ) ], [ -One( R ) ],
+>                         [ Zero( R ), Zero( R ), Zero( R ), One( R ) ] ] do
+>          mats := List( [ 1, 2 ], i -> List( [ 1 .. d[1] ],
+>                      i -> List( [ 1 .. d[2] ], j -> Random( entries ) ) ) );
+>          vecs := List( [ 1, 2 ], i -> List( [ 1 .. d[2] ], j -> Random( entries ) ) );
+>          args := List( [ [ IsPackedMatrixRep, IsPackedVectorRep ],
+>                          [ IsGenericMatrixRep, IsPlistVectorRep ] ], f ->
+>              Concatenation( List( mats, L -> NewMatrix( f[1], R, d[2], L ) ),
+>                             List( vecs, l -> NewVector( f[2], R, l ) ) ) );
+>          for op in ops do
+>            a := Random( scalars );
+>            check( run( op[2], Concatenation( args[1], [ a ] ) )
+>                 = run( op[2], Concatenation( args[2], [ a ] ) ), op[1], R );
+>          od;
+>          for op in indexOps do
+>            if d[2] = 0 then break; fi;
+>            b := Concatenation( [ Random( scalars ) ],
+>                   List( [ d[1], d[1], d[2], d[2] ], n -> Random( [ 1 .. n ] ) ) );
+>            check( run( op[2], Concatenation( args[1]{ [ 1, 3, 4 ] }, b ) )
+>                 = run( op[2], Concatenation( args[2]{ [ 1, 3, 4 ] }, b ) ), op[1], R );
+>          od;
+>        od;
+>      od;
+>    end;;
+gap> Perform( rings, TestLinear );
+
+#
 # Arithmetic, compared with the definitions on plain lists
 #
 gap> TestArithmetic := function( R )
@@ -122,18 +237,92 @@ gap> Perform( rings, TestArithmetic );
 # operands that do not fit together
 gap> M := Matrix( IsPackedMatrixRep, GF(7), [ [ 1, 2 ], [ 3, 4 ] ] * Z(7)^0 );
 <2x2 packed matrix over GF(7)>
-gap> M + ZeroMatrix( 3, 3, M );
-Error, <a> and <b> are not compatible
+gap> N := ZeroMatrix( IsPackedMatrixRep, Integers mod 7, 2, 2 );;
+gap> v := ZeroVector( 2, M );;  w := ZeroVector( 2, N );;
+gap> M + ZeroMatrix( 3, 2, M );
+Error, the operands must have the same dimensions
+gap> M - ZeroMatrix( 2, 3, M );
+Error, the operands must have the same dimensions
+gap> AddMatrix( M, ZeroMatrix( 1, 4, M ) );
+Error, the operands must have the same dimensions
+gap> v + ZeroVector( 3, v );
+Error, the operands must have the same dimensions
+gap> v - ZeroVector( 0, v );
+Error, the operands must have the same dimensions
+gap> AddVector( v, ZeroVector( 3, v ) );
+Error, the operands must have the same dimensions
+gap> AddVector( v, ZeroVector( 3, v ), 1, 1, 2 );
+Error, the operands must have the same dimensions
+gap> M + N;
+Error, the operands must have the same base domain
+gap> M - N;
+Error, the operands must have the same base domain
+gap> AddMatrix( M, N, 1 );
+Error, the operands must have the same base domain
+gap> v + w;
+Error, the operands must have the same base domain
+gap> v - w;
+Error, the operands must have the same base domain
+gap> AddVector( v, 1, w );
+Error, the operands must have the same base domain
 gap> M * ZeroVector( 3, M );
 Error, <M> and <v> are not compatible
 gap> ZeroVector( 3, M ) * M;
 Error, <v> and <M> are not compatible
-gap> ZeroVector( 2, M ) + ZeroVector( IsPackedVectorRep, Integers mod 7, 2 );
-Error, <a> and <b> are not compatible
-gap> ZeroVector( 2, M ) - ZeroVector( IsPackedVectorRep, Integers mod 7, 2 );
-Error, <a> and <b> are not compatible
 
-# other operations computed in another representation
+# scalars: rational numbers, and elements written over a larger field
+gap> ForAll( [ 1/3, 5, -2 - 7 * 10^20, Z(49)^40, Z(7,9)^(5*(7^9-1)/6) ],
+>            s -> M * s = M * Z(7)^5 and s * M = M * Z(7)^5 and M / s = M * Z(7) );
+true
+gap> M * Z(49);
+Error, the element Z(7^2) must lie in the base domain GF(7)
+gap> M * Z(11);
+Error, the element Z(11) must lie in the base domain GF(7)
+gap> M * (1/7);
+Error, ModRat: for <r>/<s> mod <n>, <s>/gcd(<r>,<s>) and <n> must be coprime
+gap> M * E(3);
+Error, no method found! For debugging hints type ?Recovery from NoMethodFound
+Error, no 1st choice method found for `*' on 2 arguments
+gap> M / 0;
+Error, the scalar must be invertible
+gap> M / Z(49);
+Error, the element Z(7^2)^47 must lie in the base domain GF(7)
+gap> ZeroVector( IsPackedVectorRep, Integers mod 6, 1 ) / ZmodnZObj( 2, 6 );
+Error, the scalar must be invertible
+gap> AddMatrix( M, M, 1/7 );
+Error, ModRat: for <r>/<s> mod <n>, <s>/gcd(<r>,<s>) and <n> must be coprime
+gap> AddMatrixRows( M, 1, 2, fail );
+Error, the element fail must lie in the base domain GF(7)
+gap> MultVector( v, M );
+Error, the element NewMatrix( IsPackedMatrixRep, GF(7), 2, [ [ Z(7)^0, Z(7)^2 \
+], [ Z(7), Z(7)^4 ] ] ) must lie in the base domain GF(7)
+gap> AddVector( v, Z(49), v );
+Error, the element Z(7^2) must lie in the base domain GF(7)
+
+# row numbers and ranges
+gap> SwapMatrixRows( M, 1, 3 );
+Error, <row2> must be an integer in [1..2]
+gap> SwapMatrixRows( M, 0, 1 );
+Error, <row1> must be an integer in [1..2]
+gap> MultMatrixRow( M, -1, 2 );
+Error, <row> must be an integer in [1..2]
+gap> AddMatrixRows( M, 3, 1, 2 );
+Error, <row1> must be an integer in [1..2]
+gap> AddMatrixRows( M, 1, 2^70, 2 );
+Error, <row2> must be an integer in [1..2]
+gap> PositionNonZeroInRow( M, 3 );
+Error, <row> must be an integer in [1..2]
+gap> AddVector( v, v, 2, 1, 3 );
+Error, <to> must be an integer in [1..2]
+gap> MultVector( v, 2, 0, 1 );
+Error, <from> must be an integer in [1..2]
+gap> MultVector( v, 2, 5, 4 );  AddVector( v, v, 1, 2^70, 1 );  # empty range
+gap> List( [ -2^70, -1, 0, 1, 2, 3, 2^70 ], i -> PositionNonZeroInRow( M, 2, i ) );
+[ 1, 1, 1, 2, 3, 3, 3 ]
+gap> Unpack( M ) = [ [ 1, 2 ], [ 3, 4 ] ] * Z(7)^0;  # nothing has changed
+true
+
+# other operations
 gap> Unpack( M * Z(7) ) = Unpack( M ) * Z(7) and Z(7) * M = M * Z(7);
 true
 gap> ExtractSubMatrix( M, [], [ 1, 2 ] );
@@ -141,6 +330,17 @@ gap> ExtractSubMatrix( M, [], [ 1, 2 ] );
 gap> v := Vector( IsPackedVectorRep, GF(7), [ 0, 0, 3 ] * Z(7)^0 );;
 gap> [ PositionNonZero( v ), PositionNonZero( v, 3 ), PositionNonZero( ZeroVector( 0, v ) ) ];
 [ 3, 4, 1 ]
+gap> PositionNonZero( v, 5 ) = PositionNonZero( Unpack( v ), 5 );
+true
+gap> PositionNonZero( v, -1 );
+Error, PACKMAT_POS_NONZERO: <from> must be a non-negative small integer (not t\
+he integer -1)
+
+# matrices without rows
+gap> N := ZeroMatrix( 0, 3, M );;
+gap> AddMatrix( N, N );  AddMatrix( N, N, 2 );  MultMatrix( N, 2 );
+gap> ForAll( [ N + N, N - N, -N, 2 * N, N / 2 ], x -> x = N );
+true
 
 # 1, 2 or 4 bytes per entry
 gap> List( [ 251, 256, 257, 65521, 65536, 65537, 2^32 ], n -> MemoryUsage(
@@ -198,12 +398,12 @@ Z(7)
 gap> M[1,2] := Z(7,9)^((7^9-1)/6);; M[1,2];
 Z(7)
 gap> M[1,1] := Z(49);
-Error, the entry Z(7^2) must lie in the base domain GF(7)
+Error, the element Z(7^2) must lie in the base domain GF(7)
 gap> Matrix( IsPackedMatrixRep, GF(7), [ [ 1 ] ] );
-Error, the entry 1 must lie in the base domain GF(7)
+Error, the element 1 must lie in the base domain GF(7)
 gap> v[1] := ZmodnZObj( 1, 4 );
-Error, the entry ZmodnZObj( 1, 4 ) must lie in the base domain (Integers mod 
-6)
+Error, the element ZmodnZObj( 1, 
+4 ) must lie in the base domain (Integers mod 6)
 gap> v[1] := Objectify( TypeObj( ZmodnZObj( 1, 6 ) ), [] );
 Error, PosObj Element: <PosObj>![1] must have an assigned value
 gap> M[3,1];
@@ -243,6 +443,17 @@ gap> PACKMAT_ELM_MAT( v, 1, 1 );
 Error, PACKMAT_ELM_MAT: <mat> must be a packed matrix (not a data object)
 gap> PACKMAT_ELM_VEC( M, 1 );
 Error, PACKMAT_ELM_VEC: <vec> must be a packed vector (not a data object)
+gap> PACKMAT_SUM( M, 1, TypeObj( M ) );
+Error, PACKMAT_SUM: <obj> must be a packed matrix or vector (not the integer 1\
+)
+gap> PACKMAT_MULT_SCALAR( [], 1 );
+Error, PACKMAT_MULT_SCALAR: <obj> must be a packed matrix or vector (not an em\
+pty plain list)
+gap> PACKMAT_SWAP_ROWS( v, 1, 1 );
+Error, PACKMAT_SWAP_ROWS: <mat> must be a packed matrix (not a data object)
+gap> PACKMAT_POS_NONZERO_IN_ROW( M, 1, "a" );
+Error, PACKMAT_POS_NONZERO_IN_ROW: <from> must be an integer (not a list (stri\
+ng))
 gap> PACKMAT_EQ( M, [] );
 Error, PACKMAT_EQ: <obj> must be a packed matrix or vector (not an empty plain\
  list)
@@ -261,6 +472,13 @@ gap> HasIsDiagonalMatrix( M ) or HasIsDiagonalMatrix( ShallowCopy( N ) );
 false
 gap> List( [ N + N, N + M, N * N, ShallowCopy( Immutable( v ) ) ], IsMutable );
 [ false, true, false, true ]
+gap> List( [ M - N, N - M, N - N, M * 2, 2 * N, N / 2, -N, -M ], IsMutable );
+[ true, true, false, true, false, false, false, true ]
+gap> w := Immutable( v );;
+gap> List( [ v + w, w - w, w * 2, v / 5, -w, AdditiveInverseMutable( w ) ], IsMutable );
+[ true, false, false, true, false, true ]
+gap> ForAny( [ N + N, N - N, -N, 2 * N, N / 2 ], HasIsDiagonalMatrix );
+false
 gap> N[1,1] := Z(5);
 Error, Matrix Assignment: <mat> must be a mutable matrix (not a data object)
 gap> MakeImmutable( v )[1] := ZmodnZObj( 1, 6 );
