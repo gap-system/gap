@@ -435,9 +435,6 @@ def in_release(
     if patchlevel != 0:
         return has_label(pr, done)
 
-    # listed in the notes of an X.(Y-1).Z release already
-    if has_label(pr, f"backport-to-{major}.{minor - 1}-DONE"):
-        return False
     return branched is None or merge_commit(pr) in branched or has_label(pr, done)
 
 
@@ -655,14 +652,17 @@ def add_notes(section: str, notes: str) -> str:
 
 
 def listed_earlier(content: str, version: str) -> Set[int]:
-    """Returns the numbers of the PRs listed in the sections of the CHANGES.md
-    `content` for releases before `version`."""
+    """Returns the numbers of the PRs which the CHANGES.md `content` lists for
+    releases leading up to `version`: all earlier ones for X.Y.0, but only
+    those of the X.Y series for X.Y.Z, as a fix can be backported to several
+    stable branches."""
 
     key = parse_version(version)
+    first = (0, 0, 0) if key[2] == 0 else (key[0], key[1], 0)
     headings = list(RELEASE_HEADING.finditer(content))
     numbers: Set[int] = set()
     for i, m in enumerate(headings):
-        if heading_version(m) >= key:
+        if not first <= heading_version(m) < key:
             continue
         end = headings[i + 1].start() if i + 1 < len(headings) else len(content)
         numbers |= {int(n) for n in PR_LINK.findall(content, m.end(), end)}
@@ -779,8 +779,9 @@ def report_unsorted_prs(
     if pending:
         major, minor, _ = parse_version(version)
         warning(
-            f"{len(pending)} PRs labelled backport-to-{major}.{minor} are not "
-            "part of this release, as they have not been backported yet:"
+            f"{len(pending)} PRs still labelled backport-to-{major}.{minor} are "
+            "not listed; if backported already, "
+            f"relabel them to backport-to-{major}.{minor}-DONE:"
         )
         for pr in pending:
             print(pr_to_line(pr), file=sys.stderr)
@@ -817,8 +818,7 @@ def main(new_version: str) -> None:
     print("Base tag is", basetag)
     earlier = tag_contents(basetag)
 
-    # PRs backported to an earlier stable branch, even those whose
-    # backport-to-X.Y-DONE label has since been deleted
+    # PRs released already, for X.Y.0 in an X.(Y-1).Z release
     changes_md = os.path.join(repo_root(), "CHANGES.md")
     with open(changes_md, "r", encoding="utf-8") as f:
         listed = listed_earlier(f.read(), new_version)
