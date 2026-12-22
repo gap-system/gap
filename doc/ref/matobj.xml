@@ -101,9 +101,14 @@ The following rules hold.
 </Item>
 <Item>
   <E>Arithmetic needs matching operands.</E>
-  Sums and products of matrix objects and vector objects need the same
-  representation and equal base domains,
-  otherwise they raise an error.
+  Sums and products of matrix objects need the same representation and
+  equal base domains, and likewise sums of vector objects.
+  The products <C>v * M</C> and <C>M * v</C> of a vector object <C>v</C>
+  and a matrix object <C>M</C> need equal base domains,
+  and the representation of <C>v</C> must be the
+  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
+  of <C>M</C>.
+  Otherwise an error is raised.
   Converting is one call:
   for a matrix object <C>A</C> over GF(2) and a matrix object <C>B</C>
   over GF(4), <C>Matrix( A, B )</C> is <C>A</C> over GF(4) in the
@@ -825,6 +830,9 @@ All elements of a group <C>G</C> of matrix objects have the same
 and equal <Ref Attr="BaseDomain" Label="for a matrix object"/> values;
 &GAP; signals an error if one tries to create a group from generators
 that violate this, see <Ref Func="CheckMatrixGroupGenerators"/>.
+Likewise, <C>M in G</C> raises an error if the matrix <C>M</C> is of
+another kind than the elements of <C>G</C>,
+or has another representation or base domain.
 For a matrix <C>M</C> of either kind,
 <C>Matrix( M, Representative( G ) )</C> is a matrix object
 that can be multiplied with the elements of <C>G</C>.

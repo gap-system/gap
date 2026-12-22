@@ -81,16 +81,19 @@ want to separate the two kinds, and what follows from that.
    lists in which such matrices are mixed. For list matrices nothing
    changes: only their entries are compared.
 6. **Arithmetic needs matching operands.** Sums and products of matrix
-   objects and vector objects are only defined if the operands have the
-   same representation and equal base domains. Otherwise an error is
-   raised, and the user has to convert one of the operands first. Suppose
-   `A` is a matrix over GF(2), and `B` is a matrix over GF(4). Then
-   `Matrix( A, B )` turns `A` into a matrix over GF(4), in the
-   representation of `B`. Conversely, `Matrix( B, A )` turns `B` into a
-   matrix over GF(2), and raises an error if this is not possible because
-   some entry of `B` does not lie in GF(2). We can still relax this rule
-   later, for example by allowing products of matrices over GF(2) and
-   GF(4). Making a relaxed rule stricter later would break code.
+   objects are only defined if the operands have the same representation
+   and equal base domains, and likewise sums of vector objects. A vector
+   object `v` can be multiplied with a matrix object `M` if the
+   representation of `v` is `CompatibleVectorFilter( M )`, and both have
+   equal base domains. Otherwise an error is raised, and the user has to
+   convert one of the operands first. Suppose `A` is a matrix over GF(2),
+   and `B` is a matrix over GF(4). Then `Matrix( A, B )` turns `A` into a
+   matrix over GF(4), in the representation of `B`. Conversely,
+   `Matrix( B, A )` turns `B` into a matrix over GF(2), and raises an
+   error if this is not possible because some entry of `B` does not lie
+   in GF(2). We can still relax this rule later, for example by allowing
+   products of matrices over GF(2) and GF(4). Making a relaxed rule
+   stricter later would break code.
 7. **New objects are built from an example object.** `Matrix( list, M )`,
    `ZeroMatrix( m, n, M )`, `Vector( list, M )`, `ZeroVector( n, M )` and
    `RowOfMatrix( M, i )` return objects that fit the matrix `M`. This way,
@@ -123,6 +126,14 @@ want to separate the two kinds, and what follows from that.
    copy of a row, row and column operations such as `AddMatrixRows`,
    `MultMatrixRow` and `SwapMatrixRows` modify `M` in place, and `M[i,j]`
    gives access to single entries.
+
+   For now, we keep `M[i]` for matrix objects in `IsRowListMatrix`,
+   because existing code uses it. We can deprecate it later, and probably
+   should: as long as `M[i]` works for some matrix objects, it is hard to
+   avoid using it by accident in code that is meant for all of them, at
+   least until the default representation is one that does not support it.
+   Until then, tests with `IsGenericMatrixRep`, which does not support
+   `M[i]`, can find such code.
 
    The copy returned by `RowOfMatrix` is always mutable, also if `M` is
    immutable, and changing it never changes `M`. Code that changes a row
@@ -284,6 +295,19 @@ representation can use the hash function that suits it best.
   error otherwise, so we do not seem to need a new constructor for such
   groups. Functions that add generators to a group, such as
   `ClosureGroup`, must check this as well.
+
+  `M in G` raises an error if the matrix `M` is of another kind than the
+  elements of `G`, or has another representation or base domain. If it
+  returned `true` instead, this would be misleading, because `M = g` and
+  `M * g` raise errors for all elements `g` of `G`. The error message
+  must say what differs, and how to convert `M`. It could look like this:
+
+      Error, <M> is a matrix over GF(2), but the elements of <G> are
+      matrices over GF(2^2); use 'Matrix( <M>, One( <G> ) )' to convert <M>
+
+  As a consequence, testing whether a group of matrix objects over GF(2)
+  is a subgroup of a group of matrix objects over GF(4) raises an error,
+  unless one first converts its generators in this way.
 
   In addition, we propose to add the following for a matrix group `G`:
   - `BaseDomain( G )`, `ConstructingFilter( G )` and
@@ -463,9 +487,6 @@ affected packages at the same time.
 - **What does `ChangedBaseDomain( M, R )` do if the representation of `M`
   does not support `R`?** It could choose another representation, or
   raise an error.
-- **What does `M in G` return if the matrix group `G` has another
-  representation or base domain than `M`?** By the rule for comparisons,
-  it would have to raise an error.
 - **What are good names for the new in-place operations?** The current
   proposals are `SetToZero`, `SetToOne` and `AddMatrixProduct`. The names
   `SetZero` and `SetOne` are not available, because they are the setters
