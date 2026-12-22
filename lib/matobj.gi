@@ -1008,7 +1008,7 @@ InstallMethod( \/,
     "for vector object and scalar",
     [ IsVectorObj, IsScalar ],
     function( v, s )
-    if IsPlistRep( v ) then
+    if IsList( v ) then
       TryNextMethod();
     fi;
     return Vector( Unpack( v ) / s, v );
