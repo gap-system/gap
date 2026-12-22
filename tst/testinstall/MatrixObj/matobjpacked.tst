@@ -328,13 +328,13 @@ true
 gap> ExtractSubMatrix( M, [], [ 1, 2 ] );
 <0x2 packed matrix over GF(7)>
 gap> v := Vector( IsPackedVectorRep, GF(7), [ 0, 0, 3 ] * Z(7)^0 );;
-gap> [ PositionNonZero( v ), PositionNonZero( v, 3 ), PositionNonZero( ZeroVector( 0, v ) ) ];
-[ 3, 4, 1 ]
-gap> PositionNonZero( v, 5 ) = PositionNonZero( Unpack( v ), 5 );
-true
+gap> List( [ 0, 2, 3, 5, 2^70 ], from -> PositionNonZero( v, from ) );
+[ 3, 3, 4, 4, 4 ]
+gap> [ PositionNonZero( ZeroVector( 0, v ) ), PositionNonZero( ZeroVector( 0, v ), 2 ) ];
+[ 1, 1 ]
 gap> PositionNonZero( v, -1 );
-Error, PACKMAT_POS_NONZERO: <from> must be a non-negative small integer (not t\
-he integer -1)
+Error, PACKMAT_POS_NONZERO: <from> must be a non-negative integer (not the int\
+eger -1)
 
 # matrices without rows
 gap> N := ZeroMatrix( 0, 3, M );;

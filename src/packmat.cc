@@ -547,9 +547,9 @@ static void AddMultiple(Obj r, UInt i, Obj a, UInt j, UInt len, UInt4 c)
 }
 
 // The column of the first non-zero entry after column <start>, in the row of
-// a that begins with entry i. Columns are counted from 1. If there is no such
-// entry, the result is start+1 or the number of columns plus 1, whichever is
-// larger.
+// a that begins with entry i, or the number of columns plus 1 if there is
+// none. Columns are counted from 1. <start> must be at most the number of
+// columns.
 template <typename T>
 static UInt ColumnOfNonZero(Obj a, UInt i, UInt start)
 {
@@ -737,48 +737,43 @@ static Obj FuncPACKMAT_ADD_ROWS(Obj self, Obj mat, Obj row1, Obj row2, Obj s)
 *F * * * * * * * * * * * positions of non-zero entries * * * * * * * * * * * *
 */
 
-/****************************************************************************
-**
-*F  FuncPACKMAT_POS_NONZERO( <self>, <vec>, <from> )
-**
-**  The position of the first non-zero entry of <vec> after position <from>.
-**  If there is none, the result is the length of <vec> plus 1, or <from> plus
-**  1 if that is larger, as 'PositionNonZero' returns for lists.
-*/
-static Obj FuncPACKMAT_POS_NONZERO(Obj self, Obj vec, Obj from)
+// The column of the first non-zero entry after column <from>, in the row of a
+// that begins with entry i, or the number of columns plus 1 if there is none.
+// <from> can be any integer; a negative one means 0.
+static Obj PositionNonZero(Obj a, UInt i, Obj from)
 {
-    RequirePackedVec(SELF_NAME, vec);
-    RequireNonnegativeSmallInt(SELF_NAME, from);
-    return ObjInt_UInt(
-        CALL_FOR_ENTRY_TYPE(ColumnOfNonZero, vec, 0, INT_INTOBJ(from)));
-}
-
-/****************************************************************************
-**
-*F  FuncPACKMAT_POS_NONZERO_IN_ROW( <self>, <mat>, <row>, <from> )
-**
-**  The column of the first non-zero entry in row <row> of <mat> after column
-**  <from>, or the number of columns plus 1 if there is none, also for larger
-**  <from> (unlike 'FuncPACKMAT_POS_NONZERO'). A negative <from> means 0, as
-**  in the default method for 'PositionNonZeroInRow'.
-*/
-static Obj
-FuncPACKMAT_POS_NONZERO_IN_ROW(Obj self, Obj mat, Obj row, Obj from)
-{
-    RequirePackedMat(SELF_NAME, mat);
-    RequireInt(SELF_NAME, from);
-    const UInt nc = NrCols(mat);
-    const UInt i = GetIndex(row, "<row>", NrRows(mat));
-
-    UInt start;
+    const UInt nc = NrCols(a);
+    UInt       start;
     if (LT(from, INTOBJ_INT(0)))
         start = 0;
     else if (LT(from, INTOBJ_INT(nc)))
         start = INT_INTOBJ(from);
     else
         start = nc;
-    return INTOBJ_INT(
-        CALL_FOR_ENTRY_TYPE(ColumnOfNonZero, mat, i * nc, start));
+    return ObjInt_UInt(CALL_FOR_ENTRY_TYPE(ColumnOfNonZero, a, i, start));
+}
+
+// The position of the first non-zero entry of <vec> after position <from>, or
+// the length of <vec> plus 1 if there is none
+static Obj FuncPACKMAT_POS_NONZERO(Obj self, Obj vec, Obj from)
+{
+    RequirePackedVec(SELF_NAME, vec);
+    RequireArgumentCondition(SELF_NAME, from,
+                             IS_INT(from) && !LT(from, INTOBJ_INT(0)),
+                             "must be a non-negative integer");
+    return PositionNonZero(vec, 0, from);
+}
+
+// The column of the first non-zero entry in row <row> of <mat> after column
+// <from>, or the number of columns plus 1 if there is none. A negative <from>
+// means 0, as in the default method for 'PositionNonZeroInRow'.
+static Obj
+FuncPACKMAT_POS_NONZERO_IN_ROW(Obj self, Obj mat, Obj row, Obj from)
+{
+    RequirePackedMat(SELF_NAME, mat);
+    RequireInt(SELF_NAME, from);
+    const UInt i = GetIndex(row, "<row>", NrRows(mat));
+    return PositionNonZero(mat, i * NrCols(mat), from);
 }
 
 // The position of the last non-zero entry of <vec>, or 0 if there is none

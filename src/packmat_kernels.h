@@ -134,8 +134,8 @@ AddMultipleOfRun(T * r, const T * a, UInt4 factor, UInt len, UInt8 modulus)
     }
 }
 
-// The smallest i >= start with a[i] != 0; if there is none, the larger one of
-// start and len
+// The smallest i >= start with a[i] != 0, or len if there is none. start must
+// be at most len.
 template <typename T>
 static UInt FirstNonZero(const T * a, UInt start, UInt len)
 {
