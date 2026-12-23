@@ -1,7 +1,7 @@
 #@local a,f,f1,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f2,f20,f21,f22,f23,f24
 #@local f25,f26,f27,f28,f29,f3,f30,f31,f32,f33,f34,f35,f36,f37,f38,f39,f4,f40
 #@local f41,f42,f43,f44,f45,f46,f47,f48,f49,f5,f50,f51,f52,f53,f54,f55,f56
-#@local f57,f58,f59,f6,f60,f61,f7,f8,f9,g,grp,l,p,r,rws,w,x,i
+#@local f57,f58,f59,f6,f60,f61,f7,f8,f9,g,grp,l,p,r,rws,u,w,x,i
 gap> START_TEST("rwspcgrp.tst");
 
 #############################################################################
@@ -818,6 +818,32 @@ gap> Print(ExtRepOfObj( w / l[1] ),"\n");
   2, 35, 30, 36, 1, 37, 1, 38, 4, 39, 4, 40, 4, 41, 2, 42, 30, 43, 1, 44, 1, 
   45, 4, 46, 4, 47, 4, 48, 2, 49, 30, 50, 1, 51, 1, 52, 4, 53, 4, 54, 4, 55, 
   2, 56, 30, 57, 1, 58, 1, 59, 4, 60, 4, 61, 4 ]
+
+#############################################################################
+
+# relative orders too large for 8, 16 and 32 bits: C_{p^2} : C_31 with elements
+# g1^a*g2^b, where <g2> has order p^2, and g2^p = g3, and g2^g1 = g2^u
+gap> p := 2^31-1;;
+gap> u := PowerModInt( 2, p, p^2 );; OrderMod( u, p^2 );
+31
+gap> f := FreeGroup( IsSyllableWordsFamily, 3 );;
+gap> rws := SingleCollector( f, [ 31, p, p ] );
+<<single collector>>
+gap> SetPower( rws, 2, f.3 );
+gap> SetConjugate( rws, 2, 1, f.2^(u mod p) * f.3^QuoInt(u,p) );
+gap> SetConjugate( rws, 3, 1, f.3^(u mod p) );
+gap> grp := GroupByRwsNC(rws);;
+
+# construct elements from exponents
+gap> g := FamilyPcgs(grp);;
+gap> PcElementByExponents( g, [ 30, p-1, p-2 ] );
+f1^30*f2^2147483646*f3^2147483645
+gap> ExponentsOfPcElement( g, last ) = [ 30, p-1, p-2 ];
+true
+gap> PcElementByExponentsNC( g, [ 1, 3 ], [ 5, p-1 ] );
+f1^5*f3^2147483646
+gap> PcElementByExponents( g, [ 0, 0, 0 ] ) = One(grp);
+true
 
 #############################################################################
 gap> STOP_TEST("rwspcgrp.tst");

@@ -145,6 +145,11 @@ function( rws )
     # create the default type for the elements
     fam!.defaultType := NewType( fam, IsPackedElementDefaultRep );
 
+    # store the data needed by `ObjByVector'
+    StrictBindOnce( fam!.defaultType, AWP_PURE_TYPE, fam!.defaultType );
+    StrictBindOnce( fam!.defaultType, AWP_FUN_OBJ_BY_VECTOR, { type, vec } ->
+        ElementByRws( fam, ObjByExponents( fam!.rewritingSystem, vec ) ) );
+
     # store the identity
     SetOne( fam, ElementByRws( fam, ReducedOne(rws) ) );
 
