@@ -187,7 +187,8 @@ BindGlobal( "FindPackageInfosInSubdirectories", function( pkgdir, name )
       files := [];
       subdirs:= DirectoryContents( pkgpath );
       if subdirs = fail then
-        # 'pkgpath' is unreadable
+        Info( InfoWarning, 1,
+              "skipping unreadable package directory ", pkgpath );
         return [];
       fi;
       # Perhaps some subdirectories contain `PackageInfo.g' files.
