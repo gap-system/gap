@@ -1,7 +1,7 @@
 #@local a,f,f1,f10,f11,f12,f13,f14,f15,f16,f17,f18,f19,f2,f20,f21,f22,f23,f24
 #@local f25,f26,f27,f28,f29,f3,f30,f31,f32,f33,f34,f35,f36,f37,f38,f39,f4,f40
 #@local f41,f42,f43,f44,f45,f46,f47,f48,f49,f5,f50,f51,f52,f53,f54,f55,f56
-#@local f57,f58,f59,f6,f60,f61,f7,f8,f9,g,grp,l,p,r,rws,u,w,x,i
+#@local f57,f58,f59,f6,f60,f61,f7,f8,f9,g,grp,l,p,r,rws,u,w,x,i,elm,mul
 gap> START_TEST("rwspcgrp.tst");
 
 #############################################################################
@@ -843,6 +843,20 @@ true
 gap> PcElementByExponentsNC( g, [ 1, 3 ], [ 5, p-1 ] );
 f1^5*f3^2147483646
 gap> PcElementByExponents( g, [ 0, 0, 0 ] ) = One(grp);
+true
+
+# multiply elements with large exponents
+gap> IsConfluent(rws);
+true
+gap> elm := v -> PcElementByExponents( g, [ v[1], v[2] mod p, QuoInt(v[2],p) ] );;
+gap> mul := { v, w } -> [ (v[1]+w[1]) mod 31,
+>                         (v[2]*PowerModInt(u,w[1],p^2)+w[2]) mod p^2 ];;
+gap> l := [ [0,1], [1,0], [5,p-1], [12,3^39], [17,p^2-p], [30,p^2-1] ];;
+gap> ForAll( l, v -> ForAll( l, w -> elm(v)*elm(w) = elm(mul(v,w)) ) );
+true
+gap> ForAll( l, v -> elm(v)^-1*elm(v) = One(grp) );
+true
+gap> List( l, v -> Order(elm(v)) ) = [ p^2, 31, 31, 31, 31, 31 ];
 true
 
 #############################################################################

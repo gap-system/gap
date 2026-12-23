@@ -88,6 +88,7 @@ BindGlobal( "SingleCollector_CollectWord", function( sc, v, w )
             i,          # loop variable
             start,      # last non-trivial entry in <v>
             tmp,        # temporary
+            exp,        # number of copies of <tmp>
             avc;        # g_i .. g_n commutes with g_avc[i]+1 .. g_n
 
     #Print( "#I  using the GAP level single collector\n" );
@@ -151,8 +152,26 @@ BindGlobal( "SingleCollector_CollectWord", function( sc, v, w )
             # if <pw> has reached <lw> get next & reduce globale exponent
             if pw[sp] = lw[sp]  then
 
+                # g_i, ..., g_n commute if <avc>[i] = i.  If this holds for all
+                # generators in <nw>, then collect the remaining copies of <nw>
+                # at once by multiplying the exponents by the number of copies
+                if 1 < ge[sp] and ForAll( [ 1 .. lw[sp] ], j ->
+                        avc[GeneratorSyllable(nw[sp],j)]
+                          = GeneratorSyllable(nw[sp],j) )  then
+                    tmp := nw[sp];
+                    exp := ge[sp]-1;
+                    sp := sp-1;
+                    for i  in [ 1 .. NumberSyllables(tmp) ]  do
+                        sp := sp+1;
+                        nw[sp] := gns[GeneratorSyllable(tmp,i)];
+                        lw[sp] := 1;
+                        pw[sp] := 1;
+                        ew[sp] := exp * ExponentSyllable(tmp,i);
+                        ge[sp] := 1;
+                    od;
+
                 # if the globale exponent is greater one reduce it
-                if 1 < ge[sp]  then
+                elif 1 < ge[sp]  then
                     ge[sp] := ge[sp]-1;
                     pw[sp] := 1;
                     ew[sp] := ExponentSyllable( nw[sp], pw[sp] );
