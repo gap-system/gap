@@ -8,24 +8,24 @@ static Obj  GF_PushOptions;
 static GVar G_PopOptions;
 static Obj  GF_PopOptions;
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_pack;
-static Obj  GF_pack;
+static Obj  GC_pack;
 static GVar G_test__args;
-static Obj  GF_test__args;
+static Obj  GC_test__args;
 static GVar G_Remove;
-static Obj  GF_Remove;
+static Obj  GC_Remove;
 static GVar G_test__visible;
-static Obj  GF_test__visible;
+static Obj  GC_test__visible;
 static GVar G_ValueOption;
-static Obj  GF_ValueOption;
+static Obj  GC_ValueOption;
 static GVar G_test__proc;
-static Obj  GF_test__proc;
+static Obj  GC_test__proc;
 static GVar G_test__outer;
-static Obj  GF_test__outer;
+static Obj  GC_test__outer;
 static GVar G_runtest;
 static GVar G_Display;
-static Obj  GF_Display;
+static Obj  GC_Display;
 
 /* record names used in handlers */
 static RNam R_foo;
@@ -67,11 +67,13 @@ static Obj  HdlrFunc3 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* return pack( Length( x ) : foo := Remove( x ) ); */
- t_2 = GF_pack;
+ t_2 = GC_pack;
+ CHECK_BOUND( t_2, "pack" );
  C_LEN_LIST_FPL( t_3, a_x )
  t_4 = NEW_PREC( 1 );
  t_5 = (Obj)R_foo;
- t_7 = GF_Remove;
+ t_7 = GC_Remove;
+ CHECK_BOUND( t_7, "Remove" );
  if ( TNUM_OBJ( t_7 ) == T_FUNCTION ) {
   t_6 = CALL_1ARGS( t_7, a_x );
  }
@@ -109,8 +111,10 @@ static Obj  HdlrFunc4 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* return pack( ValueOption( "foo" ) : foo := 1 ); */
- t_2 = GF_pack;
- t_4 = GF_ValueOption;
+ t_2 = GC_pack;
+ CHECK_BOUND( t_2, "pack" );
+ t_4 = GC_ValueOption;
+ CHECK_BOUND( t_4, "ValueOption" );
  t_5 = MakeString( "foo" );
  if ( TNUM_OBJ( t_4 ) == T_FUNCTION ) {
   t_3 = CALL_1ARGS( t_4, t_5 );
@@ -154,12 +158,14 @@ static Obj  HdlrFunc5 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( Length( x ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  C_LEN_LIST_FPL( t_2, a_x )
  t_3 = MakeString( "\n" );
  t_4 = NEW_PREC( 1 );
  t_5 = (Obj)R_foo;
- t_7 = GF_Remove;
+ t_7 = GC_Remove;
+ CHECK_BOUND( t_7, "Remove" );
  if ( TNUM_OBJ( t_7 ) == T_FUNCTION ) {
   t_6 = CALL_1ARGS( t_7, a_x );
  }
@@ -201,8 +207,10 @@ static Obj  HdlrFunc6 (
  /* return [ pack( ValueOption( "foo" ) : foo := 2 ), ValueOption( "foo" ) ]; */
  t_1 = NEW_PLIST( T_PLIST, 2 );
  SET_LEN_PLIST( t_1, 2 );
- t_3 = GF_pack;
- t_5 = GF_ValueOption;
+ t_3 = GC_pack;
+ CHECK_BOUND( t_3, "pack" );
+ t_5 = GC_ValueOption;
+ CHECK_BOUND( t_5, "ValueOption" );
  t_6 = MakeString( "foo" );
  if ( TNUM_OBJ( t_5 ) == T_FUNCTION ) {
   t_4 = CALL_1ARGS( t_5, t_6 );
@@ -225,7 +233,8 @@ static Obj  HdlrFunc6 (
  CHECK_FUNC_RESULT( t_2 );
  CALL_0ARGS( GF_PopOptions );
  SET_ELM_PLIST( t_1, 1, t_2 );
- t_3 = GF_ValueOption;
+ t_3 = GC_ValueOption;
+ CHECK_BOUND( t_3, "ValueOption" );
  t_4 = MakeString( "foo" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_1ARGS( t_3, t_4 );
@@ -254,8 +263,10 @@ static Obj  HdlrFunc7 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Display( test_args( [ 1, 2 ] ) ); */
- t_1 = GF_Display;
- t_3 = GF_test__args;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_test__args;
+ CHECK_BOUND( t_3, "test_args" );
  t_4 = NEW_PLIST( T_PLIST, 2 );
  SET_LEN_PLIST( t_4, 2 );
  SET_ELM_PLIST( t_4, 1, INTOBJ_INT(1) );
@@ -275,8 +286,10 @@ static Obj  HdlrFunc7 (
  }
  
  /* Display( test_visible(  ) ); */
- t_1 = GF_Display;
- t_3 = GF_test__visible;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_test__visible;
+ CHECK_BOUND( t_3, "test_visible" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( t_3 );
  }
@@ -292,8 +305,10 @@ static Obj  HdlrFunc7 (
  }
  
  /* Display( ValueOption( "foo" ) ); */
- t_1 = GF_Display;
- t_3 = GF_ValueOption;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_ValueOption;
+ CHECK_BOUND( t_3, "ValueOption" );
  t_4 = MakeString( "foo" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_1ARGS( t_3, t_4 );
@@ -310,7 +325,8 @@ static Obj  HdlrFunc7 (
  }
  
  /* test_proc( [ 1, 2 ] ); */
- t_1 = GF_test__proc;
+ t_1 = GC_test__proc;
+ CHECK_BOUND( t_1, "test_proc" );
  t_2 = NEW_PLIST( T_PLIST, 2 );
  SET_LEN_PLIST( t_2, 2 );
  SET_ELM_PLIST( t_2, 1, INTOBJ_INT(1) );
@@ -323,8 +339,10 @@ static Obj  HdlrFunc7 (
  }
  
  /* Display( test_outer(  : foo := 1 ) ); */
- t_1 = GF_Display;
- t_3 = GF_test__outer;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_test__outer;
+ CHECK_BOUND( t_3, "test_outer" );
  t_4 = NEW_PREC( 1 );
  t_5 = (Obj)R_foo;
  AssPRec( t_4, (UInt)t_5, INTOBJ_INT(1) );
@@ -486,15 +504,15 @@ static Int InitKernel ( StructInitInfo * module )
  /* global variables used in handlers */
  InitFopyGVar( "PushOptions", &GF_PushOptions );
  InitFopyGVar( "PopOptions", &GF_PopOptions );
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "pack", &GF_pack );
- InitFopyGVar( "test_args", &GF_test__args );
- InitFopyGVar( "Remove", &GF_Remove );
- InitFopyGVar( "test_visible", &GF_test__visible );
- InitFopyGVar( "ValueOption", &GF_ValueOption );
- InitFopyGVar( "test_proc", &GF_test__proc );
- InitFopyGVar( "test_outer", &GF_test__outer );
- InitFopyGVar( "Display", &GF_Display );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "pack", &GC_pack );
+ InitCopyGVar( "test_args", &GC_test__args );
+ InitCopyGVar( "Remove", &GC_Remove );
+ InitCopyGVar( "test_visible", &GC_test__visible );
+ InitCopyGVar( "ValueOption", &GC_ValueOption );
+ InitCopyGVar( "test_proc", &GC_test__proc );
+ InitCopyGVar( "test_outer", &GC_test__outer );
+ InitCopyGVar( "Display", &GC_Display );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "options.g:FileName("FILE_CRC")" );

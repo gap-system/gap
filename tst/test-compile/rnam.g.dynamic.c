@@ -8,18 +8,18 @@ static Obj  GF_PushOptions;
 static GVar G_PopOptions;
 static Obj  GF_PopOptions;
 static GVar G_readFoo;
-static Obj  GF_readFoo;
+static Obj  GC_readFoo;
 static GVar G_ValueOption;
-static Obj  GF_ValueOption;
+static Obj  GC_ValueOption;
 static GVar G_recName;
-static Obj  GF_recName;
+static Obj  GC_recName;
 static GVar G_recNameVar;
-static Obj  GF_recNameVar;
+static Obj  GC_recNameVar;
 static GVar G_optName;
-static Obj  GF_optName;
+static Obj  GC_optName;
 static GVar G_runtest;
 static GVar G_Display;
-static Obj  GF_Display;
+static Obj  GC_Display;
 
 /* record names used in handlers */
 static RNam R_bar;
@@ -41,7 +41,8 @@ static Obj  HdlrFunc2 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* return ValueOption( "foo" ); */
- t_2 = GF_ValueOption;
+ t_2 = GC_ValueOption;
+ CHECK_BOUND( t_2, "ValueOption" );
  t_3 = MakeString( "foo" );
  if ( TNUM_OBJ( t_2 ) == T_FUNCTION ) {
   t_1 = CALL_1ARGS( t_2, t_3 );
@@ -120,7 +121,8 @@ static Obj  HdlrFunc5 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* return readFoo(  :  ("foo") := 42 ); */
- t_2 = GF_readFoo;
+ t_2 = GC_readFoo;
+ CHECK_BOUND( t_2, "readFoo" );
  t_3 = NEW_PREC( 1 );
  t_5 = MakeString( "foo" );
  t_4 = (Obj)RNamObj( t_5 );
@@ -153,8 +155,10 @@ static Obj  HdlrFunc6 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Display( recName(  ) ); */
- t_1 = GF_Display;
- t_3 = GF_recName;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_recName;
+ CHECK_BOUND( t_3, "recName" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( t_3 );
  }
@@ -170,8 +174,10 @@ static Obj  HdlrFunc6 (
  }
  
  /* Display( recNameVar( "foo" ) ); */
- t_1 = GF_Display;
- t_3 = GF_recNameVar;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_recNameVar;
+ CHECK_BOUND( t_3, "recNameVar" );
  t_4 = MakeString( "foo" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_1ARGS( t_3, t_4 );
@@ -188,8 +194,10 @@ static Obj  HdlrFunc6 (
  }
  
  /* Display( optName(  ) ); */
- t_1 = GF_Display;
- t_3 = GF_optName;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_optName;
+ CHECK_BOUND( t_3, "optName" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( t_3 );
  }
@@ -330,12 +338,12 @@ static Int InitKernel ( StructInitInfo * module )
  /* global variables used in handlers */
  InitFopyGVar( "PushOptions", &GF_PushOptions );
  InitFopyGVar( "PopOptions", &GF_PopOptions );
- InitFopyGVar( "readFoo", &GF_readFoo );
- InitFopyGVar( "ValueOption", &GF_ValueOption );
- InitFopyGVar( "recName", &GF_recName );
- InitFopyGVar( "recNameVar", &GF_recNameVar );
- InitFopyGVar( "optName", &GF_optName );
- InitFopyGVar( "Display", &GF_Display );
+ InitCopyGVar( "readFoo", &GC_readFoo );
+ InitCopyGVar( "ValueOption", &GC_ValueOption );
+ InitCopyGVar( "recName", &GC_recName );
+ InitCopyGVar( "recNameVar", &GC_recNameVar );
+ InitCopyGVar( "optName", &GC_optName );
+ InitCopyGVar( "Display", &GC_Display );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "rnam.g:FileName("FILE_CRC")" );
