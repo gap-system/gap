@@ -15,30 +15,8 @@ In a GAP checkout that has been built:
     benchmark/run.py pbt -o after.json
     benchmark/compare.py before.json after.json
 
-The scripts `run.py` and `compare.py` in `benchmark/` serve every suite of
-this form; the suite is the first argument of `run.py`.
-
-`run.py` prints a line for each case, with its time in milliseconds and its
-result. `compare.py` lists the cases whose time changed by more than 10%
-and by more than 20 ms, or whose result or status changed, with both times
-and the factor, and sums up each family of cases. With `--top N` it lists
-only the N cases that gained and the N that lost the most time.
-`--markdown` prints Markdown tables instead, with the lower of two times in
-bold where they are not about the same. Options of `run.py`:
-
-- `--list` prints the names of the cases.
-- `--filter REGEX` runs only the cases whose name matches, for example
-  `--filter ^wreath/`.
-- `--seeds N` runs each case with N different random seeds; `compare.py`
-  takes the fastest run.
-- `--timeout SECONDS` is the time limit for each run, 120 by default.
-- `--jobs N` runs N cases at once.
-- `--check` exits with an error unless every case finishes with the result
-  recorded in `expected.json`. `--update` records the results of the run
-  there.
-- `--gaproot DIR --gap EXE` times the library of the GAP root `DIR` with
-  the executable `EXE`. That root need neither be built nor contain these
-  files, so one built checkout can time others whose kernel is the same.
+`../README.md` describes the options of `run.py` and the output of
+`compare.py`.
 
 ## What is timed
 
@@ -84,25 +62,13 @@ The other families:
 | `property`     | `SubgroupProperty` and `ElementProperty` for the stabilizer and the transporter of a set, given only as a function |
 | `batch`        | many small normalizers, conjugacy tests or centralizers in one case, to show the overhead per call |
 
-## How a case is run
+## Results and seeds
 
-`run.py` starts a new GAP for every case and seed:
-
-    gap -q -A --quitonbreak \
-        -c 'BENCHMARK_CASE := "<name>";; BENCHMARK_SEED := <seed>;;' runcase.g
-
-So no case profits from what another computed, and one that exceeds the
-time limit is stopped and reported as `timeout`. `runcase.g` builds the
-input of the case, which is not timed, resets the random sources to the
-seed and times the computation with `Runtime`. The input is the same for
-every seed. The seed changes the random choices made during the search, on
-which its time can depend a lot.
+The input of a case is the same for every seed. The seed changes the
+random choices made during the search, on which its time can depend a lot.
 
 Every case returns a result that would change if the answer were wrong: the
 order of the group found, or whether the element found does what it should.
-`expected.json` holds the result of every case, so with `--check` the
-cases are a regression test as well. `compare.py` reports results that
-differ between two runs.
 
 ## Adding a case
 
