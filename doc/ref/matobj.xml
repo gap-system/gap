@@ -338,8 +338,8 @@ in the representation and over the base domain of <C>B</C>,
 with an error if an entry of <C>A</C> is not in the base domain of
 <C>B</C>.
 <C>Unpack( A )</C> returns the entries as a plain list of plain lists,
-and <C>ChangedBaseDomain( A, R )</C> keeps the representation and changes
-the base domain to <C>R</C>.
+and <C>ChangedBaseDomain( A, R )</C> changes the base domain to <C>R</C>,
+and keeps the representation if it admits <C>R</C>.
 <C>Matrix( filt, R, A )</C> chooses both without an example object.
 
 <Example><![CDATA[

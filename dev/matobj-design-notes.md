@@ -73,6 +73,10 @@ want to separate the two kinds, and what follows from that.
    returns a matrix with the entries of `A`, in the representation and
    over the base domain of `B`. If there is no suitable example object
    `B`, one can use `ChangedBaseDomain( M, R )` or `Matrix( filt, R, M )`.
+   Not every representation supports every base domain `R`. If the one of
+   `M` does not support `R`, then `ChangedBaseDomain( M, R )` returns a
+   matrix in `IsGenericMatrixRep`. For a list matrix `M`, the result is
+   always a list matrix.
 5. **Equality is strict.** Two matrix objects can only be compared, via
    `=` or `<`, if they have the same representation and equal base
    domains. Otherwise an error is raised, instead of returning `false`,
@@ -356,6 +360,14 @@ representation can use the hash function that suits it best.
   of GAP 3: modules are records, and most functions are components of the
   record `MTX`. At some point it may be time to introduce proper objects
   for MeatAxe modules. This is not part of the plan described here.
+- **`ImmutableMatrix( F, M )` no longer changes `M`.** Currently it may
+  replace a plain list matrix `M` by a compressed matrix in place, and so
+  do functions that call it, such as `MinimalPolynomial( M )`. A
+  compressed matrix stores its field. Hence if the entries of `M` lie in
+  a subfield of the field one works over, then `ZeroVector( n, M )` is
+  over this subfield afterwards. Callers will have to use the result of
+  `ImmutableMatrix`, and not `M`. As before, `M` may change if the
+  optional third argument is `true`.
 - **`CompatibleVector` will be deprecated.** The call
   `CompatibleVector( M )` returns the same as
   `ZeroVector( NumberRows( M ), M )`, but neither the name nor the
@@ -484,9 +496,6 @@ affected packages at the same time.
 - **What happens with scalars outside of the base domain?** For example,
   should multiplying a matrix over GF(2) with an element of GF(4) raise
   an error?
-- **What does `ChangedBaseDomain( M, R )` do if the representation of `M`
-  does not support `R`?** It could choose another representation, or
-  raise an error.
 - **What are good names for the new in-place operations?** The current
   proposals are `SetToZero`, `SetToOne` and `AddMatrixProduct`. The names
   `SetZero` and `SetOne` are not available, because they are the setters

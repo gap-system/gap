@@ -887,12 +887,15 @@ DeclareTagBasedOperation( "NewIdentityMatrix",
 ##  and a semiring <A>R</A>,
 ##  <Ref Oper="ChangedBaseDomain" Label="for a vector object"/> returns
 ##  a new vector object (matrix object)
-##  with <Ref Attr="BaseDomain" Label="for a vector object"/> value <A>R</A>,
-##  the representation of <A>v</A> (<A>M</A>),
+##  with <Ref Attr="BaseDomain" Label="for a vector object"/> value <A>R</A>
 ##  and the same entries as <A>v</A> (<A>M</A>).
 ##  An error is raised if an entry does not lie in <A>R</A>.
-##  It is not specified what happens if the representation of <A>v</A>
-##  (<A>M</A>) does not admit the base domain <A>R</A>.
+##  The result has the representation of <A>v</A> (<A>M</A>)
+##  if this representation admits the base domain <A>R</A>.
+##  Otherwise &GAP; chooses a representation of the same kind:
+##  the result is a matrix object if and only if <A>M</A> is one.
+##  A list matrix is compressed if <A>R</A> is a field with at most 256
+##  elements, and becomes a plain list otherwise.
 ##  <P/>
 ##  The result is mutable if and only if <A>v</A> (<A>M</A>) is mutable.
 ##  <P/>
@@ -1453,8 +1456,13 @@ DeclareOperation( "CompanionMatrix",
 ##  need not return a matrix in the representation of <A>M</A>,
 ##  see the example below.
 ##  <P/>
-##  In all cases, an error is raised if an entry does not lie in the base
-##  domain of the result.
+##  An error is raised if an entry does not lie in the base domain of the
+##  result.
+##  If <A>example_matobj</A> is a plain list matrix then the same exception
+##  holds as for
+##  <Ref Oper="Vector" Label="for a list and a matrix or matrix object"/>:
+##  over a finite field, only the characteristic of the entries is checked,
+##  otherwise the entries are not checked.
 ##  If the global option <C>check</C> is set to <K>false</K> then
 ##  <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
 ##  need not perform consistency checks.

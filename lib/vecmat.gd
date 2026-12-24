@@ -330,18 +330,15 @@ DeclareSynonym( "ConvertToGF2MatrixRep", CONV_GF2MAT);
 ##  <Ref Oper="ImmutableMatrix"/> for the same <A>field</A> are compatible
 ##  for fast arithmetic without need for field conversion.
 ##  <P/>
-##  If the input matrix <A>matrix</A> is in <Ref Filt="IsMatrix"/>
-##  then it or its rows might change their representation as a side effect
-##  of this function.
-##  However, one cannot rely on this side effect.
-##  Also, if <A>matrix</A> is already immutable and the result of
+##  If <A>matrix</A> is already immutable and the result of
 ##  <Ref Oper="ImmutableMatrix"/> has the same internal representation as
 ##  <A>matrix</A>, the result is not necessarily <E>identical</E> to
 ##  <A>matrix</A>.
 ##  <P/>
 ##  If <A>change</A> is <K>true</K>, <A>matrix</A> or its rows (if there are
-##  subobjects that represent rows) may be changed to become immutable;
-##  otherwise the rows of <A>matrix</A> are copied first.
+##  subobjects that represent rows) may be changed to become immutable,
+##  and may change their representation;
+##  otherwise <A>matrix</A> and its rows are left unchanged.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
