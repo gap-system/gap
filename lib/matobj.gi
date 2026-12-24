@@ -753,6 +753,20 @@ InstallMethod( PositionNonZero,
     return i+1;
     end );
 
+InstallMethod( PositionNonZero,
+    "generic method for a vector object and an integer",
+    [ IsVectorObj, IsInt ],
+    function( v, from )
+    local i;
+
+    for i in [ from + 1 .. Length( v ) ] do
+      if not IsZero( v[i] ) then
+        return i;
+      fi;
+    od;
+    return Length( v ) + 1;
+    end );
+
 InstallMethod( PositionLastNonZero,
     "generic method for a vector object",
     [ IsVectorObj ],
