@@ -105,6 +105,192 @@ end );
 
 #############################################################################
 ##
+#F  FROBENIUS_MATRIX_POLYFINF( <q>, <fc> )  . . . . .  matrix of u -> u^q
+##
+##  <fc> is the coefficient list of a monic polynomial f of degree n > 1
+##  over a field with <q> elements. Row i+1 of the result is x^(q*i) modulo
+##  f, padded to length n: the matrix of the Frobenius map of F[x]/(f).
+##  A row is the previous one times the matrix X of the multiplication by
+##  x^q. On plain lists the product skips zero entries of the row, unlike
+##  the kernel's vector-matrix product; the rows for divisors of x^n - 1
+##  are sparse. On compressed lists with q <= n, the previous row is
+##  shifted by q and reduced instead.
+##
+BindGlobal( "FROBENIUS_MATRIX_POLYFINF", function( q, fc )
+local n, reduce, useX, w, X, rows, i, v, j;
+
+  n := Length(fc) - 1;
+  useX := q > n or not (IsGF2VectorRep(fc) or Is8BitVectorRep(fc));
+
+  # <w> shifted by <k> modulo f, of length n
+  reduce := function( w, k )
+    w := ShiftedCoeffs(w, k);
+    ReduceCoeffs(w, fc);
+    PadCoeffs(w, n);
+    if Length(w) > n then
+      w := w{[1..n]};
+    fi;
+    return w;
+  end;
+
+  if useX then
+    w := ShallowCopy(PowerModCoeffs(ShiftedCoeffs(fc{[n+1]}, 1), q, fc));
+    PadCoeffs(w, n);
+    X := [w];
+    for i in [2..n] do
+      w := reduce(w, 1);
+      Add(X, w);
+    od;
+    if q <= 256 then
+      ConvertToMatrixRep(X, q);
+    fi;
+  fi;
+
+  w := fc{[n+1]};
+  PadCoeffs(w, n);
+  rows := [w];
+  for i in [2..n] do
+    if not useX then
+      w := reduce(w, q);
+    elif q <= 256 then
+      w := w * X;
+    else
+      v := ZeroMutable(w);
+      for j in [1..n] do
+        if not IsZero(w[j]) then
+          AddRowVector(v, X[j], w[j]);
+        fi;
+      od;
+      w := v;
+    fi;
+    Add(rows, w);
+  od;
+  return rows;
+end );
+
+
+#############################################################################
+##
+#F  BERLEKAMP_FACTORS_POLYFINF( <F>, <fc> ) . . . .  factors by Berlekamp
+##
+##  <fc> is the coefficient list of a monic squarefree polynomial f of
+##  positive degree n over the finite field <F>, compressed if |F| <= 256.
+##  Returns the coefficient lists of the monic irreducible factors of f.
+##
+##  The v with v^q = v modulo f form an F-algebra B isomorphic to F^r, r the
+##  number of irreducible factors of f: the kernel of Q - 1 for the matrix Q
+##  of the Frobenius map. Each v in B is a constant c_i modulo the i-th
+##  factor, and for random v the c_i are independent and uniform. For odd
+##  q, gcd(g, v^((q-1)/2) - 1) collects the factors of g with c_i a nonzero
+##  square; for q = 2^k, the trace v + v^2 + ... + v^(2^(k-1)) is 0 or 1
+##  modulo each factor. Either separates two factors with probability about
+##  1/2. The random numbers come from a source of their own, so that the
+##  results do not depend on, and do not change, the global random state.
+##
+BindGlobal( "BERLEKAMP_FACTORS_POLYFINF", function( F, fc )
+local q, n, one, M, i, rank, pivots, cols, basis, j, v, r, elm, rs,
+      rem, quo, parts, new, g, w, t, h, rest;
+
+  q := Size(F);
+  n := Length(fc) - 1;
+  if n <= 1 then
+    return [fc];
+  fi;
+  one := One(F);
+
+  # B = { v : v (Q - 1) = 0 }, from the reduced echelon form of the
+  # transposed matrix: one basis vector for each column without pivot.
+  # Column 1 is zero and gives the constants, which are added separately.
+  M := FROBENIUS_MATRIX_POLYFINF(q, fc);
+  if q <= 256 and IsFFECollection(fc) then
+    ConvertToMatrixRep(M, q);
+  fi;
+  M := MutableCopyMat(TransposedMat(M));
+  for i in [1..n] do
+    M[i,i] := M[i,i] - one;
+  od;
+  TriangulizeMat(M);
+  rank := n;
+  while rank > 0 and IsZero(M[rank]) do
+    rank := rank - 1;
+  od;
+  r := n - rank;
+  if r = 1 then
+    return [fc];
+  fi;
+  pivots := List([1..rank], i -> PositionNonZero(M[i]));
+  cols := TransposedMat(M);
+  basis := [];
+  for j in Difference([2..n], pivots) do
+    v := ZeroMutable(cols[1]);
+    v{pivots} := -cols[j]{[1..rank]};
+    v[j] := one;
+    Add(basis, v);
+  od;
+  if q <= 256 and IsFFECollection(fc) then
+    ConvertToMatrixRep(basis, q);
+  fi;
+
+  rem := function( u, g )
+    u := ShallowCopy(u);
+    ReduceCoeffs(u, g);
+    ShrinkRowVector(u);
+    return u;
+  end;
+  quo := function( u, g )
+    u := QUOTREM_LAURPOLS_LISTS(ShallowCopy(u), g)[1];
+    ShrinkRowVector(u);
+    return u;
+  end;
+
+  elm := ELEMENT_ENUMERATION_POLYFINF(F);
+  rs := RandomSource(IsMersenneTwister, 1);
+
+  # split the parts by random elements of B until there are r of them
+  parts := [fc];
+  while Length(parts) < r do
+    v := List([1..r-1], i -> elm(Random(rs, 0, q-1)));
+    if q <= 256 and IsFFECollection(fc) then
+      ConvertToVectorRep(v, q);
+    fi;
+    v := v * basis;
+    v[1] := elm(Random(rs, 0, q-1));
+    new := [];
+    for g in parts do
+      w := rem(v, g);
+      if Length(g) = 2 or Length(w) <= 1 then
+        Add(new, g);
+      elif IsOddInt(q) then
+        t := ShallowCopy(PowerModCoeffs(w, (q-1)/2, g));
+        t[1] := t[1] - one;
+        ShrinkRowVector(t);
+        h := GcdCoeffs(g, t);
+        rest := quo(g, h);
+        if Length(t) > 0 then
+          t[1] := t[1] + 2*one;
+          ShrinkRowVector(t);
+        fi;
+        t := GcdCoeffs(rest, t);
+        Append(new, Filtered([h, t, quo(rest, t)], u -> Length(u) > 1));
+      else
+        t := w;
+        for i in [2..Log2Int(q)] do
+          t := rem(ProductCoeffs(t, t), g);
+          AddCoeffs(w, t);
+        od;
+        ShrinkRowVector(w);
+        h := GcdCoeffs(g, w);
+        Append(new, Filtered([h, quo(g, h)], u -> Length(u) > 1));
+      fi;
+    od;
+    parts := new;
+  od;
+  return parts;
+end );
+
+
+#############################################################################
+##
 #F  FactorsCommonDegreePol( <R>, <f>, <d> ) . . . . . . . . . . . . . factors
 ##
 ##  <f> must be a  square free product of  irreducible factors of  degree <d>
@@ -150,9 +336,13 @@ end);
 ##  a polynomial ring over a finite field of size q.
 ##
 ##  After the factors of degree less than d are removed from f, those of
-##  degree d are the gcd of f and x^(q^d) - x. With opt.onlydegs, this is
-##  done for d up to its maximum, so that the factors of these degrees are
-##  irreducible and their product with the rest, of larger degrees, is f.
+##  degree d are the gcd of f and x^(q^d) - x. Without opt.onlydegs, this
+##  is done for d up to n/256, n = deg f, and Berlekamp's algorithm splits
+##  the rest. A step costs about 1/50 n of Berlekamp's algorithm, over GF(2)
+##  1/10 n, which allows d up to n/64 there. The steps finish f if all its
+##  factors have small degree. With opt.onlydegs, they are done for d up to
+##  its maximum, so that the factors of these degrees are irreducible and
+##  their product with the rest, of larger degrees, is f.
 ##
 InstallMethod( FactorsSquarefree,"univariate polynomial over finite field",
     true, [ IsFiniteFieldPolynomialRing, IsUnivariatePolynomial, IsRecord ],0,
@@ -176,9 +366,14 @@ local   br,  q,  one,  ind,  c,  fc,  maxdeg,  x,  pow,  facs,  d,  w,
     ConvertToVectorRep(fc, q);
   fi;
 
-  maxdeg := infinity;
   if IsBound(opt.onlydegs) then
     maxdeg := Maximum(Concatenation([0], opt.onlydegs));
+  else
+    if q = 2 then
+      maxdeg := Maximum(1, QuoInt(Length(fc) - 1, 64));
+    else
+      maxdeg := Maximum(1, QuoInt(Length(fc) - 1, 256));
+    fi;
   fi;
 
   # <pow> = x^(q^d) modulo the current <fc>
@@ -205,7 +400,9 @@ local   br,  q,  one,  ind,  c,  fc,  maxdeg,  x,  pow,  facs,  d,  w,
   od;
 
   # <fc> has no factors of degree d or less
-  if Length(fc) > 1 then
+  if 2*(d+1) <= Length(fc)-1 and not IsBound(opt.onlydegs) then
+    Append(facs, BERLEKAMP_FACTORS_POLYFINF(br, fc));
+  elif Length(fc) > 1 then
     Add(facs, fc);
   fi;
   fam := FamilyObj(one);
