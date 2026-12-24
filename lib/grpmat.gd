@@ -134,22 +134,41 @@ InstallSubsetMaintenance( DefaultFieldOfMatrixGroup,
 
 #############################################################################
 ##
+#A  DegreeOfMatrixGroup( <mat-grp> )
 #A  DimensionOfMatrixGroup( <mat-grp> )
 ##
-##  <#GAPDoc Label="DimensionOfMatrixGroup">
+##  <#GAPDoc Label="DegreeOfMatrixGroup">
 ##  <ManSection>
+##  <Attr Name="DegreeOfMatrixGroup" Arg='matgrp'/>
 ##  <Attr Name="DimensionOfMatrixGroup" Arg='matgrp'/>
 ##
 ##  <Description>
-##  The dimension of the matrix group.
+##  <Ref Attr="DegreeOfMatrixGroup"/> returns the degree of the matrix group
+##  <A>matgrp</A>, that is, the number of rows (and of columns) of its elements.
+##  The same value is returned by <C>Degree( <A>matgrp</A> )</C>.
+##  <P/>
+##  The degree is in general different from the dimension of the group as a
+##  Lie group or algebraic group.
+##  For example, <M>SL(2,&CC;)</M> has degree <M>2</M>,
+##  but its dimension as a complex Lie group is <M>3</M>.
+##  <P/>
+##  <Ref Attr="DimensionOfMatrixGroup"/> is the older name of this attribute
+##  and is a synonym of <Ref Attr="DegreeOfMatrixGroup"/>.
+##  The name <Ref Attr="DegreeOfMatrixGroup"/> and the support for
+##  matrix groups in <C>Degree</C> were introduced in &GAP; 4.18.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
+##
+##  The attribute value is stored in the component `DimensionOfMatrixGroup',
+##  which the HAP package accesses directly, so the attribute is declared
+##  under this name.
 ##
 DeclareAttribute(
     "DimensionOfMatrixGroup",
     IsMatrixGroup );
 
+DeclareSynonymAttr( "DegreeOfMatrixGroup", DimensionOfMatrixGroup );
 
 InstallSubsetMaintenance( DimensionOfMatrixGroup,
         IsMatrixGroup and HasDimensionOfMatrixGroup, IsMatrixGroup );
@@ -171,7 +190,7 @@ InstallSubsetMaintenance( DimensionOfMatrixGroup,
 ##  use <Ref Attr="DefaultFieldOfMatrixGroup"/> to get (for example)
 ##  the characteristic.
 ##  <Example><![CDATA[
-##  gap> DimensionOfMatrixGroup(m);
+##  gap> DegreeOfMatrixGroup(m);
 ##  3
 ##  gap> DefaultFieldOfMatrixGroup(m);
 ##  GF(3)

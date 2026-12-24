@@ -629,7 +629,8 @@ function(d)
 local l;
   l:=Union(List(RepresentativesContainedRightCosets(d),
                     i->RightCoset(LeftActingGroup(d),i)));
-  return l;
+  # if the list contains one coset, Union returns the coset and not a list
+  return AsList(l);
 end);
 
 #############################################################################

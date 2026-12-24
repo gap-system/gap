@@ -926,6 +926,38 @@ static GVar G_Length;
 
 /****************************************************************************
 **
+*V  CompCallOpts  . . . . . . . . . . . .  options of the call being compiled
+*F  CompTakeCallOpts()  . . . . . . . . . . . . .  take the options of a call
+*F  CompPushCallOpts( <opts> )  . . . . . . . . . .  emit pushing the options
+**
+**  'CompFunccallOpts' and 'CompProccallOpts' leave the options of a call in
+**  'CompCallOpts'. The call takes them before compiling its function and
+**  arguments, which may contain calls of their own, and pushes them after
+**  evaluating these, as 'EvalOrExecCall' does.
+*/
+static Expr CompCallOpts;
+
+static Expr CompTakeCallOpts(void)
+{
+    Expr opts = CompCallOpts;
+    CompCallOpts = 0;
+    return opts;
+}
+
+static void CompPushCallOpts(Expr opts)
+{
+    if (opts == 0)
+        return;
+    CompSetUseGVar(GVarName("PushOptions"), COMP_USE_GVAR_FOPY);
+    CVar val = CompExpr(opts);
+    Emit("CALL_1ARGS( GF_PushOptions, %c );\n", val);
+    if (IS_TEMP_CVAR(val))
+        FreeTemp(TEMP_CVAR(val));
+}
+
+
+/****************************************************************************
+**
 *F  CompFunccall0to6Args( <expr> )  . . . EXPR_FUNCCALL_0ARGS...EXPR_FUNCCALL_6ARGS
 */
 static CVar CompRefGVarFopy(Expr expr);
@@ -938,9 +970,10 @@ static CVar CompFunccall0to6Args(Expr expr)
     CVar                args [8];       // arguments
     Int                 narg;           // number of arguments
     Int                 i;              // loop variable
+    Expr                opts = CompTakeCallOpts();
 
     // special case to inline 'Length'
-    if ( CompFastListFuncs
+    if ( CompFastListFuncs && opts == 0
       && TNUM_EXPR( FUNC_CALL(expr) ) == EXPR_REF_GVAR
       && READ_EXPR( FUNC_CALL(expr), 0 ) == G_Length
       && NARG_SIZE_CALL(SIZE_EXPR(expr)) == 1 ) {
@@ -975,6 +1008,7 @@ static CVar CompFunccall0to6Args(Expr expr)
     }
 
     // emit the code for the function call
+    CompPushCallOpts(opts);
     Emit( "if ( TNUM_OBJ( %c ) == T_FUNCTION ) {\n", func );
     Emit( "%c = CALL_%dARGS( %c", result, narg, func );
     for ( i = 1; i <= narg; i++ ) {
@@ -1018,6 +1052,7 @@ static CVar CompFunccallXArgs(Expr expr)
     CVar                argi;           // <i>-th argument
     UInt                narg;           // number of arguments
     UInt                i;              // loop variable
+    Expr                opts = CompTakeCallOpts();
 
     // allocate a temporary for the result
     result = CVAR_TEMP( NewTemp( "result" ) );
@@ -1042,6 +1077,7 @@ static CVar CompFunccallXArgs(Expr expr)
     }
 
     // emit the code for the function call
+    CompPushCallOpts(opts);
     Emit( "if ( TNUM_OBJ( %c ) == T_FUNCTION ) {\n", func );
     Emit( "%c = CALL_XARGS( %c, %c );\n", result, func, argl );
     Emit( "}\n" );
@@ -1065,19 +1101,14 @@ static CVar CompFunccallXArgs(Expr expr)
 */
 static CVar CompFunccallOpts(Expr expr)
 {
-  CVar opts = CompExpr(READ_STAT(expr, 0));
-  GVar pushOptions;
-  GVar popOptions;
-  CVar result;
-  pushOptions = GVarName("PushOptions");
-  popOptions = GVarName("PopOptions");
-  CompSetUseGVar(pushOptions, COMP_USE_GVAR_FOPY);
-  CompSetUseGVar(popOptions, COMP_USE_GVAR_FOPY);
-  Emit("CALL_1ARGS( GF_PushOptions, %c );\n", opts);
-  if (IS_TEMP_CVAR( opts) ) FreeTemp( TEMP_CVAR( opts ));
-  result = CompExpr(READ_STAT(expr, 1));
-  Emit("CALL_0ARGS( GF_PopOptions );\n");
-  return result;
+    CompSetUseGVar(GVarName("PopOptions"), COMP_USE_GVAR_FOPY);
+
+    // the call pushes the options, see 'CompPushCallOpts'
+    CompCallOpts = READ_STAT(expr, 0);
+    CVar result = CompExpr(READ_STAT(expr, 1));
+    GAP_ASSERT(CompCallOpts == 0);
+    Emit("CALL_0ARGS( GF_PopOptions );\n");
+    return result;
 }
 
 
@@ -2403,12 +2434,12 @@ static CVar CompListTildeExpr(Expr expr)
     CVar                list;           // list value, result
     CVar                tilde;          // old value of tilde
 
+    // create the list value before 'tilde', which is freed first
+    list = CompListExpr1(expr);
+
     // remember the old value of '~'
     tilde = CVAR_TEMP( NewTemp( "tilde" ) );
     Emit( "%c = STATE(Tilde);\n", tilde );
-
-    // create the list value
-    list = CompListExpr1( expr );
 
     // assign the list to '~'
     Emit( "STATE(Tilde) = %c;\n", list );
@@ -2607,12 +2638,12 @@ static CVar CompRecTildeExpr(Expr expr)
     CVar                rec;            // record value, result
     CVar                tilde;          // old value of tilde
 
+    // create the record value before 'tilde', which is freed first
+    rec = CompRecExpr1(expr);
+
     // remember the old value of '~'
     tilde = CVAR_TEMP( NewTemp( "tilde" ) );
     Emit( "%c = STATE(Tilde);\n", tilde );
-
-    // create the record value
-    rec = CompRecExpr1( expr );
 
     // assign the record value to the variable '~'
     Emit( "STATE(Tilde) = %c;\n", rec );
@@ -2684,6 +2715,7 @@ static void CompRecExpr2(CVar rec, Expr expr)
         else {
             sub = CompExpr( tmp );
             Emit( "%c = (Obj)RNamObj( %c );\n", rnam, sub );
+            if ( IS_TEMP_CVAR( sub ) )  FreeTemp( TEMP_CVAR( sub ) );
         }
 
         // if the subexpression is empty (cannot happen for records)
@@ -3506,6 +3538,7 @@ static void CompProccall0to6Args(Stat stat)
     CVar                args[8];        // arguments
     UInt                narg;           // number of arguments
     UInt                i;              // loop variable
+    Expr                opts = CompTakeCallOpts();
 
     // print a comment
     if ( CompPass == 2 ) {
@@ -3513,7 +3546,7 @@ static void CompProccall0to6Args(Stat stat)
     }
 
     // special case to inline 'Add'
-    if ( CompFastListFuncs
+    if ( CompFastListFuncs && opts == 0
       && TNUM_EXPR( FUNC_CALL(stat) ) == EXPR_REF_GVAR
       && READ_EXPR( FUNC_CALL(stat), 0 ) == G_Add
       && NARG_SIZE_CALL(SIZE_EXPR(stat)) == 2 ) {
@@ -3545,6 +3578,7 @@ static void CompProccall0to6Args(Stat stat)
     }
 
     // emit the code for the procedure call
+    CompPushCallOpts(opts);
     Emit( "if ( TNUM_OBJ( %c ) == T_FUNCTION ) {\n", func );
     Emit( "CALL_%dARGS( %c", narg, func );
     for ( i = 1; i <= narg; i++ ) {
@@ -3582,6 +3616,7 @@ static void CompProccallXArgs(Stat stat)
     CVar                argi;           // <i>-th argument
     UInt                narg;           // number of arguments
     UInt                i;              // loop variable
+    Expr                opts = CompTakeCallOpts();
 
     // print a comment
     if ( CompPass == 2 ) {
@@ -3608,6 +3643,7 @@ static void CompProccallXArgs(Stat stat)
     }
 
     // emit the code for the procedure call
+    CompPushCallOpts(opts);
     Emit( "if ( TNUM_OBJ( %c ) == T_FUNCTION ) {\n", func );
     Emit( "CALL_XARGS( %c, %c );\n", func, argl );
     Emit( "}\n" );
@@ -3626,17 +3662,13 @@ static void CompProccallXArgs(Stat stat)
 */
 static void CompProccallOpts(Stat stat)
 {
-  CVar opts = CompExpr(READ_STAT(stat, 0));
-  GVar pushOptions;
-  GVar popOptions;
-  pushOptions = GVarName("PushOptions");
-  popOptions = GVarName("PopOptions");
-  CompSetUseGVar(pushOptions, COMP_USE_GVAR_FOPY);
-  CompSetUseGVar(popOptions, COMP_USE_GVAR_FOPY);
-  Emit("CALL_1ARGS( GF_PushOptions, %c );\n", opts);
-  if (IS_TEMP_CVAR( opts) ) FreeTemp( TEMP_CVAR( opts ));
-  CompStat(READ_STAT(stat, 1));
-  Emit("CALL_0ARGS( GF_PopOptions );\n");
+    CompSetUseGVar(GVarName("PopOptions"), COMP_USE_GVAR_FOPY);
+
+    // the call pushes the options, see 'CompPushCallOpts'
+    CompCallOpts = READ_STAT(stat, 0);
+    CompStat(READ_STAT(stat, 1));
+    GAP_ASSERT(CompCallOpts == 0);
+    Emit("CALL_0ARGS( GF_PopOptions );\n");
 }
 
 

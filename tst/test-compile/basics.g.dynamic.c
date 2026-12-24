@@ -354,6 +354,7 @@ static Obj  HdlrFunc3 (
  Obj t_2 = 0;
  Obj t_3 = 0;
  Obj t_4 = 0;
+ Obj t_5 = 0;
  (void)l_vararg__fun;
  Bag oldFrame;
  
@@ -547,12 +548,12 @@ static Obj  HdlrFunc3 (
  
  /* Print( vararg_fun(  : myopt := true ), "\n" ); */
  t_1 = GF_Print;
- t_2 = NEW_PREC( 1 );
- t_3 = (Obj)R_myopt;
- t_4 = True;
- AssPRec( t_2, (UInt)t_3, t_4 );
- SortPRecRNam( t_2 );
- CALL_1ARGS( GF_PushOptions, t_2 );
+ t_3 = NEW_PREC( 1 );
+ t_4 = (Obj)R_myopt;
+ t_5 = True;
+ AssPRec( t_3, (UInt)t_4, t_5 );
+ SortPRecRNam( t_3 );
+ CALL_1ARGS( GF_PushOptions, t_3 );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( l_vararg__fun );
  }
@@ -571,12 +572,12 @@ static Obj  HdlrFunc3 (
  
  /* Print( vararg_fun(  : myopt := "value" ), "\n" ); */
  t_1 = GF_Print;
- t_2 = NEW_PREC( 1 );
- t_3 = (Obj)R_myopt;
- t_4 = MakeString( "value" );
- AssPRec( t_2, (UInt)t_3, t_4 );
- SortPRecRNam( t_2 );
- CALL_1ARGS( GF_PushOptions, t_2 );
+ t_3 = NEW_PREC( 1 );
+ t_4 = (Obj)R_myopt;
+ t_5 = MakeString( "value" );
+ AssPRec( t_3, (UInt)t_4, t_5 );
+ SortPRecRNam( t_3 );
+ CALL_1ARGS( GF_PushOptions, t_3 );
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( l_vararg__fun );
  }
@@ -697,14 +698,14 @@ static Obj  HdlrFunc3 (
  else {
   DoOperation2Args( CallFuncListOper, l_vararg__fun, t_1 );
  }
+ 
+ /* vararg_fun(  ); */
  t_1 = NEW_PREC( 1 );
  t_2 = (Obj)R_myopt;
  t_3 = True;
  AssPRec( t_1, (UInt)t_2, t_3 );
  SortPRecRNam( t_1 );
  CALL_1ARGS( GF_PushOptions, t_1 );
- 
- /* vararg_fun(  ); */
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   CALL_0ARGS( l_vararg__fun );
  }
@@ -712,14 +713,14 @@ static Obj  HdlrFunc3 (
   DoOperation2Args( CallFuncListOper, l_vararg__fun, NewPlistFromArgs( ) );
  }
  CALL_0ARGS( GF_PopOptions );
+ 
+ /* vararg_fun(  ); */
  t_1 = NEW_PREC( 1 );
  t_2 = (Obj)R_myopt;
  t_3 = MakeString( "value" );
  AssPRec( t_1, (UInt)t_2, t_3 );
  SortPRecRNam( t_1 );
  CALL_1ARGS( GF_PushOptions, t_1 );
- 
- /* vararg_fun(  ); */
  if ( TNUM_OBJ( l_vararg__fun ) == T_FUNCTION ) {
   CALL_0ARGS( l_vararg__fun );
  }

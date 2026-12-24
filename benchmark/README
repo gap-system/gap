@@ -1,3 +1,7 @@
+A subdirectory with a runcase.g, such as pbt, holds a suite of timed
+cases, run by run.py and compared by compare.py in this directory; see
+pbt/README.md. The rest of this file describes the older tests.
+
 In discussion here at St Andrews, Alexander (twice), Max and Steve noted the
 desirability to have some larger tests to compare performance of the current
 and the next release, trying to catch problems. These tests would not be

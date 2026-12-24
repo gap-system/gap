@@ -3,7 +3,7 @@ dnl Setup autoconf
 dnl
 AC_PREREQ([2.68])
 
-m4_define([gap_version], [4.17dev])
+m4_define([gap_version], [4.18dev])
 m4_define([gap_releaseday], [today])
 m4_define([gap_releaseyear], [this year])
 
@@ -1050,6 +1050,9 @@ AC_CHECK_FUNCS([signal sigaction setpgid])
 
 dnl POSIX functions absent on native Windows (mingw)
 AC_CHECK_FUNCS([realpath readlink mkdtemp lstat ttyname])
+
+dnl BSD, absent on native Windows (mingw)
+AC_CHECK_FUNCS([flock])
 
 
 dnl

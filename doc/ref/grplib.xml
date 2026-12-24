@@ -253,7 +253,7 @@ properties.
 <!-- %group library.  -->
 Currently, the library selection functions provided, of  this  type,  are
 <Ref BookName="smallgrp" Func="AllSmallGroups"/>,
-<Ref BookName="primgrp" Func="AllIrreducibleSolvableGroups"/>,
+<Ref BookName="irredsol" Func="AllIrreducibleSolubleMatrixGroups"/>,
 <Ref BookName="transgrp" Func="AllTransitiveGroups"/>,
 and <Ref BookName="primgrp" Func="AllPrimitiveGroups"/>.
 Corresponding to  each  of  these  there  is  a
@@ -270,7 +270,7 @@ included in the selection, or a list of such  values.  For  the  function
 other library selection functions,  it  supports  an  alternative  syntax
 where <Ref Attr="Size"/> is omitted
 (see&nbsp;<Ref BookName="smallgrp" Func="AllSmallGroups"/>).
-Also, see <Ref BookName="primgrp" Func="AllIrreducibleSolvableGroups"/>,
+Also, see <Ref BookName="irredsol" Func="AllIrreducibleSolubleMatrixGroups"/>,
 for details pertaining to this function.
 <P/>
 For an example, let us consider the selection function for the library of
@@ -330,7 +330,7 @@ For each <C>All<A>Library</A>Groups</C> function (see above) there is
 a corresponding function <C>One<A>Library</A>Group</C> on exactly the same
 arguments, i.e., there are
 <Ref BookName="smallgrp" Func="OneSmallGroup"/>,
-<Ref BookName="primgrp" Func="OneIrreducibleSolvableGroup"/>,
+<Ref BookName="irredsol" Func="OneIrreducibleSolubleMatrixGroup"/>,
 <Ref BookName="transgrp" Func="OneTransitiveGroup"/>,
 and <Ref BookName="primgrp" Func="OnePrimitiveGroup"/>.
 Each function simply returns <E>one</E> group in

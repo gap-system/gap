@@ -55,7 +55,14 @@
 #include <windows.h>                    // for GetFinalPathNameByHandleA
 #endif
 
-#ifndef HAVE_MKDTEMP
+#ifdef HAVE_FLOCK
+#include <fcntl.h>
+#include <sys/file.h>
+#endif
+
+#ifdef HAVE_MKDTEMP
+#define syMkdtemp mkdtemp
+#else
 // substitute for mkdtemp: _mktemp proposes an unused name and mkdir creates
 // it atomically, so if another process got there first, we try again
 static char * syMkdtemp(char * tmpl)
@@ -259,11 +266,13 @@ static Obj FuncREAD_ALL_COMMANDS(
 **  Reads and executes the statements in <instream> one at a time. After each
 **  statement, <callback> is called with a record with these components:
 **
-**  - 'status': "ok", "error", "return", "quit" or "QUIT". A top-level
-**    'return' is reported to the callback, which decides whether to continue;
-**    after "quit" or "QUIT", nothing more is read.
-**  - 'value': the value of an "ok" or "return" statement, if it has one.
-**  - 'dualSemicolon': whether an "ok" or "return" statement ended in ';;'.
+**  - 'status': one of 'COMMAND_STATUS_OK', 'COMMAND_STATUS_ERROR',
+**    'COMMAND_STATUS_RETURN', 'COMMAND_STATUS_QUIT' ('quit') or
+**    'COMMAND_STATUS_QQUIT' ('QUIT'). A top-level 'return' is reported to
+**    the callback, which decides whether to continue; after 'quit' or
+**    'QUIT', nothing more is read.
+**  - 'value': the value of an OK or 'return' statement, if it has one.
+**  - 'dualSemicolon': whether an OK or 'return' statement ended in ';;'.
 **  - 'symbol': the first scanner symbol, as an integer. Named values are in
 **    'GAPInfo.KernelInfo.ScannerSymbols'; they may change between versions.
 **  - 'output': if <options>.captureOutput is 'true', what the statement
@@ -399,19 +408,19 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
             if (status == STATUS_EOF)
                 break;
 
-            Obj          record = NEW_PREC(6);
-            const char * statusName;
+            Obj record = NEW_PREC(6);
+            Int commandStatus;
             if (status == STATUS_ERROR)
-                statusName = "error";
+                commandStatus = COMMAND_STATUS_ERROR;
             else if (status == STATUS_RETURN)
-                statusName = "return";
+                commandStatus = COMMAND_STATUS_RETURN;
             else if (status == STATUS_QUIT)
-                statusName = "quit";
+                commandStatus = COMMAND_STATUS_QUIT;
             else if (status == STATUS_QQUIT)
-                statusName = "QUIT";
+                commandStatus = COMMAND_STATUS_QQUIT;
             else
-                statusName = "ok";
-            AssPRec(record, RNamName("status"), MakeImmString(statusName));
+                commandStatus = COMMAND_STATUS_OK;
+            AssPRec(record, RNamName("status"), INTOBJ_INT(commandStatus));
             AssPRec(record, RNamName("symbol"), ObjInt_UInt(symbol));
             if (status == STATUS_END || status == STATUS_RETURN) {
                 if (evalResult)
@@ -446,6 +455,86 @@ FuncREAD_EVAL_COMMANDS(Obj self, Obj instream, Obj options, Obj callback)
         GAP_THROW();
 
     return True;
+}
+
+
+/****************************************************************************
+**
+*F  FuncCHECK_ALL_COMMANDS( <self>, <instream> )  . . . . classify some input
+**
+**  FuncCHECK_ALL_COMMANDS parses all statements from the stream <instream>
+**  without executing anything and without printing anything, and classifies
+**  the input. It returns a record with these components:
+**
+**  - 'status' is one of 'INPUT_COMPLETE' (the input consists of zero or
+**    more complete statements), 'INPUT_INCOMPLETE' (the input ends in the
+**    middle of a statement, i.e., it is a truncated prefix of potentially
+**    valid input, and a frontend should request more input), or
+**    'INPUT_ERROR' (the input contains a syntax error before its end).
+**
+**  - 'statements' is the number of complete statements parsed before the
+**    end of the input or the first erroneous statement.
+**
+**  - 'diagnostics' is a list of records describing the syntax errors raised
+**    for the first erroneous statement, each with components 'message',
+**    'isError', 'line', 'pos', 'endLine' and 'endPos'. If 'endPos' equals
+**    'pos' on the same line, the end is unknown. Warnings that depend on
+**    execution, such as "Unbound global variable", are not reported, since
+**    nothing is assigned during the check, so 'isError' is always 'true'.
+**
+**  This is the primitive alternative frontends (Jupyter kernels, REPLs with
+**  multi-line editing) need to decide whether input is ready for evaluation.
+**
+**  The classification is best-effort: a genuine syntax error whose first
+**  diagnostic coincides with the end of the input is reported as
+**  'INPUT_INCOMPLETE'; it surfaces as an error once the completed input is
+**  evaluated.
+**
+**  Returns 'fail' if <instream> cannot be opened.
+*/
+static Obj FuncCHECK_ALL_COMMANDS(Obj self, Obj instream)
+{
+    RequireInputStream(SELF_NAME, instream);
+
+    TypInputFile input;
+    if (!OpenInputStream(&input, instream, FALSE)) {
+        return Fail;
+    }
+
+    Obj           diagnostics = NEW_PLIST(T_PLIST, 0);
+    volatile UInt nrStatements = 0;
+    volatile Int  status = INPUT_COMPLETE;
+    BOOL rethrow = FALSE;
+
+    GAP_TRY
+    {
+        while (1) {
+            BOOL       errorAtEOF = FALSE;
+            ExecStatus st =
+                ReadCheckCommand(&input, diagnostics, &errorAtEOF);
+            if (st == STATUS_EOF)
+                break;
+            if (st == STATUS_ERROR) {
+                status = errorAtEOF ? INPUT_INCOMPLETE : INPUT_ERROR;
+                break;
+            }
+            nrStatements++;
+        }
+    }
+    GAP_CATCH
+    {
+        rethrow = TRUE;
+    }
+
+    CloseInput(&input);
+    if (rethrow)
+        GAP_THROW();
+
+    Obj result = NEW_PREC(3);
+    AssPRec(result, RNamName("status"), INTOBJ_INT(status));
+    AssPRec(result, RNamName("statements"), INTOBJ_INT(nrStatements));
+    AssPRec(result, RNamName("diagnostics"), diagnostics);
+    return result;
 }
 
 
@@ -1260,48 +1349,84 @@ static Obj FuncTmpName(Obj self)
 /****************************************************************************
 **
 *F  FuncTmpDirectory( <self> )  . . . . . . . .  return a temporary directory
+**
+**  The temporary directories of a GAP process lie in one directory,
+**  'TmpRoot', on which GAP holds a flock(2) lock. systemd-tmpfiles skips a
+**  locked directory and everything below it; otherwise it deletes a
+**  directory unused for 10 days (Debian 13) or 30 days (Ubuntu 24.04) while
+**  GAP still needs it. One lock for all directories costs one file
+**  descriptor.
 */
+static char  TmpRoot[GAP_PATH_MAX];    // empty until the first call
+static pid_t TmpRootOwner;             // 0 until the first call
+#ifdef HAVE_FLOCK
+static int TmpRootFd = -1;
+#endif
+
+// runs at exit; fails unless the GAP library has removed the directories
+// inside; a forked child leaves TmpRoot to its parent
+static void syRemoveTmpRoot(void)
+{
+    if (getpid() == TmpRootOwner)
+        SyRmdir(TmpRoot);
+}
+
+static const char * syTmpBase(void)
+{
+    const char * env_tmpdir = getenv("TMPDIR");
+    if (env_tmpdir != NULL)
+        return env_tmpdir;
+#ifdef SYS_IS_WINDOWS
+#ifdef SYS_IS_MINGW
+    const char * wintmp = syWinTempDir();
+    if (wintmp)
+        return wintmp;
+#endif
+    // If /tmp is missing, write into Window's temp directory
+    DIR * dir = opendir("/tmp");
+    if (!dir)
+        return "C:/WINDOWS/Temp/";
+    closedir(dir);
+#endif
+    return "/tmp";
+}
+
+static BOOL syMakeTmpRoot(void)
+{
+    gap_strlcpy(TmpRoot, syTmpBase(), sizeof(TmpRoot));
+    gap_strlcat(TmpRoot, "/gaptempdirXXXXXX", sizeof(TmpRoot));
+    if (syMkdtemp(TmpRoot) == NULL) {
+        TmpRoot[0] = '\0';
+        return FALSE;
+    }
+    if (TmpRootOwner == 0)
+        atexit(syRemoveTmpRoot);
+    TmpRootOwner = getpid();
+
+#ifdef HAVE_FLOCK
+    // without the lock, GAP works as before, so ignore failure
+    if (TmpRootFd >= 0)
+        close(TmpRootFd);
+    TmpRootFd = open(TmpRoot, O_RDONLY | O_CLOEXEC);
+    if (TmpRootFd >= 0)
+        flock(TmpRootFd, LOCK_SH | LOCK_NB);
+#endif
+    return TRUE;
+}
+
 static Obj FuncTmpDirectory(Obj self)
 {
-    Obj name = 0;
-    char * env_tmpdir = getenv("TMPDIR");
-    if (env_tmpdir != NULL) {
-        name = MakeString(env_tmpdir);
+    // create TmpRoot anew if a cleaner which ignores the lock removed it
+    if (TmpRoot[0] == '\0' || access(TmpRoot, F_OK) != 0) {
+        if (!syMakeTmpRoot())
+            return Fail;
     }
-    else {
-#ifdef SYS_IS_WINDOWS
-        const char * wintmp = NULL;
-#ifdef SYS_IS_MINGW
-        wintmp = syWinTempDir();
-#endif
-        if (wintmp) {
-            name = MakeString(wintmp);
-        }
-        else {
-            // If /tmp is missing, write into Window's temp directory
-            DIR* dir = opendir("/tmp");
-            if(dir) {
-                closedir(dir);
-                name = MakeString("/tmp");
-            }
-            else {
-                name = MakeString("C:/WINDOWS/Temp/");
-            }
-        }
-#else
-        name = MakeString("/tmp");
-#endif
-    }
-    const char * extra = "/gaptempdirXXXXXX";
-    AppendCStr(name, extra, strlen(extra));
 
-#ifdef HAVE_MKDTEMP
-    if (mkdtemp(CSTR_STRING(name)) == 0)
-        return Fail;
-#else
+    Obj          name = MakeString(TmpRoot);
+    const char * extra = "/dirXXXXXX";
+    AppendCStr(name, extra, strlen(extra));
     if (syMkdtemp(CSTR_STRING(name)) == NULL)
         return Fail;
-#endif
     return name;
 }
 
@@ -1461,6 +1586,23 @@ static Obj FuncGAP_realpath(Obj self, Obj path)
         return Fail;
     }
     return MakeString(resolved_path);
+}
+
+
+/****************************************************************************
+**
+*F  FuncGAP_abspath( <self>, <path> ) . . . . . make a relative path absolute
+*/
+static Obj FuncGAP_abspath(Obj self, Obj path)
+{
+    RequireStringRep(SELF_NAME, path);
+    char buf[GAP_PATH_MAX];
+
+    if (NULL == SyAbsolutePath(CONST_CSTR_STRING(path), buf)) {
+        SySetErrorNo();
+        return Fail;
+    }
+    return MakeString(buf);
 }
 
 
@@ -2070,6 +2212,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_4ARGS(
         READ_ALL_COMMANDS, instream, echo, capture, resultCallback),
     GVAR_FUNC_3ARGS(READ_EVAL_COMMANDS, instream, options, callback),
+    GVAR_FUNC_1ARGS(CHECK_ALL_COMMANDS, instream),
     GVAR_FUNC_2ARGS(READ_COMMAND_REAL, stream, echo),
     GVAR_FUNC_3ARGS(READ_STREAM_LOOP, stream, catchstderrout, context),
     GVAR_FUNC_1ARGS(READ_AS_FUNC, input),
@@ -2098,6 +2241,7 @@ static StructGVarFunc GVarFuncs[] = {
     GVAR_FUNC_0ARGS(GAP_getcwd),
     GVAR_FUNC_1ARGS(GAP_chdir, path),
     GVAR_FUNC_1ARGS(GAP_realpath, path),
+    GVAR_FUNC_1ARGS(GAP_abspath, path),
     GVAR_FUNC_0ARGS(LastSystemError),
     GVAR_FUNC_1ARGS(IsExistingFile, filename),
     GVAR_FUNC_1ARGS(IsReadableFile, filename),
@@ -2175,6 +2319,14 @@ static Int InitLibrary (
     // init filters and functions
     InitGVarFuncsFromTable( GVarFuncs );
 
+    ExportAsConstantGVar(COMMAND_STATUS_OK);
+    ExportAsConstantGVar(COMMAND_STATUS_ERROR);
+    ExportAsConstantGVar(COMMAND_STATUS_RETURN);
+    ExportAsConstantGVar(COMMAND_STATUS_QUIT);
+    ExportAsConstantGVar(COMMAND_STATUS_QQUIT);
+    ExportAsConstantGVar(INPUT_COMPLETE);
+    ExportAsConstantGVar(INPUT_INCOMPLETE);
+    ExportAsConstantGVar(INPUT_ERROR);
 
     return PostRestore( module );
 }

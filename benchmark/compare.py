@@ -8,7 +8,7 @@
 ##
 ##  SPDX-License-Identifier: GPL-2.0-or-later
 ##
-"""Compare two JSON files written by run.py, see README.md.
+"""Compare two JSON files written by run.py, see pbt/README.md.
 
 Lists the cases whose status or result differs, or whose time differs by
 more than 10% and by more than 20 ms, with both times and the factor, and

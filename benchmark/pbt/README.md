@@ -10,10 +10,13 @@ another 20 times slower, so measure it on all of these, before and after.
 
 In a GAP checkout that has been built:
 
-    benchmark/pbt/run.py -o before.json
+    benchmark/run.py pbt -o before.json
     # change the code
-    benchmark/pbt/run.py -o after.json
-    benchmark/pbt/compare.py before.json after.json
+    benchmark/run.py pbt -o after.json
+    benchmark/compare.py before.json after.json
+
+The scripts `run.py` and `compare.py` in `benchmark/` serve every suite of
+this form; the suite is the first argument of `run.py`.
 
 `run.py` prints a line for each case, with its time in milliseconds and its
 result. `compare.py` lists the cases whose time changed by more than 10%
@@ -86,7 +89,7 @@ The other families:
 `run.py` starts a new GAP for every case and seed:
 
     gap -q -A --quitonbreak \
-        -c 'PBT_CASE := "<name>";; PBT_SEED := <seed>;;' runcase.g
+        -c 'BENCHMARK_CASE := "<name>";; BENCHMARK_SEED := <seed>;;' runcase.g
 
 So no case profits from what another computed, and one that exceeds the
 time limit is stopped and reported as `timeout`. `runcase.g` builds the
@@ -106,7 +109,7 @@ differ between two runs.
 In `cases.g`, call `PBT_SubgroupCases( name, group )` with a function
 returning a permutation group to get the four cases above, or
 `PBT_AddCase( name, setup, run )` for anything else. The comments there
-say more. Then run `run.py --filter <name> --update` and make sure that the
+say more. Then run `run.py pbt --filter <name> --update` and make sure that the
 results added to `expected.json` are right.
 
 ## fuzz.g

@@ -758,18 +758,7 @@ InstallMethod( AdditiveInverseOp,
     true,
     [ IsMatrix and IsListDefault and IsGF2MatrixRep ],
         0,
-        function(mat)
-    local   copy,  i, len;
-
-    len := mat![1];
-    copy := [ len ];
-    for i  in [2..len+1] do
-        copy[i] := ShallowCopy(mat![i]);
-        SetFilterObj(copy[i],IsLockedRepresentationVector);
-    od;
-    Objectify( TYPE_LIST_GF2MAT, copy );
-    return copy;
-end);
+        mat -> COPY_GF2MAT(mat, 2));
 
 #############################################################################
 ##
@@ -780,26 +769,7 @@ InstallMethod( AdditiveInverseSameMutability,
     true,
     [ IsMatrix and IsListDefault and IsGF2MatrixRep ],
         0,
-        function(mat)
-    local   copy,  i, len,r ;
-
-    if not IsMutable(mat) then
-        return mat;
-    fi;
-    len := mat![1];
-    copy := [ len ];
-    for i  in [2..len+1] do
-        r := mat![i];
-        if IsMutable(r) then
-            copy[i] := ShallowCopy(mat![i]);
-            SetFilterObj(copy[i],IsLockedRepresentationVector);
-        else
-            copy[i] := r;
-        fi;
-    od;
-    Objectify( TYPE_LIST_GF2MAT, copy );
-    return copy;
-end);
+        mat -> COPY_GF2MAT(mat, 1));
 
 
 
@@ -841,6 +811,9 @@ InstallMethod( InverseSameMutability,
       and IsGF2MatrixRep ],
     0,
         INV_GF2MAT_SAME_MUTABILITY );
+
+InstallMethod( InverseImmutable, "for GF2 matrix", [ IsGF2MatrixRep ],
+    INV_GF2MAT_IMMUTABLE );
 
 
 #############################################################################
@@ -888,47 +861,12 @@ end );
 ##
 #M  OneOp( <gf2mat> ) . . . . . . . . . . . . . . mutable identity GF2 matrix
 ##
-##  A fully mutable GF2 matrix cannot be in the special compressed rep.
-##  so return it as a plain list
-##
-
-BindGlobal("GF2IdentityMatrix", function(n, imm)
-    local i,id,line,o;
-    o := Z(2);
-    id := [n];
-    for i in [1..n] do
-        line := ZERO_GF2VEC_2(n);
-        line[i] := o;
-        SetFilterObj(line,IsLockedRepresentationVector);
-        if imm > 0 then
-            MakeImmutable(line);
-        fi;
-        Add(id, line);
-    od;
-    if imm > 1 then
-        Objectify(TYPE_LIST_GF2MAT_IMM, id);
-    else
-        Objectify(TYPE_LIST_GF2MAT, id);
-    fi;
-    return id;
-end);
-
-
-
-
 InstallMethod( OneOp,
     "for GF2 Matrix",
     true,
     [ IsOrdinaryMatrix and IsGF2MatrixRep and IsMultiplicativeElementWithOne],
         0,
-        function(mat)
-    local len;
-    len := NrRows(mat);
-    if len <> NrCols(mat) then
-        return fail;
-    fi;
-    return GF2IdentityMatrix(len, 0);
-end);
+        mat -> ONE_GF2MAT(mat, 2));
 
 
 #############################################################################
@@ -940,14 +878,7 @@ InstallMethod( One,
     true,
     [ IsOrdinaryMatrix and IsGF2MatrixRep and IsMultiplicativeElementWithOne],
     0,
-        function(mat)
-    local len;
-    len := NrRows(mat);
-    if len <> NrCols(mat) then
-        return fail;
-    fi;
-    return GF2IdentityMatrix(len, 2);
-end );
+        mat -> ONE_GF2MAT(mat, 0));
 
 
 #############################################################################
@@ -959,21 +890,7 @@ InstallMethod( OneSameMutability,
     true,
     [ IsOrdinaryMatrix and IsGF2MatrixRep and IsMultiplicativeElementWithOne],
     0,
-        function(mat)
-    local len,row1;
-    len := NrRows(mat);
-    if len <> NrCols(mat) then
-        return fail;
-    fi;
-    row1 := mat[1];
-    if not IsMutable(mat) then
-        return GF2IdentityMatrix(len, 2);
-    elif IsMutable(mat) and not IsMutable(row1) then
-        return GF2IdentityMatrix(len, 1);
-    else
-        return GF2IdentityMatrix(len, 0);
-    fi;
-end );
+        mat -> ONE_GF2MAT(mat, 1));
 
 
 #############################################################################
@@ -987,21 +904,7 @@ InstallMethod( ZeroOp,
     true,
     [ IsMatrix and IsListDefault and IsGF2MatrixRep ],
     0,
-
-function( mat )
-    local   new,  zero,  i;
-
-    new := [ Length(mat) ];
-    if 0 < new[1]   then
-        for i in [ 1 .. new[1] ]  do
-            zero := ZeroOp(mat[1]);
-            SetFilterObj(zero, IsLockedRepresentationVector);
-            Add( new, zero );
-        od;
-    fi;
-    Objectify( TYPE_LIST_GF2MAT, new );
-    return new;
-end );
+    mat -> ZERO_GF2MAT(mat, 2));
 
 
 #############################################################################
@@ -1013,33 +916,7 @@ InstallMethod( ZeroSameMutability,
     true,
     [ IsMatrix and IsListDefault and IsGF2MatrixRep ],
     0,
-
-function( mat )
-    local   new,  zero,  i;
-
-    new := [ Length(mat) ];
-    if 0 < new[1]   then
-        if  IsMutable(mat![2]) then
-            for i in [ 1 .. new[1] ]  do
-                zero := ZeroSameMutability(mat![2]);
-                SetFilterObj(zero, IsLockedRepresentationVector);
-                Add( new, zero );
-            od;
-        else
-            zero := ZeroSameMutability(mat![2]);
-            SetFilterObj(zero, IsLockedRepresentationVector);
-            for i in [ 1 .. new[1] ]  do
-                Add( new, zero );
-            od;
-        fi;
-    fi;
-    if IsMutable(mat) then
-        Objectify( TYPE_LIST_GF2MAT, new );
-    else
-        Objectify( TYPE_LIST_GF2MAT_IMM, new );
-    fi;
-    return new;
-end );
+    mat -> ZERO_GF2MAT(mat, 1));
 
 
 
@@ -1052,21 +929,7 @@ InstallMethod( Zero,
     true,
     [ IsMatrix and IsListDefault and IsGF2MatrixRep ],
     0,
-
-function( mat )
-    local   new,  zero,  i;
-
-    new := [ Length(mat) ];
-    if 0 < new[1]   then
-        zero := Zero(mat[1]);
-        SetFilterObj(zero, IsLockedRepresentationVector);
-        for i in [ 1 .. new[1] ]  do
-            Add( new, zero );
-        od;
-    fi;
-    Objectify( TYPE_LIST_GF2MAT_IMM, new );
-    return new;
-end );
+    mat -> ZERO_GF2MAT(mat, 0));
 
 
 #############################################################################
@@ -1183,18 +1046,25 @@ InstallMethod( \*,
 InstallMethod( \*,
     "for GF2 element and GF2 matrix",
     IsElmsCollColls,
-    [ IsFFE,
+    [ IsFFE and IsInternalRep,
       IsMatrix and IsListDefault and IsGF2MatrixRep ],
     0,
-        function(s,m)
-    if s = Z(2) then
-        return AdditiveInverseSameMutability(m);
-    elif IsZero(s) then
-        return ZeroSameMutability(m);
-    else
+    PROD_FFE_GF2MAT );
+
+InstallMethod( \*,
+    "for FFE and GF2 matrix",
+    IsElmsCollColls,
+    [ IsFFE, IsMatrix and IsListDefault and IsGF2MatrixRep ],
+    function( s, m )
+    if IsInternalRep( s ) then
         TryNextMethod();
     fi;
-end);
+    s := AsInternalFFE( s );
+    if s = fail then
+        TryNextMethod();
+    fi;
+    return s * m;
+end );
 
 #############################################################################
 ##
@@ -1204,17 +1074,24 @@ InstallMethod( \*,
     "for GF2 matrix and GF2 element",
     IsCollCollsElms,
         [       IsMatrix and IsListDefault and IsGF2MatrixRep,
-                IsFFE ],
+                IsFFE and IsInternalRep ],
     0,
-        function(m,s)
-    if s = Z(2) then
-        return AdditiveInverseSameMutability(m);
-    elif IsZero(s) then
-        return ZeroSameMutability(m);
-    else
+    PROD_GF2MAT_FFE );
+
+InstallMethod( \*,
+    "for GF2 matrix and FFE",
+    IsCollCollsElms,
+    [ IsMatrix and IsListDefault and IsGF2MatrixRep, IsFFE ],
+    function( m, s )
+    if IsInternalRep( s ) then
         TryNextMethod();
     fi;
-end);
+    s := AsInternalFFE( s );
+    if s = fail then
+        TryNextMethod();
+    fi;
+    return m * s;
+end );
 
 #############################################################################
 ##
@@ -2503,12 +2380,7 @@ InstallMethodWithRandomSource( Randomize,
 
 InstallOtherMethod( MutableCopyMatrix, "for a gf2 matrix",
   [ IsGF2MatrixRep ],
-  function( m )
-    local mm;
-    mm := List(m,ShallowCopy);
-    ConvertToMatrixRep(mm,2);
-    return mm;
-  end );
+  m -> COPY_GF2MAT(m, 2));
 
 InstallMethod( MatElm, "for a gf2 matrix and two integers",
   [ IsGF2MatrixRep, IsPosInt, IsPosInt ],
@@ -2538,11 +2410,15 @@ InstallMethod( ExtractSubMatrix, "for a gf2 matrix, and two lists",
   [IsGF2MatrixRep and IsMatrix, IsList, IsList],
   function( m, rows, cols )
     local mm,r;
+    # only plain lists and ranges select compressed rows
+    if not IsPlistRep(cols) and not IsRangeRep(cols) then
+        cols := PlainListCopy(cols);
+    fi;
     mm := [];
     for r in rows do
         Add(mm, m![r+1]{cols});
     od;
-    ConvertToMatrixRepNC(mm,2);
+    CONV_GF2MAT(mm);
     return mm;
   end );
 
