@@ -141,6 +141,14 @@ gap> x := WreathProductElementList(P, list);;
 gap> list = ListWreathProductElement(G, x);
 true
 
+# The top group permutes the components
+gap> K := Group((1,2,3));;
+gap> H := SymmetricGroup(4);;
+gap> G := WreathProductProductAction(K, H);;
+gap> ForAll(H, h -> ForAll([1 .. 4], i ->
+>      (K.1 ^ Embedding(G, i)) ^ (h ^ Embedding(G, 5)) = K.1 ^ Embedding(G, i ^ h)));
+true
+
 # K and H do not act on [1 .. n]
 gap> K := Group((2,3,5));;
 gap> H := Group((2,4), (4,7));;

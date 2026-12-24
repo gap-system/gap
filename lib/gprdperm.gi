@@ -997,12 +997,12 @@ BindGlobal( "WreathProductElementProductAction", function(baseComps, top, degK)
   local degI, images, weight, i;
 
   degI := Length(baseComps);
-  # After step i, images contains the images of those tuples (t_1, ..., t_degI)
-  # whose entries t_{i+1}, ..., t_degI are all equal to 1.
+  # The i-th base component acts on the entry t_{degI+1-i}.
+  # After the step for i, images contains the images of those tuples
+  # (t_1, ..., t_degI) where only the first degI+1-i entries differ from 1.
   images := [1];
-  for i in [1 .. degI] do
-    # The top component acts on the entries in reverse order.
-    weight := degK ^ (degI - (degI + 1 - i) ^ top);
+  for i in [degI, degI - 1 .. 1] do
+    weight := degK ^ (degI - i ^ top);
     images := Concatenation(List([1 .. degK],
                                  t -> images + (t ^ baseComps[i] - 1) * weight));
   od;
@@ -1081,7 +1081,8 @@ function(G, x, testDecomposition)
       Append(comp, ListWithIdenticalEntries(info.degI - Length(comp), 1));
     od;
     for j in [1 .. info.degI] do
-      list[j] := PermList(List([1 .. degK], i -> imageComponents[i,j]));
+      list[j] := PermList(List([1 .. degK],
+                               i -> imageComponents[i, info.degI + 1 - j]));
       if list[j] = fail then
         return fail;
       fi;
@@ -1169,7 +1170,8 @@ InstallGlobalFunction( WreathProductProductAction, function( G, H )
             if not IsOne(q) then
               Add(gens,q);
             fi;
-            Add(basegens[i],q);
+            # The top group permutes the entries in reverse order, see below.
+            Add(basegens[n + 1 - i],q);
             val := Val;
         od;
     od;
