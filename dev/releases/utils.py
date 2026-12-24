@@ -30,9 +30,14 @@ def warning(msg: str) -> None:
     print("\033[33m" + msg + "\033[0m", file=sys.stderr)
 
 
+# print error in red
+def error_message(msg: str) -> None:
+    print("\033[31m" + msg + "\033[0m", file=sys.stderr)
+
+
 # print error in red and exit
 def error(msg: str) -> NoReturn:
-    print("\033[31m" + msg + "\033[0m", file=sys.stderr)
+    error_message(msg)
     sys.exit(1)
 
 

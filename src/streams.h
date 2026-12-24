@@ -57,6 +57,14 @@ enum {
     COMMAND_STATUS_QQUIT = 4,
 };
 
+// Values of the 'status' component returned by CHECK_ALL_COMMANDS; exported
+// to GAP under the same names.
+enum {
+    INPUT_COMPLETE = 0,
+    INPUT_INCOMPLETE = 1,
+    INPUT_ERROR = 2,
+};
+
 
 /****************************************************************************
 **

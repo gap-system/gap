@@ -4841,6 +4841,9 @@ end);
 # for compact matrices (FL)
 BindGlobal("POW_MAT_INT", function(mat, n)
   local d, k, limit, f, st, op, e, x, t, ti, mm, pol;
+  if n = 1 then
+    return POW_OBJ_INT(mat, 1);
+  fi;
   d := NrRows(mat);
   # Decide between repeated squaring (POW_OBJ_INT, about Log2(n) matrix
   # multiplications) and the method below, which has a considerable fixed
