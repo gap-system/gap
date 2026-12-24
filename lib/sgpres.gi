@@ -2529,6 +2529,15 @@ local MRep,MMerge,ct,offset,l,q,i,c,x,d,p,pp,mu,nu,aug,v,Sekundant;
       od;
     until c=false;
 
+    # w still is the same element: each replacement above put a generator in
+    # place of its defining word. As at the start, at most one letter needs
+    # no new generator. So every secondary word has two or more letters and
+    # each replacement shortens w; an empty one would match at every
+    # position and the loop above would not end.
+    if Length(w)<=1 then
+      return w;
+    fi;
+
     DATA.secount:=DATA.secount+1;
     DATA.secondary[DATA.secount]:=w;
     return [DATA.secount];
