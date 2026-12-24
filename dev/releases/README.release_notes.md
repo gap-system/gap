@@ -54,9 +54,10 @@ to the release in question:
   count, plus those labelled `backport-to-4.13-DONE` (see
   [`README.md`](README.md)).
 
-Pull requests listed in `CHANGES.md` for an earlier release, such as those
-backported to `stable-4.12`, are left out. Which of the others are listed, and
-how, is determined by their *labels*:
+Pull requests already listed in `CHANGES.md` are left out: for `4.13.0` those
+listed for any earlier release, such as backports to `stable-4.12`; for `4.13.1`
+only those listed for `4.13.0`. Which of the others are listed, and how, is
+determined by their *labels*:
 
 - Pull requests with the label `release notes: not needed` are **not** listed.
 

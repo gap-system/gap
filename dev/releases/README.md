@@ -18,6 +18,8 @@ Betas of `X.Y.0`, such as `X.Y.0-beta1`, can be tagged in two ways:
   made this way. In the steps below, use `master` in place of `stable-X.Y`.
 - On `stable-X.Y`; 4.17.0-beta1 was made this way, right after branching.
 
+A beta stays a pre-release on GitHub, so stop after step 5 of the quick guide.
+
 Either way, create `stable-X.Y` with `dev/releases/create_stable_branch.py Y` before
 the final `X.Y.0`. From then on, changes reach `X.Y.0` only by backporting:
 label their pull requests `backport-to-X.Y`, and `backport-to-X.Y-DONE` once
@@ -152,6 +154,8 @@ Once all the above has been completed, do the following:
 - Update <https://www.wikidata.org/wiki/Q677161>
 - Update <https://en.wikipedia.org/wiki/GAP_(computer_algebra_system)>
   (and possibly also translations)
+- Copy the section for the release in `CHANGES.md` from `stable-X.Y` to `master`;
+  `release_notes.py` relies on it to not list the same pull requests again
 - Close the GitHub milestone for the release, if there is one, and move any
   issues still open in it to the next milestone
 - Look for merged pull requests still labelled `backport-to-X.Y` which did not
