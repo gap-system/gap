@@ -5834,7 +5834,15 @@ InstallOtherMethod( KnowsHowToDecompose,"trivial group",true,
 InstallMethod( KnowsHowToDecompose,
     "group: use GeneratorsOfGroup",
     [ IsGroup ],
-    G -> KnowsHowToDecompose( G, GeneratorsOfGroup( G ) ) );
+function( G )
+  if not KnowsHowToDecompose( G, GeneratorsOfGroup( G ) ) then
+    return false;
+  fi;
+
+  # value storing is off for this property, see its declaration
+  SetKnowsHowToDecompose( G, true );
+  return true;
+end );
 
 
 #############################################################################
