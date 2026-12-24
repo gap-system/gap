@@ -406,6 +406,29 @@ static Obj FuncSHELL(Obj self,
     return (Obj)0;
 }
 
+/****************************************************************************
+**
+*F  RunAtExitFunctions() . . . . . . . . . . . . . . . call 'PROGRAM_CLEAN_UP'
+**
+**  The GAP binary calls this after reading 'lib/init.g', not 'init.g'
+**  itself: a QUIT, or quitting a break loop, while reading a file or '-c'
+**  string from the command line aborts the read of 'init.g', and libgap
+**  reads 'init.g' on initialisation.
+*/
+static void RunAtExitFunctions(void)
+{
+    // a QUIT outside SHELL leaves these set, and every function call would
+    // then throw on return
+    if (STATE(UserHasQUIT))
+        AssGVarWithoutReadOnlyCheck(QUITTINGGVar, True);
+    STATE(UserHasQuit) = FALSE;
+    STATE(UserHasQUIT) = FALSE;
+
+    Obj cleanUp = ValGVar(GVarName("PROGRAM_CLEAN_UP"));
+    if (cleanUp != 0 && IS_FUNC(cleanUp))
+        Call0ArgsInNewReader(cleanUp);
+}
+
 int realmain(int argc, const char * argv[])
 {
   UInt                type;                   // result of compile
@@ -434,6 +457,7 @@ int realmain(int argc, const char * argv[])
       return ( type == 0 ) ? 1 : 0;
     }
   }
+  RunAtExitFunctions();
   return SystemErrorCode;
 }
 
