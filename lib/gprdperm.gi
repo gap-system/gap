@@ -909,14 +909,29 @@ end );
 InstallOtherMethod( Projection,"perm wreath product", true,
   [ IsPermGroup and HasWreathProductInfo ],0,
 function( W )
-local  info, proj, H, degI, degK, constPoints, projFunc;
+local  info, proj, H, degI, degK, constPoints, projFunc, shift, actHom;
   info := WreathProductInfo( W );
   if IsBound( info.projection ) then return info.projection; fi;
+
+  # The components are numbered by [1 .. degI],
+  # but the acting group moves the points in domI.
+  shift := MappingPermListList([1 .. info.degI], info.domI);
 
   # Imprimitive Action, tuple (i, j) corresponds
   # to point i + degK * (j - 1)
   if IsBound(info.permimpr) and info.permimpr=true then
     proj:=ActionHomomorphism(W,info.components,OnSets,"surjective");
+    if not IsOne(shift) then
+      actHom := proj;
+      proj := GroupHomomorphismByFunction(W, info.groups[2], function(x)
+        local h;
+        h := x ^ actHom;
+        if h = fail then
+          return fail;
+        fi;
+        return h ^ shift;
+      end);
+    fi;
   # Primitive Action, tuple (t_1, ..., t_degI) corresponds
   # to point Sum_{i=1}^degI t_i * degK ^ (i - 1)
   elif IsBound(info.productType) and info.productType=true then
@@ -926,7 +941,7 @@ local  info, proj, H, degI, degK, constPoints, projFunc;
     # i.e. [2, 1, 1, ...], [1, 2, 1, ...], [1, 1, 2, ...], ...
     constPoints := Concatenation([0], List([0 .. degI - 1], i -> degK ^ i)) + 1;
     projFunc := function(x)
-      local imageComponents, i, comp, topImages;
+      local imageComponents, i, comp, topImages, h;
       # Let x = (f_1, ..., f_m; h).
       # imageComponents = [ [1 ^ f_1, 1 ^ f_2, 1 ^ f_3, ...] ^ (1, h)
       #                     [2 ^ f_1, 1 ^ f_2, 1 ^ f_3, ...] ^ (1, h),
@@ -950,7 +965,11 @@ local  info, proj, H, degI, degK, constPoints, projFunc;
       topImages := List([0 .. degI - 1], i -> PositionProperty([0 .. degI - 1],
                         j -> imageComponents[1, degI - j] <>
                              imageComponents[degI - i + 1, degI - j]));
-      return PermList(topImages);
+      h := PermList(topImages);
+      if h = fail then
+        return fail;
+      fi;
+      return h ^ shift;
     end;
     proj := GroupHomomorphismByFunction(W, info.groups[2], projFunc);
   else # weird cases where we use `hom` for the construction of the wreath product
@@ -968,20 +987,62 @@ end);
 
 #############################################################################
 ##
+#F  WreathProductElementProductAction( <baseComps>, <top>, <degK> )
+##
+##  Return the permutation induced in product action by the element with base
+##  components <baseComps>, a list of permutations of [ 1 .. <degK> ], and
+##  top component <top>, a permutation of [ 1 .. Length( <baseComps> ) ].
+##
+BindGlobal( "WreathProductElementProductAction", function(baseComps, top, degK)
+  local degI, images, weight, i;
+
+  degI := Length(baseComps);
+  # The i-th base component acts on the entry t_{degI+1-i}.
+  # After the step for i, images contains the images of those tuples
+  # (t_1, ..., t_degI) where only the first degI+1-i entries differ from 1.
+  images := [1];
+  for i in [degI, degI - 1 .. 1] do
+    weight := degK ^ (degI - i ^ top);
+    images := Concatenation(List([1 .. degK],
+                                 t -> images + (t ^ baseComps[i] - 1) * weight));
+  od;
+  return PermList(images);
+end);
+
+#############################################################################
+##
 #M  ListWreathProductElementNC( <G>, <x> )
 ##
 InstallMethod( ListWreathProductElementNC, "perm wreath product", true,
  [ IsPermGroup and HasWreathProductInfo, IsObject, IsBool ], 0,
 function(G, x, testDecomposition)
-  local info, list, h, hIm, f, degK, i, j, constPoints, imageComponents, comp, restPerm;
+  local info, isProductAction, list, h, hIm, top, f, degK, deg, i, j,
+        constPoints, imageComponents, comp, restPerm, shift;
 
   info := WreathProductInfo(G);
+  isProductAction := IsBound(info.productType) and info.productType;
+  if isProductAction then
+    degK := NrMovedPoints(info.groups[1]);
+    deg := degK ^ info.degI;
+  else
+    deg := Last(Last(info.components));
+  fi;
+  if LargestMovedPoint(x) > deg then
+    return fail;
+  fi;
   # The top group element
   h := x ^ Projection(G);
   if h = fail then
     return fail;
   fi;
-  hIm := ImageElm(Embedding(G, info.degI + 1), h);
+  if isProductAction then
+    # Do not use the embedding of the top group, as h need not lie in it.
+    top := h ^ MappingPermListList(info.domI, [1 .. info.degI]);
+    hIm := WreathProductElementProductAction(
+             ListWithIdenticalEntries(info.degI, ()), top, degK);
+  else
+    hIm := ImageElm(Embedding(G, info.degI + 1), h);
+  fi;
   if hIm = fail then
     return fail;
   fi;
@@ -997,12 +1058,11 @@ function(G, x, testDecomposition)
         if restPerm = fail then
           return fail;
         fi;
-        list[i] := restPerm ^ info.perms[i];
+        list[i] := restPerm ^ (info.perms[i] ^ -1);
     od;
   # Primitive Action, tuple (t_1, ..., t_degI) corresponds
   # to point Sum_{i=1}^degI t_i * degK ^ (i - 1)
-  elif IsBound(info.productType) and info.productType then
-    degK := NrMovedPoints(info.groups[1]);
+  elif isProductAction then
     # constPoints correspond to [1, 1, 1, ...], [2, 2, 2, ...], ...
     constPoints := List([0 .. degK - 1], i -> Sum([0 .. info.degI - 1],
                                                   j -> i * degK ^ j)) + 1;
@@ -1021,10 +1081,20 @@ function(G, x, testDecomposition)
       Append(comp, ListWithIdenticalEntries(info.degI - Length(comp), 1));
     od;
     for j in [1 .. info.degI] do
-      list[j] := PermList(List([1 .. degK], i -> imageComponents[i,j]));
+      list[j] := PermList(List([1 .. degK],
+                               i -> imageComponents[i, info.degI + 1 - j]));
       if list[j] = fail then
         return fail;
       fi;
+    od;
+    # So far only the images of a few points were considered.
+    if testDecomposition and x <> WreathProductElementProductAction(
+                                    list{[1 .. info.degI]}, top, degK) then
+      return fail;
+    fi;
+    shift := MappingPermListList([1 .. degK], MovedPoints(info.groups[1]));
+    for j in [1 .. info.degI] do
+      list[j] := list[j] ^ shift;
     od;
   else
     ErrorNoReturn("Error: cannot determine which action ",
@@ -1100,7 +1170,8 @@ InstallGlobalFunction( WreathProductProductAction, function( G, H )
             if not IsOne(q) then
               Add(gens,q);
             fi;
-            Add(basegens[i],q);
+            # The top group permutes the entries in reverse order, see below.
+            Add(basegens[n + 1 - i],q);
             val := Val;
         od;
     od;
@@ -1141,6 +1212,7 @@ InstallGlobalFunction( WreathProductProductAction, function( G, H )
       alpha  := map,
       I      := I,
       degI   := degI,
+      domI   := domI,
       productType:=true,
       basegens := basegens,
       base   := SubgroupNC(W,Flat(basegens)),
