@@ -684,6 +684,7 @@ static const CompilerT Compilers[] = {
     COMPILER_(STAT_PROCCALL_5ARGS, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
     COMPILER_(STAT_PROCCALL_6ARGS, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
     COMPILER_(STAT_PROCCALL_XARGS, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
+    COMPILER_(STAT_PROCCALL_SPLAT, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
 
     COMPILER_(STAT_PROCCALL_OPTS, ARG_EXPR_("opts"), ARG_STAT_("call")),
 
@@ -840,6 +841,7 @@ static const CompilerT Compilers[] = {
     COMPILER_(EXPR_FUNCCALL_5ARGS, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
     COMPILER_(EXPR_FUNCCALL_6ARGS, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
     COMPILER_(EXPR_FUNCCALL_XARGS, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
+    COMPILER_(EXPR_FUNCCALL_SPLAT, ARG_EXPR_("funcref"), ARGS_EXPR("args")),
 
     COMPILER(EXPR_FUNC, SyntaxTreeFuncExpr, SyntaxTreeCodeFunc),
 
@@ -875,10 +877,13 @@ static const CompilerT Compilers[] = {
     COMPILER_(EXPR_PERM_CYCLE, ARGS_EXPR("points")),
     COMPILER_(EXPR_LIST, ARGS_EXPR("list")),
     COMPILER_(EXPR_LIST_TILDE, ARGS_EXPR("list")),
+    COMPILER_(EXPR_LIST_SPLAT, ARGS_EXPR("list")),
     COMPILER(EXPR_RANGE, SyntaxTreeRangeExpr, SyntaxTreeCodeRangeExpr),
     COMPILER(EXPR_STRING, SyntaxTreeEvalCompiler, SyntaxTreeCodeValue),
     COMPILER(EXPR_REC, SyntaxTreeRecExpr, SyntaxTreeCodeRecExpr),
     COMPILER(EXPR_REC_TILDE, SyntaxTreeRecExpr, SyntaxTreeCodeRecExpr),
+
+    COMPILER_(EXPR_SPLAT, ARG_EXPR_("op")),
 
     COMPILER(
         EXPR_FLOAT_EAGER, SyntaxTreeFloatEager, SyntaxTreeCodeFloatEager),

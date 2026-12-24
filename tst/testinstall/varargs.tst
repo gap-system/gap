@@ -84,7 +84,7 @@ gap> [1..2];
 gap> [1...2];
 Syntax error: Only two dots in a range in stream:1
 [1...2];
-  ^^^
+     ^
 gap> f := function(a,arg) return [a,arg]; end;
 function( a, arg ) ... end
 gap> f(1,2);

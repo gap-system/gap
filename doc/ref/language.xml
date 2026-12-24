@@ -174,10 +174,12 @@ Operator and delimiter symbols are
 +    -    *    /    ^    ~   !.
 =    <>   <    <=   >    >=  ![
 :=   .    ..   ->   ,    ;   [
-]    {    }    (    )    :
+]    {    }    (    )    :   ...
 ]]></Listing>
 <P/>
 For <C>~</C>, see <Ref Subsect="Tilde Expressions"/>.
+For <C>...</C>, see <Ref Sect="Function"/> and
+<Ref Subsect="Function Call With Arguments"/>.
 <P/>
 Note also that during the process of scanning all whitespace is removed
 (see <Ref Sect="Whitespaces"/>).
@@ -1170,7 +1172,8 @@ such as a reference to an element of a list
 <C><A>list-var</A>[<A>int-expr</A>]</C>,
 or to a component of a record (see Chapter&nbsp;<Ref Chap="Records"/>)
 <C><A>record-var</A>.<A>ident</A></C>.
-In any case &GAP; tests whether the value is a function.
+Next &GAP; evaluates the arguments <A>arg-expr</A>s from left to right.
+Then it tests whether the value of <A>function-var</A> is a function.
 If it is not, &GAP; signals an error.
 <P/>
 <Index Subkey="with a variable number of arguments, calling">functions</Index>
@@ -1191,8 +1194,7 @@ Remember that a variable is a location in a &GAP; program
 that points to a value. Thus for  each formal argument and for each
 formal local such a location is allocated.
 <P/>
-Next the arguments <A>arg-expr</A>s are evaluated from left to right,
-and the values are assigned
+Next the values of the arguments are assigned
 to the newly created variables corresponding to the formal arguments. Of
 course the first value is assigned to the new variable corresponding to
 the first formal argument, the second  value  is assigned to the new
@@ -1238,6 +1240,30 @@ function call.
 <Log><![CDATA[
 gap> RightCosets( G, Intersection( U, V ) );;
 ]]></Log>
+<P/>
+<Index Key="..." Subkey="in a function call"><C>...</C></Index>
+<Index Subkey="in a function call">splat</Index>
+An argument followed by <C>...</C>, a <E>splat</E>, must be a list, whose
+entries are passed as separate arguments in its place.
+A splat passes the entries its list has when it is evaluated; an empty
+list passes none.
+The number of arguments that has to agree with the formal arguments
+counts these entries.
+A list with holes is an error, unless the function is not a &GAP; function
+but an object with a method for <Ref Oper="CallFuncList"/>, which then gets
+a list with holes.
+So <C><A>function-var</A>( a, x..., b )</C> is the same as
+<C>CallFuncList( <A>function-var</A>, [ a, x..., b ] )</C>
+(see <Ref Sect="List Categories"/> for <C>x...</C> in a list).
+This syntax was introduced in &GAP;&nbsp;4.18.
+<P/>
+<Example><![CDATA[
+gap> x := [ 3, 7, 5 ];;
+gap> Maximum( x... );
+7
+gap> Print( 1, x..., 2, "\n" );
+13752
+]]></Example>
 
 </Subsection>
 
