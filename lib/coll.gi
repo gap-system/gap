@@ -2814,17 +2814,6 @@ end);
 InstallMethod(CanEasilyCompareElements,"family: default false",
   [IsFamily], ReturnFalse);
 
-InstallOtherMethod(SetCanEasilyCompareElements,"family setter",
-  [IsFamily,IsObject],
-function(fam,val)
-  # if the value is `true' we want to store it and to imply it for elements
-  if val=true then
-    fam!.IMP_FLAGS:=WITH_IMPS_FLAGS(AND_FLAGS(fam!.IMP_FLAGS,
-                                              CanEasilyCompareElements ) );
-  fi;
-  TryNextMethod();
-end);
-
 #############################################################################
 ##
 #M  CanEasilySortElements( <obj> )
@@ -2848,17 +2837,6 @@ end);
 
 InstallMethod(CanEasilySortElements,"family: default false",
   [IsFamily],ReturnFalse);
-
-InstallOtherMethod(SetCanEasilySortElements,"family setter",
-  [IsFamily,IsObject],
-function(fam,val)
-  # if the value is `true' we want to store it and to imply it for elements
-  if val=true then
-    fam!.IMP_FLAGS:=WITH_IMPS_FLAGS(AND_FLAGS(fam!.IMP_FLAGS,
-                                              CanEasilySortElements ) );
-  fi;
-  TryNextMethod();
-end);
 
 InstallMethod( CanComputeIsSubset,"default: no, unless identical",
   [IsObject,IsObject],IsIdenticalObj);
