@@ -60,6 +60,17 @@ DeclareRepresentation( "IsNumeratorParentLayersForExponentsRep",
 
 #############################################################################
 ##
+#R  IsNumeratorEATailForExponentsRep(<obj>)
+##
+##  modulo pcgs in this representation compute exponents from those of the
+##  numerator: denominator generators above an elementary abelian tail of
+##  the numerator are divided off, and exponents in the tail are obtained by
+##  linear algebra.
+DeclareRepresentation( "IsNumeratorEATailForExponentsRep",
+    IsModuloPcgsRep );
+
+#############################################################################
+##
 #M  IsBound[ <pos> ]
 ##
 InstallMethod( IsBound\[\],
@@ -209,7 +220,7 @@ InstallMethod( ModuloPcgsByPcSequenceNC, "generic method for pcgs mod pcgs",
 function( home, list, modulo )
     local   pcgs,  wm,  wp,  wd,  pcs,  filter,  new,
     i,depthsInParent,dd,par,sel,
-    pcsexp,denexp,bascha,idx,sep,sed,mat;
+    pcsexp,denexp,bascha,idx,sep,sed,mat,eatail,p,ro,ti,tsel;
 
     # <list> is a pcgs for the sum of <list> and <modulo>
     if IsPcgs(list) and (ParentPcgs(modulo) = list or IsSubset(list,modulo))
@@ -242,6 +253,7 @@ function( home, list, modulo )
 
     depthsInParent:=fail; # do not set by default
     dd:=fail; # do not set by default
+    eatail:=fail; # do not set by default
     if IsEmpty(wd) or Last(wd) = Length(wd)  then
         filter := filter and IsModuloTailPcgsRep;
         # are we even: tail mod further tail?
@@ -272,7 +284,15 @@ function( home, list, modulo )
         fi;
         depthsInParent:=pcgs!.depthsInParent{wd};
       else
-        if HasParentPcgs(pcgs) and
+        i:=IndexOfElementaryAbelianTail(pcgs);
+        if Minimum(wm)>=i or (IsPrimeOrdersPcgs(pcgs) and
+          HasIsFamilyPcgs(pcgs) and IsFamilyPcgs(pcgs)) then
+          # the denominator lies in an elementary abelian tail of the
+          # numerator, or numerator exponents are cheap enough to divide off
+          # the denominator generators above the tail
+          eatail:=i;
+          filter:=filter and IsNumeratorEATailForExponentsRep;
+        elif HasParentPcgs(pcgs) and
           IsPcgsElementaryAbelianSeries(ParentPcgs(pcgs)) then
           par:=ParentPcgs(pcgs);
           depthsInParent:=List(pcs,x->DepthOfPcElement(par,x));
@@ -328,6 +348,35 @@ function( home, list, modulo )
       new!.numeratorParent:=ParentPcgs(pcgs);
       new!.depthsInParent:=depthsInParent;
       new!.parentZeroVector:=ParentPcgs(pcgs)!.zeroVector;
+    fi;
+
+    if eatail<>fail then
+      # denominator generators above the tail, with leading exponent 1
+      ro:=RelativeOrders(pcgs);
+      sel:=Filtered([1..Length(wm)],k->wm[k]<eatail);
+      new!.upperDepths:=wm{sel};
+      new!.upperOrders:=ro{wm{sel}};
+      new!.upperGenerators:=List(sel,k->modulo[k]^
+        ((1/LeadingExponentOfPcElement(pcgs,modulo[k])) mod ro[wm[k]]));
+
+      # row reduced basis of the denominator within the tail, as integer
+      # vectors at the positions of <new>; the tail starts at <ti> in <new>
+      ti:=PositionSorted(wd,eatail);
+      tsel:=Filtered([1..Length(wm)],k->wm[k]>=eatail);
+      if Length(tsel)>0 then
+        p:=ro[eatail];
+        mat:=List(modulo{tsel},
+          x->ExponentsOfPcElement(pcgs,x,[eatail..Length(pcgs)]));
+        mat:=TriangulizedMat(ImmutableMatrix(GF(p),mat*One(GF(p))));
+        sel:=wd{[ti..Length(wd)]}-eatail+1;
+        new!.tailReduction:=List(mat,r->Concatenation(
+          ListWithIdenticalEntries(ti-1,0),List(r{sel},Int)));
+        new!.tailPrime:=p;
+      fi;
+      new!.numeratorDepths:=wd;
+      new!.eaTailStart:=ti;
+      new!.tailPivotDepths:=wm{tsel};
+      new!.tailZero:=ListWithIdenticalEntries(Length(tsel),0);
     fi;
 
     if dd<>fail then
@@ -1177,3 +1226,119 @@ function( pcgs, ind )
     pcgs!.depthsInParent[ind]) # depth of the element in the parent
                                 {pcgs!.depthsInParent};
 end );
+
+#############################################################################
+##
+#F  EXPONENTS_MODULO_EA_TAIL( <modulo-pcgs>, <exp>, <elm> )
+##
+##  maps the exponents <exp> of <elm> with respect to the numerator of a
+##  modulo pcgs in `IsNumeratorEATailForExponentsRep' to exponents with
+##  respect to the modulo pcgs. <elm> may be `fail', it is then only
+##  constructed if needed.
+##
+BindGlobal( "EXPONENTS_MODULO_EA_TAIL", function( pcgs, exp, elm )
+  local num, d, i, res, c, p, rows, k, tail;
+
+  # Divide off the denominator generators above the tail, from the top.
+  # Multiplying from the right by an element of depth <d> leaves the
+  # exponents above <d> unchanged.
+  num := NumeratorOfModuloPcgs(pcgs);
+  for i in [ 1 .. Length(pcgs!.upperDepths) ] do
+    d := pcgs!.upperDepths[i];
+    if exp[d] <> 0 then
+      if elm = fail then
+        elm := PcElementByExponentsNC(num, exp);
+      fi;
+      elm := elm * pcgs!.upperGenerators[i]^(pcgs!.upperOrders[i] - exp[d]);
+      exp := ExponentsOfPcElement(num, elm);
+    fi;
+  od;
+
+  # dividing off denominator elements in the tail does not change the
+  # exponents above it
+  res := exp{pcgs!.numeratorDepths};
+  c := exp{pcgs!.tailPivotDepths};
+  if c = pcgs!.tailZero then
+    return res;
+  fi;
+
+  # clear the pivot entries with the row reduced denominator basis
+  p := pcgs!.tailPrime;
+  rows := pcgs!.tailReduction;
+  k := PositionNonZero(c);
+  while k <= Length(c) do
+    AddRowVector(res, rows[k], p - c[k]);
+    k := PositionNonZero(c, k);
+  od;
+
+  # head generators may have relative orders other than <p>
+  tail := [ pcgs!.eaTailStart .. Length(res) ];
+  res{tail} := res{tail} mod p;
+  return res;
+end );
+
+#############################################################################
+##
+#M  ExponentsOfPcElement( <numerator-ea-tail-pcgs>, <elm> )
+##
+InstallOtherMethod( ExponentsOfPcElement, "numerator EA tail",
+    IsCollsElms,
+    [ IsModuloPcgs and IsNumeratorEATailForExponentsRep, IsObject ], 0,
+function( pcgs, elm )
+  return EXPONENTS_MODULO_EA_TAIL(pcgs,
+           ExponentsOfPcElement(NumeratorOfModuloPcgs(pcgs), elm), elm);
+end );
+
+#############################################################################
+##
+#M  ExponentsOfPcElement( <numerator-ea-tail-pcgs>, <elm>, <subrange> )
+##
+InstallOtherMethod( ExponentsOfPcElement, "numerator EA tail, subrange",
+    IsCollsElmsX,
+    [ IsModuloPcgs and IsNumeratorEATailForExponentsRep, IsObject,
+      IsList ], 0,
+function( pcgs, elm, range )
+  return ExponentsOfPcElement(pcgs, elm){range};
+end );
+
+#############################################################################
+##
+#M  ExponentsOfConjugate( <numerator-ea-tail-pcgs>, <i>, <j> )
+##
+InstallOtherMethod( ExponentsOfConjugate, "numerator EA tail", true,
+    [ IsModuloPcgs and IsNumeratorEATailForExponentsRep, IsPosInt,
+      IsPosInt ], 0,
+function( pcgs, i, j )
+  local exp;
+  if i >= pcgs!.eaTailStart and j >= pcgs!.eaTailStart then
+    exp := ShallowCopy(pcgs!.zeroVector);
+    exp[i] := 1;
+    return exp;
+  fi;
+  return EXPONENTS_MODULO_EA_TAIL(pcgs,
+           ExponentsOfConjugate(NumeratorOfModuloPcgs(pcgs),
+             pcgs!.numeratorDepths[i], pcgs!.numeratorDepths[j]), fail);
+end );
+
+#############################################################################
+##
+#M  ExponentsOfRelativePower( <numerator-ea-tail-pcgs>, <i> )
+##
+InstallOtherMethod( ExponentsOfRelativePower, "numerator EA tail", true,
+    [ IsModuloPcgs and IsNumeratorEATailForExponentsRep, IsPosInt ], 0,
+function( pcgs, i )
+  if i >= pcgs!.eaTailStart then
+    return ShallowCopy(pcgs!.zeroVector);
+  fi;
+  return EXPONENTS_MODULO_EA_TAIL(pcgs,
+           ExponentsOfRelativePower(NumeratorOfModuloPcgs(pcgs),
+             pcgs!.numeratorDepths[i]), fail);
+end );
+
+#############################################################################
+##
+#M  IndexOfElementaryAbelianTail( <numerator-ea-tail-pcgs> )
+##
+InstallMethod( IndexOfElementaryAbelianTail, "numerator EA tail",
+    [ IsModuloPcgs and IsNumeratorEATailForExponentsRep ],
+    pcgs -> pcgs!.eaTailStart );
