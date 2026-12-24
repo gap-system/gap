@@ -323,10 +323,11 @@ gap> GAP_abspath("\\a");
 #
 # READ_EVAL_COMMANDS
 #
-gap> statusName := st -> ["OK", "ERROR", "RETURN", "QUIT", "QQUIT"][st + 1];;
+gap> statusName := st -> ["OK", "ERROR", "RETURN", "QUIT", "QQUIT", "EOF"][st + 1];;
 gap> List([COMMAND_STATUS_OK, COMMAND_STATUS_ERROR, COMMAND_STATUS_RETURN,
->          COMMAND_STATUS_QUIT, COMMAND_STATUS_QQUIT], statusName);
-[ "OK", "ERROR", "RETURN", "QUIT", "QQUIT" ]
+>          COMMAND_STATUS_QUIT, COMMAND_STATUS_QQUIT, COMMAND_STATUS_EOF],
+>      statusName);
+[ "OK", "ERROR", "RETURN", "QUIT", "QQUIT", "EOF" ]
 gap> recs := [];;
 gap> collect := function(r) Add(recs, r); return true; end;;
 gap> READ_EVAL_COMMANDS(InputTextString("1+1; x := 5;; Print(\"hi\\n\"); 1/0; 3;"),
@@ -347,6 +348,8 @@ gap> recs[3].output;
 gap> recs[4].errors;
 "Error, Rational operations: <divisor> must not be zero\n"
 gap> ForAll(recs, r -> IsBound(r.output) and IsBound(r.errors));
+true
+gap> ForAll(recs, r -> IsInt(r.time) and r.time >= 0);
 true
 
 # The raw first token distinguishes help, pragmas and ordinary statements.
@@ -466,6 +469,83 @@ nteger 1)
 gap> READ_EVAL_COMMANDS(InputTextString("1;"), rec(), r -> 7);
 Error, READ_EVAL_COMMANDS: <callback> must return 'true' or 'false' (not the i\
 nteger 7)
+
+#
+# READ_EVAL_ONE_COMMAND
+#
+gap> readAll := function(s, options)
+>      local recs, r;
+>      recs := [];
+>      repeat
+>        r := READ_EVAL_ONE_COMMAND(s, options);
+>        Add(recs, r);
+>      until r.status = COMMAND_STATUS_EOF;
+>      return recs;
+>    end;;
+gap> recs := readAll(InputTextString("1+1; x := 5;; Print(\"hi\\n\"); 1/0; 3;"),
+>        rec(captureOutput := true, captureErrors := true));;
+gap> List(recs, r -> statusName(r.status));
+[ "OK", "OK", "OK", "ERROR", "OK", "EOF" ]
+gap> recs[1].value; recs[2].dualSemicolon; recs[3].output; recs[4].errors;
+2
+true
+"hi\n"
+"Error, Rational operations: <divisor> must not be zero\n"
+gap> ForAll(recs{[1 .. 5]}, r -> IsInt(r.time) and r.time >= 0);
+true
+gap> recs[6];
+rec( status := 5 )
+
+# a statement spanning lines; quit and return do not stop reading
+gap> recs := readAll(InputTextString(
+>        "f := function(a)\n  return a+1;\nend;; f(2); quit; return 4; 5;"),
+>        rec());;
+gap> List(recs, r -> statusName(r.status));
+[ "OK", "OK", "QUIT", "RETURN", "OK", "EOF" ]
+gap> recs[2].value; recs[4].value; recs[5].value;
+3
+4
+5
+
+# reading continues after a syntax error
+gap> recs := readAll(InputTextString("y := ; 4;"), rec(captureErrors := true));;
+gap> List(recs, r -> statusName(r.status));
+[ "ERROR", "OK", "EOF" ]
+gap> StartsWith(recs[1].errors, "Syntax error: expression expected");
+true
+gap> recs[2].value;
+4
+
+# incomplete input is a syntax error; blank input is at its end
+gap> List(readAll(InputTextString("if true then"), rec(captureErrors := true)),
+>      r -> statusName(r.status));
+[ "ERROR", "EOF" ]
+gap> List(readAll(InputTextString(""), rec()), r -> statusName(r.status));
+[ "EOF" ]
+gap> List(readAll(InputTextString(" \n# comment\n"), rec()),
+>      r -> statusName(r.status));
+[ "EOF" ]
+
+# unused input on the line is returned to a file stream
+gap> fn := Filename(DirectoryTemporary(), "read-eval-one.g");;
+gap> PrintTo(fn, "one_a := 1; one_b := 2;\none_c := 3;\n");
+gap> s := InputTextFile(fn);;
+gap> List([1 .. 4], i -> statusName(READ_EVAL_ONE_COMMAND(s, rec()).status));
+[ "OK", "OK", "OK", "EOF" ]
+gap> [one_a, one_b, one_c];
+[ 1, 2, 3 ]
+gap> CloseStream(s);
+
+# argument checking
+gap> READ_EVAL_ONE_COMMAND(fail, rec());
+Error, READ_EVAL_ONE_COMMAND: <instream> must be an input stream (not the valu\
+e 'fail')
+gap> READ_EVAL_ONE_COMMAND(InputTextString("1;"), fail);
+Error, READ_EVAL_ONE_COMMAND: <options> must be a plain record (not the value \
+'fail')
+gap> READ_EVAL_ONE_COMMAND(InputTextString("1;"), rec(captureOutput := 1));
+Error, READ_EVAL_ONE_COMMAND: <options>.captureOutput must be 'true' or 'false\
+' (not the integer 1)
 
 #
 gap> STOP_TEST("kernel/streams.tst");
