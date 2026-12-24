@@ -140,7 +140,7 @@ DeclareRepresentation("IsBinaryRelationOnPointsRep",
 ##  Representation of generatl equivalence classes
 ##
 DeclareRepresentation("IsEquivalenceRelationDefaultRep",
-        IsAttributeStoringRep);
+        IsNonSPGeneralMapping and IsAttributeStoringRep);
 
 #############################################################################
 ##
