@@ -42,6 +42,31 @@ gap> x ^ Projection(G);
 gap> ListWreathProductElement(G, x);
 fail
 
+# Points outside the domain of G
+gap> ListWreathProductElement(G, (15,16));
+fail
+gap> ListWreathProductElement(G, (1,100));
+fail
+
+# K and H do not act on [1 .. n]
+gap> K := Group((2,3,5));;
+gap> H := Group((2,4), (4,7));;
+gap> G := WreathProduct(K, H);;
+gap> list := [(2,3,5), (), (2,5,3), (2,4,7)];;
+gap> x := WreathProductElementList(G, list);;
+gap> list = ListWreathProductElement(G, x);
+true
+gap> x ^ Projection(G);
+(2,4,7)
+gap> Image(Projection(G)) = H;
+true
+gap> ForAll(H, h -> (h ^ Embedding(G, 4)) ^ Projection(G) = h);
+true
+gap> ForAll(H, h -> PreImagesRepresentative(Embedding(G, 4), h ^ Embedding(G, 4)) = h);
+true
+gap> Size(Kernel(Projection(G))) = Size(K) ^ 3;
+true
+
 #
 # Perm Wreath Product In Product Action
 #
@@ -92,6 +117,44 @@ gap> x ^ Projection(G);
 ()
 gap> ListWreathProductElement(G, x);
 fail
+
+# Base Decomposition fails, although x maps the points that determine
+# the components like an element of the wreath product
+gap> G := WreathProductProductAction(SymmetricGroup(3), SymmetricGroup(2));;
+gap> ForAll(Combinations([1 .. 9], 2),
+>           p -> ListWreathProductElement(G, (p[1], p[2])) = fail);
+true
+
+# Points outside the domain of G
+gap> ListWreathProductElement(G, (9,10));
+fail
+gap> ListWreathProductElement(G, (1,100));
+fail
+
+# Decompose elements of the parent wreath product
+gap> K := Group((1,2,3));;
+gap> H := Group((1,2,3));;
+gap> G := WreathProductProductAction(K, H);;
+gap> P := WreathProductProductAction(SymmetricGroup(3), SymmetricGroup(3));;
+gap> list := [(1,2), (), (2,3), (1,3)];;
+gap> x := WreathProductElementList(P, list);;
+gap> list = ListWreathProductElement(G, x);
+true
+
+# K and H do not act on [1 .. n]
+gap> K := Group((2,3,5));;
+gap> H := Group((2,4), (4,7));;
+gap> G := WreathProductProductAction(K, H);;
+gap> list := [(2,3,5), (), (2,5,3), (2,4,7)];;
+gap> x := WreathProductElementList(G, list);;
+gap> list = ListWreathProductElement(G, x);
+true
+gap> x ^ Projection(G);
+(2,4,7)
+gap> Image(Projection(G)) = H;
+true
+gap> ForAll(H, h -> (h ^ Embedding(G, 4)) ^ Projection(G) = h);
+true
 
 #
 # Matrix Wreath Product
@@ -219,6 +282,12 @@ gap> x ^ Projection(G);
 (1,4,5,3,2)
 gap> ListWreathProductElement(G, x) <> fail;
 true
+
+# Wrong dimension
+gap> ListWreathProductElement(G, IdentityMat(12, GF(3)));
+fail
+gap> ListWreathProductElement(G, IdentityMat(18, GF(3)));
+fail
 
 #
 # Generic Wreath Product
