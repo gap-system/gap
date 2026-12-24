@@ -256,6 +256,11 @@ DeclareCategory( "IsGeneralMapping",
 DeclareCategory( "IsSPGeneralMapping", IsGeneralMapping );
 DeclareCategory( "IsNonSPGeneralMapping", IsGeneralMapping );
 
+# TODO: enable once semigroups (5.8.0) has a release that no longer creates
+# such mappings, see https://github.com/gap-system/gap/pull/6985
+#ForbidFilter( IsSPGeneralMapping and IsNonSPGeneralMapping,
+#    "a general mapping is either structure preserving or not" );
+
 
 #############################################################################
 ##
