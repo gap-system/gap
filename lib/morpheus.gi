@@ -3009,6 +3009,20 @@ local m;
     return IsomorphismPGroups(G,H);
   fi;
 
+  # the random searches used here only terminate for isomorphic groups
+  if Size(G)<=2000 and ID_AVAILABLE(Size(G))<>fail
+    and ValueOption(NO_PRECOMPUTED_DATA_OPTION)<>true
+    and ValueOption("hard")=fail then
+    Info(InfoPerformance,2,"Using Small Groups Library");
+    if IdGroup(G)<>IdGroup(H) then
+      return fail;
+    elif IsSolvableGroup(G) then
+      return IsomorphismSolvableSmallGroups(G,H);
+    else
+      return IsomorphismNonsolvableSmallGroups(G,H);
+    fi;
+  fi;
+
   if Size(SolvableRadical(G))>1 and CanComputeFittingFree(G)
     and not (IsSolvableGroup(G) and Size(G)<=2000
        and ID_AVAILABLE(Size(G))<>fail)
@@ -3042,9 +3056,6 @@ local m;
     Info(InfoPerformance,2,"Using Small Groups Library");
     if IdGroup(G)<>IdGroup(H) then
       return fail;
-    elif ValueOption("hard")=fail
-      and IsSolvableGroup(G) and Size(G) <= 2000 then
-      return IsomorphismSolvableSmallGroups(G,H);
     fi;
   elif AbelianInvariants(G)<>AbelianInvariants(H) then
     return fail;
