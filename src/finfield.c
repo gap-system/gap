@@ -642,34 +642,36 @@ static Obj SumFFEFFE(Obj opL, Obj opR)
     return NEW_FFE( fX, vX );
 }
 
+// For each field <ff> of characteristic p a buffer of 2p entries: first
+// 'IntToFFVTable(<ff>)', then 'FFVToIntTable(<ff>)'
+static Obj IntFF;
+
+static Obj INT_FF(FF ff);
+
+// Return the value of the integer <op> times 1 in <fX>. The first call for
+// <fX> may allocate, so callers fetch 'SUCC_FF( <fX> )' afterwards.
 static inline FFV IntToFFE(Obj op, FF fX)
 {
-    FFV         base;
-    FFV         res;
-    FFV         vX;
-    const FFV * sX;
-    Int         pX;
+    Int pX;
+    Int i;
+    Obj conv;
 
+    // in GF(2), odd integers are 1, whose value is 1
     pX = CHAR_FF( fX );
-    sX = SUCC_FF( fX );
-
-    vX = ((INT_INTOBJ(op) % pX) + pX) % pX;
-    if ( vX == 0 ) {
-        return 0;
+    if ( pX == 2 ) {
+        return INT_INTOBJ(op) & 1;
     }
 
-    base = 1;
-    res = 0;
-    while (vX != 0) {
-        if (vX & 1) {
-            res = SUM_FFV(res, base, sX);
-        }
-        vX >>= 1;
-        if (vX != 0) {
-            base = SUM_FFV(base, base, sX);
-        }
+    i = ((INT_INTOBJ(op) % pX) + pX) % pX;
+#ifdef HPCGAP
+    conv = ATOMIC_ELM_PLIST( IntFF, fX );
+#else
+    conv = ELM_PLIST( IntFF, fX );
+#endif
+    if ( conv == 0 ) {
+        conv = INT_FF( fX );
     }
-    return res;
+    return ((const FFV *)(1 + CONST_ADDR_OBJ(conv)))[i];
 }
 
 static inline Obj SumFFEInt(Obj opL, Obj opR)
@@ -680,10 +682,10 @@ static inline Obj SumFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -802,10 +804,10 @@ static Obj DiffFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -823,10 +825,10 @@ static Obj DiffIntFFE(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opR );
-    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = IntToFFE( opL, fX );
+    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = VAL_FFE( opR );
@@ -903,10 +905,10 @@ static inline Obj ProdFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -1028,10 +1030,10 @@ static Obj QuoFFEInt(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opL );
-    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = IntToFFE( opR, fX );
+    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = VAL_FFE( opL );
@@ -1051,10 +1053,10 @@ static Obj QuoIntFFE(Obj opL, Obj opR)
 
     // get the field for the result
     fX = FLD_FFE( opR );
-    sX = SUCC_FF( fX );
 
     // get the left operand
     vL = IntToFFE( opL, fX );
+    sX = SUCC_FF( fX );
 
     // get the right operand
     vR = VAL_FFE( opR );
@@ -1245,7 +1247,7 @@ static Obj FuncLOG_FFE_DEFAULT(Obj self, Obj opZ, Obj opR)
 **  element <z>, which must of course be  an element  of a prime field, i.e.,
 **  the smallest integer <i> such that '<i> * <z>^0 = <z>'.
 */
-static Obj IntFF;
+
 #ifdef HPCGAP
 static Int NumFF;
 #endif
@@ -1256,6 +1258,8 @@ static Obj INT_FF(FF ff)
     Int                 q;              // size of finite field
     Int                 p;              // char of finite field
     const FFV *         succ;           // successor table of finite field
+    FFV *               ffvs;           // values of the integers
+    FFV *               ints;           // integers of the values
     FFV                 z;              // one element of finite field
     UInt                i;              // loop variable
 
@@ -1268,15 +1272,20 @@ static Obj INT_FF(FF ff)
 #endif
         q = SIZE_FF( ff );
         p = CHAR_FF( ff );
-        conv = NEW_PLIST_IMM( T_PLIST, p-1 );
+        conv = NewKernelBuffer(sizeof(Obj) + 2 * p * sizeof(FFV));
         succ = SUCC_FF( ff );
-        SET_LEN_PLIST( conv, p-1 );
+        ffvs = (FFV *)(1 + ADDR_OBJ(conv));
+        ints = ffvs + p;
+        ffvs[0] = 0;
+        ints[0] = 0;
         z = 1;
         for ( i = 1; i < p; i++ ) {
-            SET_ELM_PLIST( conv, (z-1)/((q-1)/(p-1))+1, INTOBJ_INT(i) );
+            ffvs[i] = z;
+            ints[(z-1)/((q-1)/(p-1))+1] = i;
             z = succ[ z ];
         }
 #ifdef HPCGAP
+        MakeBagReadOnly(conv);
         GROW_PLIST(IntFF, ff);
         ATOMIC_SET_ELM_PLIST( IntFF, ff, conv );
         MEMBAR_WRITE();
@@ -1295,6 +1304,15 @@ static Obj INT_FF(FF ff)
 #endif
 }
 
+const FFV * IntToFFVTable(FF ff)
+{
+    return (const FFV *)(1 + CONST_ADDR_OBJ(INT_FF(ff)));
+}
+
+const FFV * FFVToIntTable(FF ff)
+{
+    return IntToFFVTable(ff) + CHAR_FF(ff);
+}
 
 static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
 {
@@ -1302,7 +1320,6 @@ static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
     FF                  ff;             // finite field
     Int                 q;              // size of finite field
     Int                 p;              // char of finite field
-    Obj                 conv;           // conversion table
 
     // get the value
     v  = VAL_FFE( z );
@@ -1312,11 +1329,10 @@ static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
         return INTOBJ_INT( 0 );
     }
 
-    // get the field, size, characteristic, and conversion table
+    // get the field, size, and characteristic
     ff   = FLD_FFE( z );
     q    = SIZE_FF( ff );
     p    = CHAR_FF( ff );
-    conv = INT_FF( ff );
 
     // check the argument
     if ( (v-1) % ((q-1)/(p-1)) != 0 ) {
@@ -1327,7 +1343,7 @@ static Obj FuncINT_FFE_DEFAULT(Obj self, Obj z)
     v = (v-1) / ((q-1)/(p-1)) + 1;
 
     // return the integer value
-    return ELM_PLIST( conv, v );
+    return INTOBJ_INT( FFVToIntTable(ff)[v] );
 }
 
 
