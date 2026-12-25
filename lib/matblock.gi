@@ -293,7 +293,7 @@ InstallGlobalFunction( AsBlockMatrix, function( mat, nrb, ncb )
       ii:= (i-1) * rpb;
       for j in [ 1 .. ncb ] do
         jj:= (j-1) * cpb;
-        block:= mat{ [ ii+1 .. ii+cpb ] }{ [ jj+1 .. jj+rpb ] };
+        block:= mat{ [ ii+1 .. ii+rpb ] }{ [ jj+1 .. jj+cpb ] };
         if not IsZero( block ) then
           Add( blocks, [ i, j, block ] );
         fi;
