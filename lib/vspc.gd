@@ -652,6 +652,42 @@ DeclareSynonym( "RowSpace", FullRowModule );
 
 #############################################################################
 ##
+#A  RowSpace( <M> )
+##
+##  <#GAPDoc Label="RowSpace">
+##  <ManSection>
+##  <Attr Name="RowSpace" Arg='M'/>
+##
+##  <Description>
+##  is the space spanned by the rows of the matrix or matrix object <A>M</A>,
+##  as a subspace of <M>F^n</M>, where <M>F</M> is the
+##  <Ref Attr="BaseDomain" Label="for a matrix object"/> value and <M>n</M>
+##  the number of columns of <A>M</A>.
+##  Its elements are vectors that can be multiplied with <A>M</A>
+##  if <A>M</A> is square.
+##  If <M>F</M> is not a field then the result is a submodule of the free
+##  module <M>F^n</M>.
+##  <P/>
+##  The base domain of a plain list matrix is computed from its entries,
+##  so it may be smaller than intended.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), [ [ 1, 2 ], [ 2, 4 ] ] * Z(5)^0 );;
+##  gap> V:= RowSpace( M );
+##  <vector space over GF(5), with 2 generators>
+##  gap> Dimension( V );
+##  1
+##  gap> K:= RowSpace( NullspaceMat( M ) );;
+##  gap> ForAll( Basis( K ), v -> IsZero( v * M ) );
+##  true
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
 #F  FullMatrixSpace( <F>, <m>, <n> )
 ##
 ##  <#GAPDoc Label="FullMatrixSpace">

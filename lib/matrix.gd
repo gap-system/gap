@@ -917,6 +917,7 @@ DeclareSynonymAttr( "RankMatDestructive", RankMatrixDestructive );
 ##  <Mark><C>vectors</C></Mark>
 ##  <Item>
 ##        list of row vectors, each with pivot element the identity of <M>F</M>,
+##        also if <A>mat</A> is a matrix object,
 ##  </Item>
 ##  <Mark><C>heads</C></Mark>
 ##  <Item>
@@ -980,6 +981,10 @@ DeclareOperation( "SemiEchelonMatDestructive", [ IsMatrixOrMatrixObj and IsMutab
 ##        a list of basis vectors for the (left) null space of <A>mat</A>.
 ##  </Item>
 ##  </List>
+##  If <A>mat</A> is a matrix object then the three components are lists of
+##  vector objects.
+##  Use <Ref Attr="NullspaceMat"/>, <Ref Attr="BaseMat"/> or
+##  <Ref Oper="TriangulizedMat"/> to get matrix objects.
 ##  <Example><![CDATA[
 ##  gap> SemiEchelonMatTransformation([[1,2,3],[0,0,1]]);
 ##  rec( coeffs := [ [ 1, 0 ], [ 0, 1 ] ], heads := [ 1, 0, 2 ],
@@ -1076,6 +1081,227 @@ DeclareOperation( "SemiEchelonMats", [ IsList ] );
 ##  <#/GAPDoc>
 ##
 DeclareOperation( "SemiEchelonMatsDestructive", [ IsList ] );
+
+
+#############################################################################
+##
+#C  IsEchelonBasis( <B> )
+##
+##  <#GAPDoc Label="IsEchelonBasis">
+##  <ManSection>
+##  <Filt Name="IsEchelonBasis" Arg='B' Type='Category'/>
+##
+##  <Description>
+##  An <E>echelon basis</E> describes a vector space that grows by one vector
+##  at a time, for example while a vector is spun under some matrices.
+##  It stores a list of basis vectors and, for each of them, the position of
+##  its first nonzero entry, called its <E>pivot</E>.
+##  The entry at this position is one,
+##  and each basis vector is zero at the pivots of all earlier ones.
+##  <P/>
+##  The <Q>vectors</Q> can also be matrices, all with the same dimensions.
+##  Then the pivot is the position <C>[ i, j ]</C> of the first nonzero entry
+##  in the first nonzero row.
+##  <P/>
+##  Echelon bases are a low level interface:
+##  their functions change vectors in place and check little.
+##  Mutable bases (see <Ref Sect="Mutable Bases"/>) are safer,
+##  and they also support vectors with entries outside the field.
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
+#O  EmptyEchelonBasis( <F>, <zero> )
+##
+##  <#GAPDoc Label="EmptyEchelonBasis">
+##  <ManSection>
+##  <Oper Name="EmptyEchelonBasis" Arg='F, zero'/>
+##
+##  <Returns>a mutable echelon basis</Returns>
+##
+##  <Description>
+##  returns an echelon basis (see <Ref Filt="IsEchelonBasis"/>)
+##  over the field <A>F</A> that contains no vectors yet.
+##  The zero vector or zero matrix <A>zero</A> is an example for the vectors
+##  that can be added: they must have the same length or dimensions,
+##  and they must be lists if <A>zero</A> is a list,
+##  and otherwise have the same representation and base domain as <A>zero</A>.
+##  In the latter case the base domain must be <A>F</A>.
+##  The entries of list vectors must lie in <A>F</A>, this is not checked.
+##  <P/>
+##  The following function returns a basis of the smallest space over
+##  <C>F</C> that contains the vector <C>v</C> and is invariant under the
+##  matrices in the list <C>mats</C>.
+##  <Example><![CDATA[
+##  gap> SpunVector:= function( F, v, mats )
+##  >      local B, u, m;
+##  >      B:= EmptyEchelonBasis( F, Zero( v ) );
+##  >      ExtendEchelonBasis( B, ShallowCopy( v ) );
+##  >      for u in VectorsOfEchelonBasis( B ) do  # the list grows meanwhile
+##  >        for m in mats do
+##  >          ExtendEchelonBasis( B, u * m );
+##  >        od;
+##  >      od;
+##  >      return Matrix( VectorsOfEchelonBasis( B ), Length( v ), mats[1] );
+##  >    end;;
+##  gap> M:= Matrix( GF(5), [ [ 0, 1, 0 ], [ 1, 0, 0 ], [ 0, 0, 1 ] ] * Z(5)^0 );;
+##  gap> Display( SpunVector( GF(5), [ 0, 2, 0 ] * Z(5)^0, [ M ] ) );
+##   . 1 .
+##   1 . .
+##  gap> M:= Matrix( IsGenericMatrixRep, GF(5), M );;
+##  gap> SpunVector( GF(5), Vector( [ 0, 2, 0 ] * Z(5)^0, M ), [ M ] );
+##  <2x3 generic matrix over GF(5)>
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
+#O  VectorsOfEchelonBasis( <B> )
+#O  PivotsOfEchelonBasis( <B> )
+#O  HeadsOfEchelonBasis( <B> )
+##
+##  <#GAPDoc Label="VectorsOfEchelonBasis">
+##  <ManSection>
+##  <Oper Name="VectorsOfEchelonBasis" Arg='B'/>
+##  <Oper Name="PivotsOfEchelonBasis" Arg='B'/>
+##  <Oper Name="HeadsOfEchelonBasis" Arg='B'/>
+##
+##  <Returns>a list</Returns>
+##
+##  <Description>
+##  <Ref Oper="VectorsOfEchelonBasis"/> returns the list of basis vectors of
+##  the echelon basis <A>B</A>, in the order in which they were added,
+##  and <Ref Oper="PivotsOfEchelonBasis"/> the list of their pivots.
+##  <P/>
+##  <Ref Oper="HeadsOfEchelonBasis"/> returns a list with one entry for each
+##  position <M>j</M> in the vectors.
+##  This entry is <M>i</M> if <M>j</M> is the pivot of the <M>i</M>-th vector,
+##  and <M>0</M> if <M>j</M> is not a pivot.
+##  If the <Q>vectors</Q> are matrices then this is a list of lists,
+##  one for each row.
+##  (The components <C>vectors</C> and <C>heads</C> of the result of
+##  <Ref Attr="SemiEchelonMat"/> have the same meaning.)
+##  <P/>
+##  The results are not copies: they grow with <A>B</A>,
+##  and neither they nor the vectors must be changed.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> B:= EmptyEchelonBasis( Rationals, [ 0, 0, 0 ] );
+##  <echelon basis over Rationals, 0 vectors of length 3>
+##  gap> ExtendEchelonBasis( B, [ 0, 2, 4 ] );
+##  true
+##  gap> ExtendEchelonBasis( B, [ 1, 1, 1 ] );
+##  true
+##  gap> B;
+##  <echelon basis over Rationals, 2 vectors of length 3>
+##  gap> VectorsOfEchelonBasis( B );
+##  [ [ 0, 1, 2 ], [ 1, 0, -1 ] ]
+##  gap> PivotsOfEchelonBasis( B );
+##  [ 2, 1 ]
+##  gap> HeadsOfEchelonBasis( B );
+##  [ 2, 1, 0 ]
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
+#O  ReduceByEchelonBasis( <B>, <v>[, <coeffs>] )
+##
+##  <#GAPDoc Label="ReduceByEchelonBasis">
+##  <ManSection>
+##  <Oper Name="ReduceByEchelonBasis" Arg='B, v[, coeffs]'/>
+##
+##  <Returns>a pivot or <K>fail</K></Returns>
+##
+##  <Description>
+##  subtracts from the mutable vector <A>v</A> the linear combination of the
+##  vectors of the echelon basis <A>B</A>
+##  for which the result is zero at all pivots of <A>B</A>.
+##  The return value is the position of the first nonzero entry of the changed
+##  <A>v</A>, or <K>fail</K> if there is none,
+##  that is, if <A>v</A> was in the space spanned by <A>B</A>.
+##  <P/>
+##  If a mutable list or vector <A>coeffs</A> is given,
+##  its <M>i</M>-th entry is set to
+##  the coefficient of the <M>i</M>-th vector of <A>B</A> in this linear
+##  combination. It must have at least as many entries as <A>B</A> has vectors;
+##  further entries are not changed.
+##  <P/>
+##  <Example><![CDATA[
+##  gap> v:= [ 3, 5, 8 ];;  coeffs:= [ 0, 0 ];;
+##  gap> ReduceByEchelonBasis( B, v, coeffs );
+##  3
+##  gap> v;  coeffs;
+##  [ 0, 0, 1 ]
+##  [ 5, 3 ]
+##  gap> ReduceByEchelonBasis( B, [ 3, 5, 7 ] );
+##  fail
+##  ]]></Example>
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
+#O  AddToEchelonBasis( <B>, <v>, <pos> )
+##
+##  <#GAPDoc Label="AddToEchelonBasis">
+##  <ManSection>
+##  <Oper Name="AddToEchelonBasis" Arg='B, v, pos'/>
+##
+##  <Returns>nothing</Returns>
+##
+##  <Description>
+##  adds the vector <A>v</A> to the echelon basis <A>B</A>.
+##  The vector must be zero at all pivots of <A>B</A>,
+##  and its first nonzero entry must be at position <A>pos</A>;
+##  this is not checked.
+##  Usually <A>pos</A> is the value that <Ref Oper="ReduceByEchelonBasis"/>
+##  returned for <A>v</A>.
+##  <P/>
+##  The basis stores <A>v</A> itself, not a copy.
+##  If the entry at <A>pos</A> is not one then <A>v</A> must be mutable;
+##  it gets divided by this entry.
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
+
+
+#############################################################################
+##
+#F  ExtendEchelonBasis( <B>, <v> )
+##
+##  <#GAPDoc Label="ExtendEchelonBasis">
+##  <ManSection>
+##  <Func Name="ExtendEchelonBasis" Arg='B, v'/>
+##
+##  <Returns><K>true</K> or <K>false</K></Returns>
+##
+##  <Description>
+##  reduces the mutable vector <A>v</A> with
+##  <Ref Oper="ReduceByEchelonBasis"/>, and adds the result to <A>B</A> with
+##  <Ref Oper="AddToEchelonBasis"/> if it is nonzero.
+##  The return value tells whether <A>B</A> has changed, that is,
+##  whether <A>v</A> was not in the space spanned by <A>B</A>.
+##  </Description>
+##  </ManSection>
+##  <#/GAPDoc>
+##
 
 
 #############################################################################

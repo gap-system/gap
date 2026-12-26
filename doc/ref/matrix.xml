@@ -409,6 +409,12 @@ See also chapter <Ref Chap="Integral matrices and lattices"/>.
 <#Include Label="SemiEchelonMatTransformation">
 <#Include Label="SemiEchelonMats">
 <#Include Label="SemiEchelonMatsDestructive">
+<#Include Label="IsEchelonBasis">
+<#Include Label="EmptyEchelonBasis">
+<#Include Label="VectorsOfEchelonBasis">
+<#Include Label="ReduceByEchelonBasis">
+<#Include Label="AddToEchelonBasis">
+<#Include Label="ExtendEchelonBasis">
 
 </Section>
 

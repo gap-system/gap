@@ -564,7 +564,7 @@ DeclareOperation( "ScalarProduct", [ IsVectorObj, IsVectorObj ] );
 ##  <plist vector over GF(5) of length 2>
 ##  gap> v[1]:= Z(5)^0;;  Unpack( v * M );
 ##  [ Z(5)^0, Z(5) ]
-##  gap> ZeroVector( 3, Unpack( M ) );
+##  gap> ZeroVector( 3, Unpack( M ) );  # compressed, as 5 <= 256
 ##  [ 0*Z(5), 0*Z(5), 0*Z(5) ]
 ##  ]]></Example>
 ##  </Description>
@@ -622,7 +622,7 @@ DeclareOperation( "ZeroVector", [ IsInt, IsVecOrMatObj ] );
 ##  gap> v:= StandardBasisVector( IsPlistRep, GF(2), 5, 3 );
 ##  [ 0*Z(2), 0*Z(2), Z(2)^0, 0*Z(2), 0*Z(2) ]
 ##  gap> StandardBasisVector( 4, v, 1 );
-##  [ Z(2)^0, 0*Z(2), 0*Z(2), 0*Z(2) ]
+##  <a GF2 vector of length 4>
 ##  gap> M:= IdentityMatrix( IsGenericMatrixRep, Rationals, 3 );;
 ##  gap> Unpack( StandardBasisVector( 3, M, 2 ) * M );
 ##  [ 0, 1, 0 ]
@@ -684,6 +684,16 @@ DeclareOperation( "StandardBasisVector",
 ##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value,
 ##  so that it can be multiplied with <A>example_mat</A>.
 ##  <P/>
+##  If the second argument is a plain list over a finite field then the
+##  result is a compressed vector, unless this would need a field with more
+##  than 256 elements.
+##  The same holds for the vectors returned by
+##  <Ref Oper="ZeroVector" Label="for length and vector object"/> and
+##  <Ref Oper="StandardBasisVector" Label="for length and vector object"/>,
+##  and for the rows of the matrices returned by
+##  <Ref Oper="Matrix" Label="for a list, ncols, and a matrix object"/> and
+##  <Ref Oper="ZeroMatrix" Label="for dimensions and matrix object"/>.
+##  <P/>
 ##  The variants without an example object are meant for creating the first
 ##  object of a computation.
 ##  The base domain of the result is the given semiring <A>R</A>,
@@ -704,12 +714,13 @@ DeclareOperation( "StandardBasisVector",
 ##  <Ref Oper="Vector" Label="for filter, base domain, and list"/>
 ##  need not perform consistency checks.
 ##  <P/>
-##  If the <Ref Attr="ConstructingFilter" Label="for a vector object"/>
-##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
-##  mutable if and only if the argument that determines the entries of the
-##  result (<A>list</A> or <A>vecobj</A>) is mutable.
-##  In the case of a mutable result, it is <E>not</E> guaranteed that
-##  the given list of entries is copied.
+##  The result is always a new object: later changes of <A>list</A> or
+##  <A>vecobj</A> do not affect it.
+##  It is mutable, also if <A>list</A> or <A>vecobj</A> is immutable,
+##  except if its
+##  <Ref Attr="ConstructingFilter" Label="for a vector object"/> value
+##  does not imply <Ref Filt="IsCopyable"/>.
+##  Use <Ref Func="MakeImmutable"/> to make it immutable.
 ##  <P/>
 ##  Default methods for
 ##  <Ref Oper="Vector" Label="for filter, base domain, and list"/>
@@ -1467,13 +1478,13 @@ DeclareOperation( "CompanionMatrix",
 ##  <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
 ##  need not perform consistency checks.
 ##  <P/>
-##  If the <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
-##  value of the result implies <Ref Filt="IsCopyable"/> then the result is
-##  mutable if and only if the argument that determines the entries of the
-##  result (<A>list</A> or <A>matobj</A>) is mutable.
-##  In the case of a mutable result, the given list <A>list</A> is copied in
-##  the sense of <Ref Oper="ShallowCopy"/>;
-##  if <A>list</A> is a nested list then its entries need not be copied.
+##  The result is always a new object: later changes of <A>list</A>, of its
+##  rows, or of <A>matobj</A> do not affect it.
+##  It is mutable, also if <A>list</A> or <A>matobj</A> is immutable,
+##  except if its
+##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value
+##  does not imply <Ref Filt="IsCopyable"/>.
+##  Use <Ref Func="MakeImmutable"/> to make it immutable.
 ##  <P/>
 ##  Default methods for
 ##  <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
@@ -2406,8 +2417,8 @@ DeclareOperationKernel( "SwapMatrixColumns", [ IsMatrixOrMatrixObj and IsMutable
 ##  Computes the calculation <M>M + N \cdot c</M> in-place, storing the result in <A>M</A>.
 ##  If the optional argument <A>c</A> is omitted, then <A>N</A> is added directly.
 ##  The matrices must have the same dimensions, otherwise the result is undefined.
-##  Specialized methods may be defined only when <A>M</A> and <A>N</A> have the same
-##  representation.
+##  As for <C>+</C>, the two matrices must be of one kind, and matrix objects
+##  must have the same representation and equal base domains.
 ##  If both of the matrices are lists-of-lists, then the operation is delegated
 ##  row by row to <Ref Oper="AddRowVector"/>.
 ##  <Example><![CDATA[

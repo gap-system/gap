@@ -960,8 +960,8 @@ end );
 ##  <P/>
 ##  The two vector objects must have the same representation, equal base
 ##  domains, and the same length, otherwise an error is raised.
-##  It is not specified what happens if a scalar or a product with it is not
-##  in the base domain.
+##  Scalars must be integers or lie in the base domain, and so must the
+##  entries of the result, otherwise an error is raised.
 ##  A vector object combined with a list raises an error.
 ##  If the result is a vector object then it has the representation and
 ##  the base domain of the given vector object(s).
@@ -1224,8 +1224,8 @@ InstallMethod( MultVectorRight,
 ##  domains, and fitting dimensions, otherwise an error is raised;
 ##  to combine others, convert one of them first,
 ##  see Section <Ref Sect="How to Write Code for Vector and Matrix Objects"/>.
-##  It is not specified what happens if a scalar or a product with it is not
-##  in the base domain.
+##  Scalars must be integers or lie in the base domain, and so must the
+##  entries of the result, otherwise an error is raised.
 ##  A matrix object combined with a list, such as a list matrix or a list
 ##  vector, raises an error.
 ##  A matrix object that is the result has the representation and the base

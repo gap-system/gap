@@ -54,7 +54,9 @@ The following rules hold.
   Sums, products and comparisons of a list matrix or list vector with a
   matrix object or vector object raise an error;
   this includes <C>v * M</C> and <C>M * v</C> for a list vector <C>v</C>
-  and a matrix object <C>M</C>.
+  and a matrix object <C>M</C>,
+  and operations that change their argument in place,
+  such as <Ref Oper="AddRowVector"/> and <Ref Oper="CopySubMatrix"/>.
   Conversion is explicit:
   <C>Matrix( L, M )</C> turns the list matrix <C>L</C> into a matrix
   object like <C>M</C>, and <C>Unpack( M )</C> returns the entries of
@@ -68,6 +70,10 @@ The following rules hold.
   <Ref Sect="Operations for Row List Matrix Objects"/>.
   Code that uses only these operations works for both kinds,
   as long as all arguments of each call are of the same kind.
+  The exception is a list matrix without rows:
+  it is the empty list, which does not know its number of columns,
+  and some operations do not accept or return it.
+  Matrix objects without rows need no special treatment.
   In addition, list matrices and list vectors support all operations for
   lists.
 </Item>
@@ -108,11 +114,15 @@ The following rules hold.
   and the representation of <C>v</C> must be the
   <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
   of <C>M</C>.
+  The same holds for operations that change a vector or matrix in place.
+  Scalars must be integers or lie in the base domain.
   Otherwise an error is raised.
   Converting is one call:
   for a matrix object <C>A</C> over GF(2) and a matrix object <C>B</C>
   over GF(4), <C>Matrix( A, B )</C> is <C>A</C> over GF(4) in the
   representation of <C>B</C>.
+  To multiply <C>A</C> with a scalar in GF(4),
+  use <C>ChangedBaseDomain( A, GF(4) )</C>.
 </Item>
 <Item>
   <E>New objects are built from an example object.</E>
@@ -121,6 +131,11 @@ The following rules hold.
   <C>RowOfMatrix( M, i )</C> return objects that fit <C>M</C>:
   of the same kind, over the same base domain,
   and in the representation of <C>M</C> or one compatible with it.
+  These objects are mutable and share no data with <C>list</C> or
+  <C>M</C>.
+  For a plain list matrix <C>M</C> over a finite field with at most
+  <M>256</M> elements, all of these operations except
+  <Ref Oper="RowOfMatrix"/> create compressed vectors.
   Library code never picks a representation itself;
   the constructors that take a filter or only a base domain
   are meant for creating the first object.
@@ -201,7 +216,7 @@ The two kinds compared:
 <Row>
   <Item>scalar outside</Item>
   <Item>larger domain</Item>
-  <Item>not specified</Item>
+  <Item>error</Item>
 </Row>
 <Row>
   <Item>library results</Item>
@@ -245,6 +260,10 @@ Error, cannot compare matrix objects with different representations or bas\
 e domains
 gap> Unpack( M ) = Unpack( N );
 true
+gap> Z(25) * M;
+Error, the elements in <list> must lie in <basedomain>
+gap> Z(25) * N;
+<2x2 generic matrix over GF(5^2)>
 ]]></Example>
 
 Matrices over finite fields with at most <M>256</M> elements
@@ -539,6 +558,15 @@ gap> PositionNonZeroInRow( M, 1 );  PositionNonZeroInRow( M, 2 ) > NrCols( M );
 3
 true
 ]]></Example>
+
+<E>Echelon forms.</E>
+<Ref Attr="NullspaceMat"/>, <Ref Attr="BaseMat"/>, <Ref Oper="SolutionMat"/>
+and the functions in Section <Ref Sect="Echelonized Matrices"/> cover most
+uses of Gaussian elimination,
+and <Ref Attr="RowSpace"/> returns the space spanned by the rows of a matrix.
+If the vectors are found one after the other,
+for example when a vector is spun under some matrices,
+use an echelon basis, see <Ref Oper="EmptyEchelonBasis"/>.
 
 <E>Unpack once.</E>
 If an algorithm needs lists,

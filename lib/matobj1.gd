@@ -67,9 +67,8 @@ DeclareCategory( "IsVecOrMatObj", IsObject );
 ##  (see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>),
 ##  a plain list of vector objects is not a matrix,
 ##  and entries cannot be unbound.
-##  Scalar multiplication is defined with elements from <M>R</M>;
-##  it is not specified what happens with scalars or entries outside
-##  <M>R</M>.
+##  Scalar multiplication is defined with integers and elements of <M>R</M>;
+##  other scalars, and entries outside <M>R</M>, raise an error.
 ##  <P/>
 ##  The family of <M>v</M> (see <Ref Func="FamilyObj"/>) is the same as
 ##  the family of its base domain <M>R</M>.
@@ -191,9 +190,8 @@ InstallTrueMethod( IsMatrixOrMatrixObj, IsMatrix );
 ##  representation, base domain, and dimensions
 ##  (see Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>),
 ##  and entries cannot be unbound.
-##  Scalar multiplication is defined with elements from <M>R</M>;
-##  it is not specified what happens with scalars or entries outside
-##  <M>R</M>.
+##  Scalar multiplication is defined with integers and elements of <M>R</M>;
+##  other scalars, and entries outside <M>R</M>, raise an error.
 ##  <P/>
 ##  The multiplication in <M>R</M> need not be associative,
 ##  and then the <M>k</M>-th power of a matrix object is not defined,

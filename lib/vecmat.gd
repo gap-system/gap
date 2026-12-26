@@ -374,17 +374,14 @@ DeclareOperation( "ImmutableMatrix",[IsObject,IsMatrix]);
 ##  <Ref Oper="ImmutableVector"/> for the same <A>field</A> are compatible
 ##  for fast arithmetic without need for field conversion.
 ##  <P/>
-##  If the input vector <A>vector</A> is in <Ref Filt="IsRowVector"/>
-##  then it might change its representation as a side effect
-##  of this function.
-##  However, one cannot rely on this side effect.
-##  Also, if <A>vector</A> is already immutable and the result of
+##  If <A>vector</A> is already immutable and the result of
 ##  <Ref Oper="ImmutableVector"/> has the same internal representation as
 ##  <A>vector</A>, the result is not necessarily <E>identical</E> to
 ##  <A>vector</A>.
 ##  <P/>
-##  If <A>change</A> is <K>true</K>, then <A>vector</A> may be changed to
-##  become immutable; otherwise it is copied first.
+##  If <A>change</A> is <K>true</K>, <A>vector</A> may be changed to become
+##  immutable, and may change its representation;
+##  otherwise <A>vector</A> is left unchanged.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
