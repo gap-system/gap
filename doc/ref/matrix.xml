@@ -11,10 +11,14 @@
 <Chapter Label="Matrices">
 <Heading>Matrices</Heading>
 
-In &GAP;, Matrices can be represented by lists of row vectors,
-see <Ref Chap="Row Vectors"/>.
-(For a more general way to represent vectors and matrices,
-see Chapter <Ref Chap="Vector and Matrix Objects"/>).
+In &GAP;, matrices can be represented by lists of row vectors,
+see <Ref Chap="Row Vectors"/>;
+this chapter describes these <E>list matrices</E>.
+The other kind of matrices are <E>matrix objects</E>, which are not lists.
+Chapter <Ref Chap="Vector and Matrix Objects"/> describes both kinds,
+the rules for combining them,
+and the interface that serves both;
+code meant to work for both kinds uses only that interface.
 The row vectors must all have the same length, and their elements must lie in
 a common ring. However, since checking rectangularness can be expensive
 functions and methods of operations for matrices often will not give an error
@@ -330,9 +334,12 @@ see&nbsp;<Ref Sect="Mutability and Copyability"/>.
 <#Include Label="PermutationMat">
 <#Include Label="TransposedMatImmutable">
 <#Include Label="TransposedMatDestructive">
-<#Include Label="KroneckerProduct">
 <#Include Label="ReflectionMat">
 <#Include Label="PrintArray">
+
+For <Ref Oper="KroneckerProduct"/>, <Ref Func="DirectSumMat" Label="for several matrices"/>,
+and stacking matrices, see
+Section <Ref Sect="Building Matrices from Blocks"/>.
 
 </Section>
 
@@ -402,6 +409,12 @@ See also chapter <Ref Chap="Integral matrices and lattices"/>.
 <#Include Label="SemiEchelonMatTransformation">
 <#Include Label="SemiEchelonMats">
 <#Include Label="SemiEchelonMatsDestructive">
+<#Include Label="IsEchelonBasis">
+<#Include Label="EmptyEchelonBasis">
+<#Include Label="VectorsOfEchelonBasis">
+<#Include Label="ReduceByEchelonBasis">
+<#Include Label="AddToEchelonBasis">
+<#Include Label="ExtendEchelonBasis">
 
 </Section>
 
@@ -541,6 +554,11 @@ if all arguments are compressed matrices written over the same field and
 the result is a matrix then also the result is a compressed matrix
 written over this field.
 <P/>
+Compressed matrices are list matrices, not matrix objects.
+
+<#Include Label="IsGF2MatrixRep">
+<#Include Label="Is8BitMatrixRep">
+
 The following operations are mainly intended for matrices
 written over finite fields.
 

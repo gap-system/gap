@@ -41,9 +41,9 @@ DeclareSynonym( "IsMatrixGroup", IsRingElementCollCollColl and IsGroup );
 ##  signals an error unless the matrices in the list <A>gens</A>,
 ##  and <A>id</A> if it is not a boolean,
 ##  are either all lists,
-##  or all matrix objects that are not lists and have the same
+##  or all matrix objects that have the same
 ##  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value
-##  and identical
+##  and equal
 ##  <Ref Attr="BaseDomain" Label="for a matrix object"/> values.
 ##  The matrix entries are not inspected.
 ##  <P/>

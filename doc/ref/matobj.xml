@@ -11,16 +11,596 @@
 <Chapter Label="Vector and Matrix Objects">
 <Heading>Vector and Matrix Objects</Heading>
 
-This chapter describes an interface to vector and matrix objects
-which are not represented by plain lists (of plain lists),
-cf. Chapters <Ref Chap="Row Vectors"/> and <Ref Chap="Matrices"/>.
+This chapter describes the interface for vectors and matrices:
+how to create them, access their entries, compute with them,
+and implement new representations.
+The interface serves two kinds of matrices,
+lists of lists (see Chapters <Ref Chap="Row Vectors"/> and
+<Ref Chap="Matrices"/>) and matrix objects,
+and code written against it works for both.
 
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
 <Section Label="Concepts and Rules for Vector and Matrix Objects">
-<Heading>Concepts and Rules for Vector and Matrix Objects</Heading>
+<Heading>List Matrices and Matrix Objects</Heading>
 
-<#Include Label="MatObj_Overview">
+A <E>list matrix</E> is a matrix in <Ref Filt="IsMatrix"/>,
+that is, a list of row lists:
+a plain list of plain lists, or a compressed matrix over a finite field
+with at most <M>256</M> elements
+(see <Ref Filt="IsGF2MatrixRep"/> and <Ref Filt="Is8BitMatrixRep"/>).
+A <E>matrix object</E> is an object in <Ref Filt="IsMatrixObj"/>,
+in one of the representations listed in
+Section <Ref Sect="Available Representations of Matrix Objects"/>
+or one provided by a package.
+Matrix objects are not lists; they store their type and so benefit from
+&GAP;'s method selection.
+Likewise, a <E>list vector</E> is an object in <Ref Filt="IsRowVector"/>,
+and a <E>vector object</E> is an object in <Ref Filt="IsVectorObj"/>.
+The filter <Ref Filt="IsMatrixOrMatrixObj"/> is the union of
+<Ref Filt="IsMatrix"/> and <Ref Filt="IsMatrixObj"/>.
+<P/>
+
+The following rules hold.
+
+<Enum>
+<Item>
+  <E>The two kinds are disjoint.</E>
+  No object is both a list matrix and a matrix object,
+  or both a list vector and a vector object.
+</Item>
+<Item>
+  <E>The two kinds do not mix.</E>
+  Sums, products and comparisons of a list matrix or list vector with a
+  matrix object or vector object raise an error;
+  this includes <C>v * M</C> and <C>M * v</C> for a list vector <C>v</C>
+  and a matrix object <C>M</C>,
+  and operations that change their argument in place,
+  such as <Ref Oper="AddRowVector"/> and <Ref Oper="CopySubMatrix"/>.
+  Conversion is explicit:
+  <C>Matrix( L, M )</C> turns the list matrix <C>L</C> into a matrix
+  object like <C>M</C>, and <C>Unpack( M )</C> returns the entries of
+  <C>M</C> as a list matrix.
+</Item>
+<Item>
+  <E>Both kinds share one interface where this is sensible.</E>
+  Whenever it makes sense, the operations in this chapter also work for
+  list matrices and list vectors,
+  except those for row list matrices in Section
+  <Ref Sect="Operations for Row List Matrix Objects"/>.
+  Code that uses only these operations works for both kinds,
+  as long as all arguments of each call are of the same kind.
+  The exception is a list matrix without rows:
+  it is the empty list, which does not know its number of columns,
+  and some operations do not accept or return it.
+  Matrix objects without rows need no special treatment.
+  In addition, list matrices and list vectors support all operations for
+  lists.
+</Item>
+<Item>
+  <E>A matrix object's base domain and representation are fixed.</E>
+  Both are set when the object is created,
+  the entries lie in the base domain
+  (see <Ref Attr="BaseDomain" Label="for a matrix object"/>),
+  and operations return results with the representation and the base
+  domain of their input.
+  Changing either is explicit:
+  <C>Matrix( A, B )</C> returns the entries of <C>A</C> in the
+  representation and over the base domain of <C>B</C>;
+  <Ref Oper="ChangedBaseDomain" Label="for a matrix object"/> and
+  <C>Matrix( filt, R, M )</C> cover the cases without an example object.
+</Item>
+<Item>
+  <E>Equality is strict.</E>
+  Two matrix objects are equal if they have the same representation
+  (that is, the same
+  <Ref Attr="ConstructingFilter" Label="for a matrix object"/> value),
+  equal base domains, and equal entries.
+  Comparing two matrix objects with <C>=</C> or <C>&lt;</C> raises an
+  error if their representations or base domains differ,
+  since such a comparison almost always is a bug in the calling code.
+  Hence <Ref Oper="\in" Label="for a collection"/>,
+  <Ref Oper="Position"/> and <Ref Func="Set"/> raise errors on lists that
+  contain matrix objects with different representations or base domains.
+  List matrices are compared by their entries only.
+  The same holds for vector objects and list vectors.
+</Item>
+<Item>
+  <E>Arithmetic needs matching operands.</E>
+  Sums and products of matrix objects need the same representation and
+  equal base domains, and likewise sums of vector objects.
+  The products <C>v * M</C> and <C>M * v</C> of a vector object <C>v</C>
+  and a matrix object <C>M</C> need equal base domains,
+  and the representation of <C>v</C> must be the
+  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
+  of <C>M</C>.
+  The same holds for operations that change a vector or matrix in place.
+  Scalars must be integers or lie in the base domain.
+  Otherwise an error is raised.
+  Converting is one call:
+  for a matrix object <C>A</C> over GF(2) and a matrix object <C>B</C>
+  over GF(4), <C>Matrix( A, B )</C> is <C>A</C> over GF(4) in the
+  representation of <C>B</C>.
+  To multiply <C>A</C> with a scalar in GF(4),
+  use <C>ChangedBaseDomain( A, GF(4) )</C>.
+</Item>
+<Item>
+  <E>New objects are built from an example object.</E>
+  <C>Matrix( list, M )</C>, <C>ZeroMatrix( m, n, M )</C>,
+  <C>Vector( list, M )</C>, <C>ZeroVector( n, M )</C>, and
+  <C>RowOfMatrix( M, i )</C> return objects that fit <C>M</C>:
+  of the same kind, over the same base domain,
+  and in the representation of <C>M</C> or one compatible with it.
+  These objects are mutable and share no data with <C>list</C> or
+  <C>M</C>.
+  For a plain list matrix <C>M</C> over a finite field with at most
+  <M>256</M> elements, all of these operations except
+  <Ref Oper="RowOfMatrix"/> create compressed vectors.
+  Library code never picks a representation itself;
+  the constructors that take a filter or only a base domain
+  are meant for creating the first object.
+</Item>
+<Item>
+  <E>Rows are read and changed through operations.</E>
+  <C>M[i]</C> is defined for list matrices and for matrix objects in
+  <Ref Filt="IsRowListMatrix"/> only.
+  There it is the row itself, so <C>M[i][j]:= x</C> changes <C>M</C>
+  just as <C>M[i,j]:= x</C> does;
+  supporting this in every representation would be costly.
+  For every matrix, <Ref Oper="RowOfMatrix"/> returns a mutable copy of
+  a row,
+  the row and column operations in Section
+  <Ref Sect="Basic operations for row/column reductions"/>
+  change <C>M</C> in place,
+  and <C>M[i,j]</C> accesses single entries.
+</Item>
+</Enum>
+
+The two kinds compared:
+<P/>
+
+<Table Align="|l|l|l|">
+<Caption>List matrices and matrix objects</Caption>
+<HorLine/>
+<Row>
+  <Item></Item>
+  <Item>list matrix</Item>
+  <Item>matrix object</Item>
+</Row>
+<HorLine/>
+<Row>
+  <Item>is a list</Item>
+  <Item>yes</Item>
+  <Item>no; <C>M[i]</C> for row lists</Item>
+</Row>
+<Row>
+  <Item>base domain</Item>
+  <Item>from the entries</Item>
+  <Item>stored, fixed</Item>
+</Row>
+<Row>
+  <Item>entries</Item>
+  <Item>any ring elements</Item>
+  <Item>in the base domain</Item>
+</Row>
+<Row>
+  <Item>representation</Item>
+  <Item>may change</Item>
+  <Item>fixed</Item>
+</Row>
+<Row>
+  <Item>dimensions</Item>
+  <Item>no rows: no columns</Item>
+  <Item>stored, may be <M>0</M></Item>
+</Row>
+<Row>
+  <Item><C>A = B</C>, <C>A &lt; B</C></Item>
+  <Item>by entries</Item>
+  <Item>error unless same rep.</Item>
+</Row>
+<Row>
+  <Item></Item>
+  <Item></Item>
+  <Item>and equal base domain</Item>
+</Row>
+<Row>
+  <Item>with the other kind</Item>
+  <Item>error</Item>
+  <Item>error</Item>
+</Row>
+<Row>
+  <Item>GF(2) times GF(4)</Item>
+  <Item>over GF(4)</Item>
+  <Item>error</Item>
+</Row>
+<Row>
+  <Item>scalar outside</Item>
+  <Item>larger domain</Item>
+  <Item>error</Item>
+</Row>
+<Row>
+  <Item>library results</Item>
+  <Item>compressed</Item>
+  <Item>like the input</Item>
+</Row>
+<Row>
+  <Item>vectors it acts on</Item>
+  <Item>list vectors</Item>
+  <Item>vector objects</Item>
+</Row>
+<HorLine/>
+</Table>
+
+For example, assigning <C>Z(7)</C> to an entry of a compressed vector
+over GF(2) turns it into a plain list,
+and the identity matrices over GF(2) and GF(4) are equal as list
+matrices but cannot be compared as matrix objects.
+Both kinds order matrices lexicographically by their entries in row
+major order.
+The vectors a matrix object acts on come from <C>ZeroVector( n, M )</C>,
+<C>Vector( list, M )</C>, or <C>RowOfMatrix( M, i )</C>.
+
+<Example><![CDATA[
+gap> M:= Matrix( IsGenericMatrixRep, GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );
+<2x2 generic matrix over GF(5)>
+gap> L:= Unpack( M );
+[ [ Z(5)^0, Z(5) ], [ Z(5)^3, Z(5)^2 ] ]
+gap> IsMatrixObj( M );  IsMatrix( L );  IsMatrixObj( L );
+true
+true
+false
+gap> M + L;
+Error, cannot mix a matrix object and a list matrix
+gap> M + Matrix( L, M ) = 2 * M;
+true
+gap> N:= ChangedBaseDomain( M, GF(25) );
+<2x2 generic matrix over GF(5^2)>
+gap> M = N;
+Error, cannot compare matrix objects with different representations or bas\
+e domains
+gap> Unpack( M ) = Unpack( N );
+true
+gap> Z(25) * M;
+Error, the elements in <list> must lie in <basedomain>
+gap> Z(25) * N;
+<2x2 generic matrix over GF(5^2)>
+]]></Example>
+
+Matrices over finite fields with at most <M>256</M> elements
+that are created without a filter are compressed list matrices,
+not matrix objects.
+
+<Example><![CDATA[
+gap> C:= Matrix( GF(5), Z(5)^0 * [ [ 1, 2 ], [ 3, 4 ] ] );;
+gap> IsMatrix( C );  IsMatrixObj( C );
+true
+false
+]]></Example>
+
+</Section>
+
+
+<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
+<Section Label="How to Write Code for Vector and Matrix Objects">
+<Heading>Writing Code for Both Kinds</Heading>
+
+A function that uses only the operations of this chapter works for list
+matrices and for matrix objects in any representation,
+and its results have the kind, representation and base domain of its
+input.
+The following function returns the nonzero rows of the reduced row
+echelon form of a matrix over a field.
+It reads entries with <C>E[i,j]</C>, changes <C>E</C> only through row
+operations (see Section
+<Ref Sect="Basic operations for row/column reductions"/>),
+and never accesses a row as <C>E[i]</C>.
+
+<Example><![CDATA[
+gap> EchelonRows:= function( M )
+>      local E, m, n, r, i, j, p;
+>      E:= MutableCopyMatrix( M );
+>      m:= NrRows( E );  n:= NrCols( E );  r:= 0;
+>      for j in [ 1 .. n ] do
+>        p:= First( [ r + 1 .. m ], k -> not IsZero( E[k,j] ) );
+>        if p <> fail then
+>          r:= r + 1;
+>          SwapMatrixRows( E, r, p );
+>          MultMatrixRow( E, r, Inverse( E[r,j] ) );
+>          for i in [ 1 .. m ] do
+>            if i <> r and not IsZero( E[i,j] ) then
+>              AddMatrixRows( E, i, r, -E[i,j] );
+>            fi;
+>          od;
+>        fi;
+>      od;
+>      return ExtractSubMatrix( E, [ 1 .. r ], [ 1 .. n ] );
+>    end;;
+gap> L:= [ [ 1, 2, 3 ], [ 2, 4, 7 ], [ 3, 6, 10 ] ];;
+gap> EchelonRows( L );
+[ [ 1, 2, 0 ], [ 0, 0, 1 ] ]
+gap> M:= Matrix( IsGenericMatrixRep, Rationals, L );;
+gap> S:= EchelonRows( M );
+<2x3 generic matrix over Rationals>
+gap> Unpack( S );
+[ [ 1, 2, 0 ], [ 0, 0, 1 ] ]
+]]></Example>
+
+Vectors and matrices that are combined with <C>M</C> are created from
+<C>M</C>,
+so that they have its kind, base domain and a matching representation:
+<C>Vector( list, M )</C> and <C>ZeroVector( n, M )</C> for vectors that
+can be multiplied with <C>M</C>,
+<C>RowOfMatrix( M, i )</C> for a copy of a row,
+and <C>Matrix( list, M )</C> or <C>ZeroMatrix( m, n, M )</C>
+for matrices.
+The same lines work for the list matrix <C>L</C>.
+
+<Example><![CDATA[
+gap> v:= Vector( [ 1, 0, -1 ], M );;
+gap> Unpack( v * M );
+[ -2, -4, -7 ]
+gap> Unpack( RowOfMatrix( M, 2 ) - 2 * RowOfMatrix( M, 1 ) );
+[ 0, 0, 1 ]
+gap> Unpack( Matrix( [ [ 1, 1, 1 ] ], M ) * M );
+[ [ 6, 12, 20 ] ]
+gap> Vector( [ 1, 0, -1 ], L ) * L;
+[ -2, -4, -7 ]
+]]></Example>
+
+<Subsection Label="Converting between kinds and representations">
+<Heading>Converting between kinds and representations</Heading>
+
+Operands of different kinds, representations or base domains must be
+converted before they are combined.
+<C>Matrix( A, B )</C> returns the entries of <C>A</C>
+in the representation and over the base domain of <C>B</C>,
+with an error if an entry of <C>A</C> is not in the base domain of
+<C>B</C>.
+<C>Unpack( A )</C> returns the entries as a plain list of plain lists,
+and <C>ChangedBaseDomain( A, R )</C> changes the base domain to <C>R</C>,
+and keeps the representation if it admits <C>R</C>.
+<C>Matrix( filt, R, A )</C> chooses both without an example object.
+
+<Example><![CDATA[
+gap> A:= Matrix( IsGenericMatrixRep, GF(2), Z(2) * [ [ 1, 0 ], [ 1, 1 ] ] );;
+gap> B:= Matrix( IsPlistMatrixRep, GF(4), [ [ Z(4), 0*Z(2) ], [ 0*Z(2), Z(4) ] ] );;
+gap> A * B;
+Error, matrix objects must have the same representation and base domain
+gap> C:= Matrix( A, B );
+<2x2 plist matrix over GF(2^2)>
+gap> Unpack( C * B );
+[ [ Z(2^2), 0*Z(2) ], [ Z(2^2), Z(2^2) ] ]
+gap> Matrix( B, A );
+Error, the elements in <list> must lie in <basedomain>
+gap> ChangedBaseDomain( A, GF(4) );
+<2x2 generic matrix over GF(2^2)>
+gap> Unpack( A );
+[ [ Z(2)^0, 0*Z(2) ], [ Z(2)^0, Z(2)^0 ] ]
+]]></Example>
+
+</Subsection>
+
+<Subsection Label="Rules of thumb for vector and matrix code">
+<Heading>Rules of thumb</Heading>
+
+<List>
+<Item>
+  Use <C>M[i,j]</C>, not <C>M[i][j]</C>, for entries:
+  <C>M[i]</C> is not defined for most matrix objects,
+  and for those in <Ref Filt="IsRowListMatrix"/> it may have to create
+  an object.
+</Item>
+<Item>
+  Use <C>ExtractSubMatrix( M, rows, cols )</C> and
+  <C>CopySubMatrix( src, dst, srows, drows, scols, dcols )</C>,
+  not <C>M{ rows }{ cols }</C>,
+  which is defined only for list matrices and row list matrices.
+</Item>
+<Item>
+  Use <C>ZeroVector( n, M )</C>, not <C>0 * M[1]</C>
+  or <C>ListWithIdenticalEntries( n, Zero( F ) )</C>,
+  for a zero vector to be combined with <C>M</C>.
+</Item>
+<Item>
+  Use <Ref Attr="BaseDomain" Label="for a matrix object"/>,
+  not <Ref Attr="DefaultFieldOfMatrix"/>.
+  For a matrix object they coincide.
+  For a list matrix, <C>BaseDomain</C> is derived from the entries,
+  which can be expensive;
+  <Ref Attr="OneOfBaseDomain" Label="for a matrix object"/> and
+  <Ref Attr="ZeroOfBaseDomain" Label="for a matrix object"/> are cheap.
+</Item>
+<Item>
+  Choose a representation, with <C>Matrix( filt, R, list )</C>,
+  <Ref Oper="ImmutableMatrix"/> or
+  <Ref Func="ConvertToMatrixRep" Label="for a list (and a field)"/>
+  with a field argument,
+  only for the initial data of a computation;
+  results of computations with these data are then in the same
+  representation.
+  Do not use the one-argument forms of
+  <Ref Func="ConvertToVectorRep" Label="for a list (and a field)"/> and
+  <Ref Func="ConvertToMatrixRep" Label="for a list (and a field)"/>:
+  they pick the smallest field of the entries,
+  so <C>[ [ Z(4) ] ]</C> becomes a matrix over GF(4) and
+  <C>[ [ Z(4)^3 ] ]</C> one over GF(2), and the two do not combine
+  efficiently.
+</Item>
+<Item>
+  Use lists, not vector objects, for data that is only a list,
+  for example <C>ListWithIdenticalEntries( n, Zero( R ) )</C>,
+  not <C>ZeroVector( R, n )</C>.
+</Item>
+</List>
+
+</Subsection>
+
+</Section>
+
+
+<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
+<Section Label="Using Matrix and Vector Objects Efficiently">
+<Heading>Using Matrix and Vector Objects Efficiently</Heading>
+
+Code with many entry accesses <C>M[i,j]</C>
+(also <Ref Oper="MatElm"/>, <Ref Oper="SetMatElm"/>, or <C>v[j]</C>)
+is likely doing something wrong, or less efficiently than it could:
+each access is a separate operation call that dispatches on and checks
+its arguments,
+while one operation for a whole row or block works on the internal data
+of the representation.
+Setting single entries, for example to build an elementary matrix,
+is fine and usually the best way.
+Touching every entry of a row, a column or a matrix in a loop is not;
+each such loop should be one operation.
+
+<Example><![CDATA[
+gap> T:= IdentityMatrix( IsGenericMatrixRep, Rationals, 3 );;
+gap> T[1,3]:= 5;;  Unpack( T );
+[ [ 1, 0, 5 ], [ 0, 1, 0 ], [ 0, 0, 1 ] ]
+]]></Example>
+
+The following examples show a loop, the operation that replaces it,
+and that both give the same result.
+<P/>
+
+<E>Row operations instead of entry loops.</E>
+Use <Ref Oper="AddMatrixRows"/>, <Ref Oper="MultMatrixRow"/>,
+<Ref Oper="SwapMatrixRows"/> and the other operations in Section
+<Ref Sect="Basic operations for row/column reductions"/> on matrices,
+and <Ref Oper="AddVector" Label="for two vector objects"/>
+(or <Ref Oper="AddRowVector"/>),
+<Ref Oper="MultVector" Label="for a vector object"/>,
+and the arithmetic operators on vectors.
+
+<Example><![CDATA[
+gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2, 3 ], [ 4, 5, 6 ] ] );;
+gap> N:= MutableCopyMatrix( M );;
+gap> # instead of
+gap> for j in [ 1 .. NrCols( N ) ] do N[2,j]:= N[2,j] - 4 * N[1,j]; od;
+gap> # write
+gap> AddMatrixRows( M, 2, 1, -4 );
+gap> M = N;
+true
+gap> v:= Vector( IsPlistVectorRep, Rationals, [ 1, 2, 3 ] );;
+gap> w:= Vector( [ 1, 1, 1 ], v );;  u:= Vector( [ 1, 1, 1 ], v );;
+gap> # instead of
+gap> for j in [ 1 .. Length( u ) ] do u[j]:= u[j] + 2 * v[j]; od;
+gap> # write
+gap> AddVector( w, v, 2 );
+gap> w = u;
+true
+]]></Example>
+
+<E>Blocks and submatrices instead of copying entries.</E>
+<Ref Oper="ExtractSubMatrix"/> copies a block out of a matrix,
+<Ref Oper="CopySubMatrix"/> copies a block into a matrix,
+and <Ref Func="VerticalJoin" Label="for several matrices"/>,
+<Ref Func="HorizontalJoin" Label="for several matrices"/>, and
+<Ref Func="DirectSumMat" Label="for several matrices"/> build a matrix
+from blocks,
+see Section <Ref Sect="Building Matrices from Blocks"/>.
+
+<Example><![CDATA[
+gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+gap> D:= ZeroMatrix( 4, 4, A );;  D2:= ZeroMatrix( 4, 4, A );;
+gap> # instead of
+gap> for i in [ 1, 2 ] do
+>      for j in [ 1, 2 ] do
+>        D2[i+2,j+2]:= A[i,j];
+>      od;
+>    od;
+gap> # write
+gap> CopySubMatrix( A, D, [ 1, 2 ], [ 3, 4 ], [ 1, 2 ], [ 3, 4 ] );
+gap> D = D2;
+true
+gap> ExtractSubMatrix( D, [ 3, 4 ], [ 3, 4 ] ) = A;
+true
+gap> DirectSumMat( ZeroMatrix( 2, 2, A ), A ) = D;
+true
+]]></Example>
+
+<E>Construction in one call.</E>
+<C>Matrix( list, M )</C>, <C>Vector( list, v )</C>,
+<C>IdentityMatrix( n, M )</C>, <C>ZeroMatrix( m, n, M )</C>, and
+<Ref Oper="DiagonalMatrix" Label="with example matrix"/>
+create a matrix or vector with its entries,
+instead of a zero matrix or vector followed by a loop of assignments.
+
+<Example><![CDATA[
+gap> # instead of
+gap> D:= ZeroMatrix( 3, 3, A );;
+gap> for i in [ 1 .. 3 ] do D[i,i]:= i; od;
+gap> # write
+gap> DiagonalMatrix( [ 1, 2, 3 ], A ) = D;
+true
+gap> Matrix( [ [ 0, 1 ], [ 1, 0 ] ], A ) * A;
+<2x2 generic matrix over Rationals>
+]]></Example>
+
+<E>Searching.</E>
+<Ref Oper="PositionNonZero" Label="for a vector object"/> and
+<Ref Oper="PositionNonZeroInRow"/> find the first nonzero entry,
+and <Ref Prop="IsZero" Label="for vector object"/> tests a whole vector or
+matrix,
+instead of scanning the entries.
+
+<Example><![CDATA[
+gap> v:= Vector( IsPlistVectorRep, Rationals, [ 0, 0, 7, 0 ] );;
+gap> # instead of
+gap> First( [ 1 .. Length( v ) ], j -> not IsZero( v[j] ) );
+3
+gap> # write
+gap> PositionNonZero( v );
+3
+gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 0, 0, 1 ], [ 0, 0, 0 ] ] );;
+gap> PositionNonZeroInRow( M, 1 );  PositionNonZeroInRow( M, 2 ) > NrCols( M );
+3
+true
+]]></Example>
+
+<E>Echelon forms.</E>
+<Ref Attr="NullspaceMat"/>, <Ref Attr="BaseMat"/>, <Ref Oper="SolutionMat"/>
+and the functions in Section <Ref Sect="Echelonized Matrices"/> cover most
+uses of Gaussian elimination,
+and <Ref Attr="RowSpace"/> returns the space spanned by the rows of a matrix.
+If the vectors are found one after the other,
+for example when a vector is spun under some matrices,
+use an echelon basis, see <Ref Oper="EmptyEchelonBasis"/>.
+
+<E>Unpack once.</E>
+If an algorithm needs lists,
+because it calls functions for lists or treats the entries in a way that
+no operation covers,
+call <Ref Oper="Unpack" Label="for a matrix object"/> once,
+compute with the lists,
+and convert the result back once with <C>Matrix( list, M )</C>,
+instead of accessing entries inside the loops.
+
+<Example><![CDATA[
+gap> M:= Matrix( IsGenericMatrixRep, GF(25), Z(25) * [ [ 1, 2 ], [ 3, 4 ] ] );;
+gap> L:= Unpack( M );;
+gap> F:= Matrix( List( L, r -> List( r, x -> x^5 ) ), M );;
+gap> F[2,1] = M[2,1]^5;
+true
+]]></Example>
+
+<E>Fixed base domain and representation.</E>
+Convert the inputs of an algorithm once, when it starts,
+for example with <C>Matrix( B, A )</C> to the representation and base
+domain of <C>A</C>.
+Then all later operations get operands that match,
+and none of them has to convert.
+
+<Example><![CDATA[
+gap> A:= Matrix( IsGenericMatrixRep, GF(4), [ [ Z(4), 0*Z(2) ], [ 0*Z(2), Z(2)^0 ] ] );;
+gap> gens:= [ Z(2) * [ [ 0, 1 ], [ 1, 0 ] ], Z(2) * [ [ 1, 1 ], [ 0, 1 ] ] ];;
+gap> gens:= List( gens, g -> Matrix( g, A ) );;
+gap> P:= Product( gens ) * A;;
+gap> ConstructingFilter( P );  BaseDomain( P );
+<Representation "IsGenericMatrixRep">
+GF(2^2)
+]]></Example>
 
 </Section>
 
@@ -28,11 +608,6 @@ cf. Chapters <Ref Chap="Row Vectors"/> and <Ref Chap="Matrices"/>.
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
 <Section Label="Categories of Vector and Matrix Objects">
 <Heading>Categories of Vector and Matrix Objects</Heading>
-
-Currently the following categories of vector and matrix objects
-are supported in &GAP;.
-More can be added as soon as there is need for them.
-<!-- For example, flat matrices? -->
 
 <#Include Label="IsVectorObj">
 <#Include Label="IsMatrixObj">
@@ -46,11 +621,15 @@ More can be added as soon as there is need for them.
 <Section Label="Defining Attributes of Vector and Matrix Objects">
 <Heading>Defining Attributes of Vector and Matrix Objects</Heading>
 
+These attributes are defined for list matrices and list vectors as well,
+and computed from the entries there.
+
 <#Include Label="BaseDomain">
 <#Include Label="ConstructingFilter">
 <#Include Label="CompatibleVectorFilter">
 <#Include Label="Length_IsVectorObj">
 <#Include Label="NumberRowsNumberColumns">
+<#Include Label="OneOfBaseDomain">
 
 </Section>
 
@@ -59,30 +638,31 @@ More can be added as soon as there is need for them.
 <Section Label="Constructing Vector and Matrix Objects">
 <Heading>Constructing Vector and Matrix Objects</Heading>
 
-<#Include Label="NewVector">
+Each constructor has a form that takes an example object
+and returns an object of the same kind, over the same base domain,
+and in the same or a compatible representation.
+Use it whenever such an object is available.
+The forms that take a filter <A>filt</A> and a base domain <A>R</A>,
+or only <A>R</A>, are meant for creating the first object of a
+computation.
+Without a filter, &GAP; chooses the representation;
+over finite fields with at most <M>256</M> elements it chooses
+compressed list vectors and list matrices.
+
 <#Include Label="Vector">
 <#Include Label="VectorObj_ZeroVector">
 <#Include Label="StandardBasisVector">
-<#Include Label="NewMatrix">
 <#Include Label="MatObj_Matrix">
 <#Include Label="MatObj_ZeroMatrix">
 <#Include Label="MatObj_IdentityMatrix">
-
-</Section>
-
-
-<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
-<Section Label="Operations for Base Domains of Vector and Matrix Objects">
-<Heading>Operations for Base Domains of Vector and Matrix Objects</Heading>
-
-<#Include Label="OneOfBaseDomain">
+<#Include Label="MatObj_CompanionMatrix">
 
 </Section>
 
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
 <Section Label="Operations for Vector and Matrix Objects">
-<Heading>Operations for Vector and Matrix Objects</Heading>
+<Heading>Comparing and Converting Vector and Matrix Objects</Heading>
 
 <#Include Label="MatrixObjCompare">
 <#Include Label="Unpack">
@@ -96,13 +676,11 @@ More can be added as soon as there is need for them.
 <Section Label="List Like Operations for Vector Objects">
 <Heading>List Like Operations for Vector Objects</Heading>
 
-The following operations that are defined for lists are useful
-also for vector objects.
-(More such operations can be added if this is appropriate.)
+Vector objects are not lists,
+but they support the following operations for lists.
 
 <#Include Label="ElementAccessVectorObj">
 <#Include Label="MatObj_PositionNonZero">
-<#Include Label="MatObj_PositionLastNonZero">
 <#Include Label="MatObj_ListOp">
 
 </Section>
@@ -150,11 +728,71 @@ also for vector objects.
 <#Include Label="MatObj_MatElm">
 <#Include Label="MatObj_SetMatElm">
 <#Include Label="ExtractSubMatrix">
-<#Include Label="MutableCopyMatrix">
 <#Include Label="CopySubMatrix">
-<#Include Label="CompatibleVector">
+<#Include Label="MutableCopyMatrix">
+<#Include Label="RowOfMatrix">
 <#Include Label="RowsOfMatrix">
-<#Include Label="MatObj_CompanionMatrix">
+
+</Section>
+
+
+<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
+<Section Label="Basic operations for row/column reductions">
+<Heading>Row and Column Operations</Heading>
+
+These operations change a mutable matrix in place.
+They work for every matrix, and library algorithms such as echelon forms,
+nullspaces and the MeatAxe use them instead of accessing rows.
+
+<#Include Label="MultMatrixRow">
+<#Include Label="MultMatrixRowRight">
+<#Include Label="MultMatrixColumn">
+<#Include Label="MultMatrixColumnLeft">
+<#Include Label="AddMatrixRows">
+<#Include Label="AddMatrixRowsRight">
+<#Include Label="AddMatrixColumns">
+<#Include Label="AddMatrixColumnsLeft">
+<#Include Label="SwapMatrixRows">
+<#Include Label="SwapMatrixColumns">
+<#Include Label="PositionNonZeroInRow">
+<#Include Label="AddMatrix">
+<#Include Label="MultMatrix">
+
+</Section>
+
+
+<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
+<Section Label="Building Matrices from Blocks">
+<Heading>Building Matrices from Blocks</Heading>
+
+The dimensions of a matrix object are fixed;
+there are no operations that add or remove its rows or columns.
+Instead, the operations in this section build a new matrix from blocks,
+and <Ref Oper="ExtractSubMatrix"/> selects rows and columns.
+All blocks must be of one kind,
+and matrix objects must have the same representation and equal base
+domains.
+The result is mutable and has the kind, representation and base domain
+of the blocks.
+<P/>
+A grid of blocks is a vertical join of horizontal joins;
+the following builds the block matrix
+<C>[ [ A, A ], [ B, 0 ] ]</C>.
+
+<Example><![CDATA[
+gap> A:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ] ] );;
+gap> B:= Matrix( [ [ 3, 4 ], [ 5, 6 ] ], A );;
+gap> G:= VerticalJoin( HorizontalJoin( A, A ),
+>                      HorizontalJoin( B, ZeroMatrix( 2, 2, A ) ) );
+<3x4 generic matrix over Rationals>
+gap> Unpack( G );
+[ [ 1, 2, 1, 2 ], [ 3, 4, 0, 0 ], [ 5, 6, 0, 0 ] ]
+]]></Example>
+
+<#Include Label="VerticalJoin">
+<#Include Label="HorizontalJoin">
+<#Include Label="DirectSumMat">
+<#Include Label="KroneckerProduct">
 
 </Section>
 
@@ -163,39 +801,38 @@ also for vector objects.
 <Section Label="Operations for Row List Matrix Objects">
 <Heading>Operations for Row List Matrix Objects</Heading>
 
-In general, matrix objects are not lists in the sense of <Ref Filt="IsList"/>,
-and they need not behave like lists,
-that is, they need not obey all the rules for lists that are stated in
-Chapter <Ref Chap="Lists"/>.
-There are situations where one wants to have matrix objects
-that can on the one hand benefit from &GAP;'s method selection,
-as is explained in
-Section <Ref Sect="Concepts and Rules for Vector and Matrix Objects"/>,
-and do on the other hands support access to &GAP; objects that represent
-their rows (which are suitable vector objects).
-Matrix objects whose
-<Ref Attr="ConstructingFilter" Label="for a matrix object"/> value implies
-<Ref Filt="IsRowListMatrix"/> support the operations described in this
-section.
-
+A matrix object in <Ref Filt="IsRowListMatrix"/> gives access to its rows,
+which are vector objects,
+and supports the operations in this section.
+Of the representations in &GAP;,
+<Ref Filt="IsPlistMatrixRep"/> and <Ref Filt="IsZmodnZMatrixRep"/>
+are row list matrices.
+Code that is meant to work for every matrix should not use these
+operations;
+see Section <Ref Sect="How to Write Code for Vector and Matrix Objects"/>.
 <P/>
+Row list matrices are not in <Ref Filt="IsList"/>,
+so they need not obey the rules for lists,
+and the operations below are defined only as far as stated.
+Row list matrices are dense:
+only the last row can be unbound.
+All rows of a matrix have the same length, base domain and
+representation.
 
-One implementation of such matrices is given by the
-<Ref Attr="ConstructingFilter" Label="for a matrix object"/> value
-<Ref Filt="IsPlistMatrixRep"/>,
-and any row of these matrices is a vector object in
-<Ref Filt="IsPlistVectorRep"/>.
-Note that these objects do <E>not</E> lie in <Ref Filt="IsList"/>
-(and in particular not in <Ref Filt="IsPlistRep"/>),
-thus we are allowed to define the above operations only restrictively,
-as follows.
-
-<P/>
-
-Unbinding an entry in a row or unbinding a row in a matrix is allowed only
-in the last position,
-that is, the vector and matrix objects insist on being dense.
-All rows of a matrix must have the same length and the same base domain.
+<Example><![CDATA[
+gap> M:= Matrix( IsPlistMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );;
+gap> r:= M[2];
+<plist vector over Rationals of length 2>
+gap> Unpack( r );
+[ 3, 4 ]
+gap> Add( M, Vector( [ 5, 6 ], r ) );
+gap> NrRows( M );
+3
+gap> Unpack( Remove( M, 1 ) );
+[ 1, 2 ]
+gap> Unpack( M );
+[ [ 3, 4 ], [ 5, 6 ] ]
+]]></Example>
 
 <#Include Label="RowListMatObj_[]">
 <#Include Label="RowListMatObj_[]_ASS">
@@ -213,22 +850,32 @@ All rows of a matrix must have the same length and the same base domain.
 
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
-<Section Label="Basic operations for row/column reductions">
-<Heading>Basic operations for row/column reductions</Heading>
+<Section Label="Groups Consisting of Matrix Objects">
+<Heading>Groups Consisting of Matrix Objects</Heading>
 
-<#Include Label="MultMatrixRow">
-<#Include Label="MultMatrixRowRight">
-<#Include Label="MultMatrixColumn">
-<#Include Label="MultMatrixColumnLeft">
-<#Include Label="AddMatrixRows">
-<#Include Label="AddMatrixRowsRight">
-<#Include Label="AddMatrixColumns">
-<#Include Label="AddMatrixColumnsLeft">
-<#Include Label="PositionNonZeroInRow">
-<#Include Label="SwapMatrixRows">
-<#Include Label="SwapMatrixColumns">
-<#Include Label="AddMatrix">
-<#Include Label="MultMatrix">
+All elements of a group <C>G</C> of matrix objects have the same
+<Ref Attr="ConstructingFilter" Label="for a matrix object"/> value
+and equal <Ref Attr="BaseDomain" Label="for a matrix object"/> values;
+&GAP; signals an error if one tries to create a group from generators
+that violate this, see <Ref Func="CheckMatrixGroupGenerators"/>.
+Likewise, <C>M in G</C> raises an error if the matrix <C>M</C> is of
+another kind than the elements of <C>G</C>,
+or has another representation or base domain.
+For a matrix <C>M</C> of either kind,
+<C>Matrix( M, Representative( G ) )</C> is a matrix object
+that can be multiplied with the elements of <C>G</C>.
+
+<Example><![CDATA[
+gap> G:= GL( 2, GF(3) : ConstructingFilter:= IsPlistMatrixRep );;
+gap> M:= Matrix( Z(3)^0 * [ [ 0, 1 ], [ 1, 0 ] ], Representative( G ) );;
+gap> M in G;
+true
+gap> Group( Representative( G ), Unpack( M ) );
+Error, <gens> must not mix list matrices and matrix objects
+]]></Example>
+
+<#Include Label="ConstructingFiltersForMatrixGroupElements">
+<#Include Label="CheckMatrixGroupGenerators">
 
 </Section>
 
@@ -237,133 +884,127 @@ All rows of a matrix must have the same length and the same base domain.
 <Section Label="Implementing New Vector and Matrix Objects Types">
 <Heading>Implementing New Types of Vector and Matrix Objects</Heading>
 
-The first step in the design of a new type of vector or matrix objects
-is to create a new filter that serves as the
-<Ref Attr="ConstructingFilter" Label="for a vector object"/>
-of the new objects,
-see the sections <Ref Sect="Available Representations of Vector Objects"/>
+A new type of matrix objects needs a filter that serves as its
+<Ref Attr="ConstructingFilter" Label="for a matrix object"/> value,
+usually a representation;
+see Sections <Ref Sect="Available Representations of Vector Objects"/>
 and <Ref Sect="Available Representations of Matrix Objects"/>
-for an overview of such filters that are already available.
-
+for those in &GAP;.
+A representation must provide a small core of operations.
+Everything else has generic methods in <F>lib/matobj.gi</F>,
+which are built on this core;
+a representation may override them for speed.
 <P/>
 
-Here we list those operations for vector and matrix objects
-for which no default methods can be installed.
-When one implements a new type of vector or matrix objects
-then one has to install specific methods at least for these operations,
-in order to make the objects behave as described in this chapter.
-It is advisable to install specific methods also for other
-operations, for performance reasons.
-The installations of default methods can be found in the file
-<F>lib/matobj.gi</F> of the &GAP; distribution.
-There one can check for which operations it makes sense to overload them
-for the new type of vector or matrix objects.
-Note that the specific methods must be installed with
-<Ref Func="InstallTagBasedMethod"/> whenever the default method is installed
-with this function.
-
-<P/>
-
-<E>Vector objects</E>
+<E>Required core for matrix objects</E>
 
 <List>
 <Item>
-  <Ref Attr="BaseDomain" Label="for a vector object"/>,
+  entries: <Ref Oper="MatElm"/> and <Ref Oper="SetMatElm"/>;
+</Item>
+<Item>
+  dimensions: <Ref Attr="NumberRows" Label="for a matrix object"/> and
+  <Ref Attr="NumberColumns" Label="for a matrix object"/>;
+</Item>
+<Item>
+  <Ref Attr="BaseDomain" Label="for a matrix object"/> and
+  <Ref Attr="ConstructingFilter" Label="for a matrix object"/>;
+</Item>
+<Item>
+  the constructor <Ref Oper="NewMatrix"/>;
+  <Ref Oper="NewZeroMatrix"/> and <Ref Oper="NewIdentityMatrix"/> have
+  default methods based on it;
+</Item>
+<Item>
+  arithmetic: <C>+</C>, <C>-</C>, <C>*</C> with scalars and with matrix
+  objects of the same representation.
+</Item>
+</List>
+
+<E>Required core for vector objects</E>
+
+<List>
+<Item>
+  entries: <Ref Oper="\[\]" Label="for a vector object and an integer"/>
+  and <Ref Oper="\[\]\:\=" Label="for a vector object and an integer"/>;
 </Item>
 <Item>
   <Ref Attr="Length" Label="for a vector object"/>,
+  <Ref Attr="BaseDomain" Label="for a vector object"/>, and
+  <Ref Attr="ConstructingFilter" Label="for a vector object"/>;
 </Item>
 <Item>
-  <Ref Oper="\[\]" Label="for a vector object and an integer"/>,
+  the constructor <Ref Oper="NewVector"/>;
+  <Ref Oper="NewZeroVector"/> has a default method based on it;
 </Item>
 <Item>
-  <Ref Oper="\[\]\:\=" Label="for a vector object and an integer"/>
-  (with consistency checks if the global option <C>check</C> is not set to
-  <K>false</K>),
-</Item>
-<Item>
-  <Ref Oper="\&lt;"/> (see <Ref Oper="\&lt;" Label="for two vector objects"/>),
-</Item>
-<Item>
-  <Ref Attr="ConstructingFilter" Label="for a vector object"/>,
-</Item>
-<Item>
-  <Ref Oper="NewVector"/>
-  (with consistency checks if the global option <C>check</C> is not set to
-  <K>false</K>, install the method with <Ref Func="InstallTagBasedMethod"/>).
+  arithmetic: <C>+</C>, <C>-</C>, <C>*</C> with scalars and with vector
+  objects of the same representation.
 </Item>
 </List>
 
+<Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> has a
+default method that returns <Ref Filt="IsPlistVectorRep"/>;
+a representation with its own vectors overrides it.
+Generic methods cover comparison with <C>=</C> and <C>&lt;</C>,
+products of matrix objects with vector objects,
+the constructors with example objects,
+the unary arithmetic operations,
+<Ref Oper="Unpack" Label="for a matrix object"/>,
+<Ref Oper="ExtractSubMatrix"/>, <Ref Oper="CopySubMatrix"/>,
+<Ref Oper="MutableCopyMatrix" Label="for a matrix object"/>, <Ref Oper="RowOfMatrix"/>,
+the row and column operations in Section
+<Ref Sect="Basic operations for row/column reductions"/>,
+the operations in Section <Ref Sect="Building Matrices from Blocks"/>,
+and the operations for vector objects in Sections
+<Ref Sect="List Like Operations for Vector Objects"/>,
+<Ref Sect="Arithmetical Operations for Vector Objects"/>, and
+<Ref Sect="Operations for Vector Objects"/>.
+Generic methods for operations that compute with entries go through
+<Ref Oper="Unpack" Label="for a matrix object"/> or entry access,
+so they are slow;
+a representation for which speed matters overrides them.
 <P/>
 
-<E>Matrix objects</E>
-
-<List>
-<Item>
-  <Ref Attr="BaseDomain" Label="for a matrix object"/>,
-</Item>
-<Item>
-  <Ref Attr="NumberRows" Label="for a matrix object"/>,
-</Item>
-<Item>
-  <Ref Attr="NumberColumns" Label="for a matrix object"/>,
-</Item>
-<Item>
-  <Ref Oper="MatElm"/>,
-</Item>
-<Item>
-  <Ref Oper="SetMatElm"/>
-  (with consistency checks if the global option <C>check</C> is not set to
-  <K>false</K>),
-</Item>
-<Item>
-  <Ref Oper="\&lt;"/> (see <Ref Oper="\&lt;" Label="for two matrix objects"/>),
-</Item>
-<Item>
-  <Ref Attr="ConstructingFilter" Label="for a matrix object"/>,
-</Item>
-<Item>
-  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>,
-</Item>
-<Item>
-  <Ref Oper="NewMatrix"/>
-  (with consistency checks if the global option <C>check</C> is not set to
-  <K>false</K>, install the method with <Ref Func="InstallTagBasedMethod"/>).
-</Item>
-</List>
-
-<P/>
-
-Methods for <Ref Oper="NewVector"/> and
-<Ref Oper="NewMatrix"/> must check their arguments for consistency
-(do the given filter and base domain fit together,
-are the entries compatible with the given base domain,
-is the number of matrix entries a multiple of the given number of columns)
-except if the global option <C>check</C> is set to <K>false</K>.
-(See Chapter <Ref Chap="Options Stack"/> for information about global
-options.)
-The same holds for methods for operations that modify mutable vector
-or matrix objects,
+Methods of <Ref Oper="NewVector"/> and <Ref Oper="NewMatrix"/> are
+installed with <Ref Func="InstallTagBasedMethod"/>.
+They must check their arguments
+(do the filter and the base domain fit together,
+do the entries lie in the base domain,
+is the number of entries a multiple of the number of columns)
+unless the global option <C>check</C> is set to <K>false</K>
+(see Chapter <Ref Chap="Options Stack"/>).
+The same holds for methods for operations that change a mutable object,
 such as <Ref Oper="\[\]\:\=" Label="for a vector object and an integer"/>,
-<Ref Oper="SetMatElm"/>, <Ref Oper="CopySubVector"/>,
+<Ref Oper="SetMatElm"/>, <Ref Oper="CopySubVector"/>, and
 <Ref Oper="CopySubMatrix"/>,
-and for those methods of
+and for methods of
 <Ref Oper="Vector" Label="for filter, base domain, and list"/> and
 <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
-that do not delegate to <Ref Oper="NewVector"/> and
-<Ref Oper="NewMatrix"/>, respectively.
+that do not call <Ref Oper="NewVector"/> or <Ref Oper="NewMatrix"/>.
+<P/>
+
+Equality is strict (see <Ref Oper="\=" Label="for two matrix objects"/>),
+so a hash function for a representation need be consistent with
+<C>=</C> only for objects of this representation.
+Vector and matrix objects rarely benefit from immediate methods,
+so their types may set <Ref Filt="IsNoImmediateMethodsObject"/>.
+A representation whose matrices make sense as group elements is added to
+<Ref Var="ConstructingFiltersForMatrixGroupElements"/>.
+
+<#Include Label="NewVector">
+<#Include Label="NewMatrix">
 
 </Section>
+
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
 <Section Label="Available Representations of Vector Objects">
 <Heading>Available Representations of Vector Objects</Heading>
 
-The following filters define vector objects for which the functionality
-described in this chapter is supported.
+The compressed vectors in <Ref Filt="IsGF2VectorRep"/> and
+<Ref Filt="Is8BitVectorRep"/> are list vectors, not vector objects.
 
-<#Include Label="IsGF2VectorRep">
-<#Include Label="Is8BitVectorRep">
 <#Include Label="IsPlistVectorRep">
 <#Include Label="IsZmodnZVectorRep">
 
@@ -373,194 +1014,24 @@ described in this chapter is supported.
 <Section Label="Available Representations of Matrix Objects">
 <Heading>Available Representations of Matrix Objects</Heading>
 
-The following filters define matrix objects for which the functionality
-described in this chapter is supported.
+The compressed matrices in <Ref Filt="IsGF2MatrixRep"/> and
+<Ref Filt="Is8BitMatrixRep"/> are list matrices, not matrix objects.
 
-<#Include Label="IsGF2MatrixRep">
-<#Include Label="Is8BitMatrixRep">
-<#Include Label="IsPlistMatrixRep">
 <#Include Label="IsGenericMatrixRep">
+<#Include Label="IsPlistMatrixRep">
 <#Include Label="IsZmodnZMatrixRep">
 
 </Section>
 
-<!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
-<Section Label="Groups Consisting of Matrix Objects">
-<Heading>Groups Consisting of Matrix Objects</Heading>
-
-One application of matrix objects is to construct groups whose elements
-are matrix objects.
-The following conventions hold for such a group <C>G</C>.
-
-<List>
-<Item>
-  All elements of <C>G</C> have the same
-  <Ref Attr="ConstructingFilter" Label="for a matrix object"/>
-  and the same <Ref Attr="BaseDomain" Label="for a matrix object"/>;
-  &GAP; signals an error if one tries to create a group from generators
-  that violate this, see <Ref Func="CheckMatrixGroupGenerators"/>.
-  For a given matrix or matrix object <C>M</C>,
-  a matrix object that can be multiplied with elements of <C>G</C>
-  can be constructed as <C>Matrix( M, Representative( G ) )</C>,
-  and the result can be tested for membership in <C>G</C>.
-</Item>
-</List>
-
-<#Include Label="ConstructingFiltersForMatrixGroupElements">
-<#Include Label="CheckMatrixGroupGenerators">
-
-</Section>
 
 <!-- %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% -->
-<Section Label="How to Write Code for Vector and Matrix Objects">
-<Heading>How to Write Code for Vector and Matrix Objects</Heading>
+<Section Label="Deprecated Operations for Vector and Matrix Objects">
+<Heading>Deprecated Operations for Vector and Matrix Objects</Heading>
 
-Vector and matrix objects have a number of different representations in &GAP;
-which are optimised for different things;
-see the list <Ref Var="ConstructingFiltersForMatrixGroupElements"/> for
-examples of available
-<Ref Attr="ConstructingFilter" Label="for a matrix object"/> values
-of matrix objects.
-Most &GAP; functions accepting vector or matrix objects as arguments
-do not depend on any particular representation for these objects.
-If the output of such a function involves vector and matrix objects,
-then these are expected to have the same representations as the inputs.
-For example, a function that computes the Kronecker product of two
-matrix objects <C>mat1</C>, <C>mat2</C> may take the two inputs,
-which must have the same
-<Ref Attr="ConstructingFilter" Label="for a matrix object"/> value,
-create a new matrix object which also lies in this filter,
-for example by calling <C>ZeroMatrix( m, n, mat1 )</C>,
-and then set the entries in this matrix.
+The following operations still work but should not be used in new code.
 
-<P/>
-
-Functions like
-<Ref Oper="ZeroMatrix" Label="for dimensions and matrix object"/>,
-<Ref Oper="IdentityMatrix" Label="for dimension and matrix object"/>,
-and <Ref Oper="Matrix" Label="for filter, base domain, list, ncols"/>
-admit different kinds of inputs.
-<C>ZeroMatrix( R, m, n )</C> can be used, for example,
-if we want to leave the decision about the representation of the result
-to &GAP;.
-This might be useful if the result of <C>ZeroMatrix( R, m, n )</C> is
-the first matrix we create, and then later matrices are created
-relative to this matrix.
-If we already have a matrix object <C>M</C> and want <C>ZeroMatrix</C>
-to return a new matrix object that has the same representation as <C>M</C>,
-then <C>ZeroMatrix( R, m, n )</C> may not return a matrix with the expected
-representation.
-For example, even if we use the same <C>R</C> as before, &GAP; might decide
-to use a sparse representation for large enough <C>m</C> and <C>n</C>.
-It is possible to create a <C>ZeroMatrix</C> in the same representation
-as <C>M</C> by fully specifying this representation as follows
-<C>ZeroMatrix( ConstructingFilter( M ), BaseDomain( M ), m, n )</C>.
-It is also possible to produce the same result using the more convenient
-<C>ZeroMatrix( m, n, M )</C>.
-
-<P/>
-
-This approach works also in many situation where the input involves
-the <Q>list of list</Q> matrices in the filter <Ref Filt="IsMatrix"/>.
-In practice, the question is often the other way round:
-one has old &GAP; code that was written for objects in <Ref Filt="IsMatrix"/>,
-and wants to rewrite it such that it works for general matrix objects also.
-In such cases, the following guidelines may be useful.
-
-<List>
-<Item>
-  Use <C>M[i, j]</C> not <C>M[i][j]</C>
-  for accessing/assigning matrix entries.
-  <P/>
-  <E>Reason:</E>
-  <C>M[i][j]</C> means to fetch or even create <C>M[i]</C>
-  and then take the <C>j</C>-th entry of it.
-</Item>
-<Item>
-  Use <C>ExtractSubMatrix( M, rows, cols )</C> not <C>M{ rows }{ cols }</C>
-  for accessing submatrices,
-  similarly use <C>CopySubMatrix( src, dst, srows, drows, scols, dcols )</C>.
-  <P/>
-  <E>Reason:</E>
-  The <C>M{ rows }</C> syntax is supported only for
-  row-list matrices, see <Ref Filt="IsRowListMatrix"/>.
-</Item>
-<Item>
-  Use <C>ZeroVector( R, n )</C> not <C>[ 1 .. n ] * Zero( R )</C> for
-  creating a zero vector over a given domain <C>R</C>.
-  <P/>
-  <E>Reason:</E>
-  The latter syntax creates an unnecessary new object <C>[ 1 .. n ]</C>,
-  multiplies each of its entries with <C>Zero( R )</C>
-  (not knowing that the result will be <C>Zero( R )</C> in each case),
-  and creates not a vector object but a plain list of the results.
-</Item>
-<Item>
-  Use <C>ZeroVector( n, M )</C> not <C>0 * M[1]</C> for a
-  given matrix object <C>M</C> with <C>n</C> columns.
-  <P/>
-  <E>Reason:</E>
-  Calling <C>M[1]</C> may have to create an unnecessary new object
-  <C>M[1]</C>.
-</Item>
-<Item>
-  Use <Ref Attr="BaseDomain" Label="for a matrix object"/>
-  not <Ref Attr="DefaultFieldOfMatrix"/>.
-  <P/>
-  <E>Reason:</E>
-  This is just a conceptual issue, the results should in fact coincide.
-  A matrix object <C>M</C> which is not a list of lists stores its
-  <Ref Attr="BaseDomain" Label="for a matrix object"/> value.
-  For convenience, <C>DefaultFieldOfMatrix( M )</C> is defined
-  to return this value (although this need not be a field).
-  On the other hand, a list of lists <C>M</C> in <Ref Filt="IsMatrix"/>
-  does not store the two attribute values,
-  <Ref Attr="DefaultFieldOfMatrix"/> value is computed from the entries
-  of <C>M</C>,
-  and for convenience, <C>BaseDomain( M )</C> is defined to return the
-  <Ref Attr="DefaultFieldOfMatrix"/> value.
-</Item>
-<Item>
-  Do not use the unary versions of
-  <Ref Func="ConvertToVectorRep" Label="for a list (and a field)"/>
-  and <Ref Func="ConvertToMatrixRep" Label="for a list (and a field)"/>.
-  <P/>
-  <E>Reason:</E>
-  For example, consider the two matrices <C>M1 = [ [ Z(4) ] ]</C> and
-  <C>M2 = [ [ Z(4)^3 ] ]</C> over the field with four elements.
-  The latter is in fact a matrix over the field with two elements,
-  and <C>ConvertToMatrixRep( M2 )</C> turns it into a matrix in
-  <Ref Filt="IsGF2MatrixRep"/>, whereas <C>ConvertToMatrixRep( M1 )</C>
-  yields a matrix in <Ref Filt="Is8BitMatrixRep"/>.
-  Thus computing products or sums of these matrices is more expensive
-  than computations with two matrices in <Ref Filt="Is8BitMatrixRep"/>.
-</Item>
-<Item>
-  Use <Ref Oper="ImmutableMatrix"/> and the binary versions of
-  <Ref Func="ConvertToVectorRep" Label="for a list (and a field)"/>
-  and <Ref Func="ConvertToMatrixRep" Label="for a list (and a field)"/>
-  only when creating initial objects
-  which need not be compatible with given vectors or matrices.
-  <P/>
-  <E>Reason:</E>
-  The idea behind these functions is to choose a good representation
-  for initial data (for example for some expensive MeatAxe computations,
-  see Chapter <Ref Chap="The MeatAxe"/>).
-  The results of computations with these data should then automatically
-  be in the same representation.
-  If not then the code in question has problems,
-  and <Q>adjusting</Q> the representation of intermediate results by
-  calling the abovementioned conversion functions just hides these problems.
-</Item>
-</List>
-
-Conversely, do <E>not</E> use functions for vector and matrix objects
-when you want to create an object that shall be used just as a list.
-For example, use <C>ListWithIdenticalEntries( n, Zero( R ) )</C>
-not <C>ZeroVector( R, n )</C> in this case.
-For creating a list with <C>n</C> entries, you can also first call
-<Ref Func="EmptyPlist"/> for creating a big enough list,
-and then enter the values.
+<#Include Label="CompatibleVector">
+<#Include Label="MatObj_PositionLastNonZero">
 
 </Section>
 

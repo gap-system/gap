@@ -36,6 +36,18 @@
 ##  <P/>
 ##  Use <Ref Filt="IsPlistMatrixRep"/> instead if you need the rows to be
 ##  available as vector objects in <Ref Filt="IsPlistVectorRep"/>.
+##  <P/>
+##  Its <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/>
+##  value is <Ref Filt="IsPlistVectorRep"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsGenericMatrixRep, Rationals, [ [ 1, 2 ], [ 3, 4 ] ] );
+##  <2x2 generic matrix over Rationals>
+##  gap> Display( M );
+##  <2x2 generic matrix over Rationals:
+##  [[ 1, 2 ]
+##   [ 3, 4 ]
+##  ]>
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
