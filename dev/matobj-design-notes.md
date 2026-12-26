@@ -54,10 +54,12 @@ want to separate the two kinds, and what follows from that.
 2. **The two kinds do not mix.** Arithmetic and comparisons that involve
    both kinds raise an error. For example, this holds for `v * M`,
    `M * v`, `M + L` and `M = L`, if `M` is a matrix object, `L` is a list
-   matrix and `v` is a list vector. In GAP 4.17, the product of a plain
-   list and a matrix object silently returns a list of matrices, because
-   matrix objects count as scalars. To convert between the two kinds, use
-   `Matrix( L, M )` or `Unpack( M )`.
+   matrix and `v` is a list vector. It also holds for operations that
+   change one of their arguments in place, such as
+   `AddRowVector( v, w, c )` and `CopySubMatrix`. In GAP 4.17, the
+   product of a plain list and a matrix object silently returns a list of
+   matrices, because matrix objects count as scalars. To convert between
+   the two kinds, use `Matrix( L, M )` or `Unpack( M )`.
 3. **Both kinds share one API where this is sensible.** Whenever it makes
    sense, the operations documented for matrix objects also work for list
    matrices. Examples are `NumberRows`, `M[i,j]`, `RowOfMatrix`,
@@ -65,6 +67,14 @@ want to separate the two kinds, and what follows from that.
    shared API works for both kinds, as long as all arguments of each call
    are of the same kind. In addition, list matrices continue to support
    all list operations.
+
+   There is one exception: a list matrix without rows is the empty list
+   `[]`, which does not know its number of columns, and some functions do
+   not accept or return it. For example, `BaseMat( [] )` raises an error.
+   Hence code for both kinds has to treat this case separately. We do not
+   want to change this, because any change is likely to break existing
+   code. Matrix objects do not have this problem, because they store their
+   dimensions.
 4. **The base domain and the representation of a matrix object are
    fixed.** Both are determined when the object is created, and all
    entries lie in the base domain. Operations return results with the
@@ -90,29 +100,49 @@ want to separate the two kinds, and what follows from that.
    object `v` can be multiplied with a matrix object `M` if the
    representation of `v` is `CompatibleVectorFilter( M )`, and both have
    equal base domains. Otherwise an error is raised, and the user has to
-   convert one of the operands first. Suppose `A` is a matrix over GF(2),
-   and `B` is a matrix over GF(4). Then `Matrix( A, B )` turns `A` into a
-   matrix over GF(4), in the representation of `B`. Conversely,
-   `Matrix( B, A )` turns `B` into a matrix over GF(2), and raises an
-   error if this is not possible because some entry of `B` does not lie
-   in GF(2). We can still relax this rule later, for example by allowing
-   products of matrices over GF(2) and GF(4). Making a relaxed rule
-   stricter later would break code.
+   convert one of the operands first. The same rules apply to operations
+   that change a vector or a matrix in place. Suppose `A` is a matrix
+   over GF(2), and `B` is a matrix over GF(4). Then `Matrix( A, B )`
+   turns `A` into a matrix over GF(4), in the representation of `B`.
+   Conversely, `Matrix( B, A )` turns `B` into a matrix over GF(2), and
+   raises an error if this is not possible because some entry of `B`
+   does not lie in GF(2). We can still relax this rule later, for
+   example by allowing products of matrices over GF(2) and GF(4). Making
+   a relaxed rule stricter later would break code.
+
+   Scalars have to be integers or lie in the base domain. For example,
+   `Z(4) * A` raises an error for the matrix `A` over GF(2). To compute
+   this product, use `Z(4) * ChangedBaseDomain( A, GF(4) )`.
 7. **New objects are built from an example object.** `Matrix( list, M )`,
    `ZeroMatrix( m, n, M )`, `Vector( list, M )`, `ZeroVector( n, M )` and
    `RowOfMatrix( M, i )` return objects that fit the matrix `M`. This way,
-   library code does not have to choose a representation itself. The
-   exceptions are functions that are not given any matrix or vector, such
-   as `GL( n, F )`, `IdentityMatrix( F, n )` and `F^n`. They have to
-   choose a default representation that depends on `F`. For this purpose,
-   GAP has the functions `DefaultMatrixRepForBaseDomain` and
-   `DefaultVectorRepForBaseDomain`, which are not documented yet. So far,
-   not all functions use them: if `F` has more than 256 elements, then
-   `IdentityMatrix( F, n )` returns a matrix object, while the elements
-   of `GL( n, F )` and `F^n` are list matrices and list vectors. This has
-   to be unified, such that the defaults for matrices and vectors fit
-   together, and for example `OrbitsDomain( GL( n, F ), F^n )` keeps
-   working.
+   library code does not have to choose a representation itself.
+
+   The results of these functions are always new, mutable objects. In
+   particular, `Matrix( list, M )` copies the rows in `list`, so
+   changing one of these rows later does not change the matrix. In GAP
+   4.17, this depends on the representation of `M`. The result is also
+   mutable if `list` is immutable; use `MakeImmutable` to get an
+   immutable matrix.
+
+   If `M` is a plain list matrix over a finite field with at most 256
+   elements, then `Vector` and `ZeroVector` return compressed vectors, and
+   `Matrix` and `ZeroMatrix` return matrices with compressed rows. In GAP
+   4.17, only `ZeroMatrix` does this. Code that uses several of these
+   functions then gets rows in different representations, which made a
+   test of nofoma 19% slower.
+
+   Functions that are not given any matrix or vector, such as
+   `GL( n, F )`, `IdentityMatrix( F, n )` and `F^n`, have to choose a
+   default representation that depends on `F`. For this purpose, GAP has
+   the functions `DefaultMatrixRepForBaseDomain` and
+   `DefaultVectorRepForBaseDomain`, which are not documented yet. So
+   far, not all functions use them: if `F` has more than 256 elements,
+   then `IdentityMatrix( F, n )` returns a matrix object, while the
+   elements of `GL( n, F )` and `F^n` are list matrices and list
+   vectors. This has to be unified, such that the defaults for matrices
+   and vectors fit together, and for example
+   `OrbitsDomain( GL( n, F ), F^n )` keeps working.
 
    For each of these functions there should also be a variant that takes
    the representation as an argument. At the moment this is only the case
@@ -156,10 +186,13 @@ want to separate the two kinds, and what follows from that.
 9. **A representation only has to implement a small set of operations.**
    These are access to the entries, the dimensions, `BaseDomain`,
    `ConstructingFilter`, the constructors such as `NewMatrix`, and
-   arithmetic. For everything else there are generic methods in the
-   library. A representation can provide its own methods for these
-   operations to make them faster. The test suite will run all operations
-   for all representations, and also for list matrices.
+   arithmetic. All of them are required. In particular, every matrix
+   object must have a `ConstructingFilter`, because otherwise the
+   library cannot create new objects that fit it. For everything else
+   there are generic methods in the library. A representation can
+   provide its own methods for these operations to make them faster. The
+   test suite will run all operations for all representations, and also
+   for list matrices.
 
 ## Additions to the interface
 
@@ -209,6 +242,37 @@ currently planning. Some are more detailed than others.
   replace `RECOG.IsScalarMat` and similar code in recog, genss and nofoma.
   The homalg package already declares a property with this name for its
   own matrices.
+- **Echelon bases.** An echelon basis is an object that stores a basis of
+  a vector space in echelon form, and grows by one vector at a time. This
+  is needed for example when a vector is multiplied by the generators of a
+  group again and again, in order to compute the smallest invariant
+  subspace that contains it. The MeatAxe, nofoma, recog and cvec all
+  contain their own code for this. We propose the following functions:
+  - `EmptyEchelonBasis( F, zero )` creates an echelon basis over the field
+    `F` without vectors. The zero vector `zero` determines which vectors
+    can be added. It can also be a zero matrix, for spaces of matrices.
+  - `ReduceByEchelonBasis( B, v )` changes `v` in place, by subtracting a
+    linear combination of the vectors in `B` such that `v` becomes zero at
+    the pivots of `B`. It returns the position of the first nonzero entry
+    of the changed vector `v`, or `fail` if `v` is now zero. With an
+    optional third argument, one also gets the coefficients of the linear
+    combination.
+  - `AddToEchelonBasis( B, v, pos )` adds the reduced vector `v`, whose
+    first nonzero entry is at `pos`.
+  - `ExtendEchelonBasis( B, v )` combines the previous two steps.
+  - `VectorsOfEchelonBasis( B )`, `PivotsOfEchelonBasis( B )` and
+    `HeadsOfEchelonBasis( B )` return the stored data.
+
+  GAP already has `MutableBasis` for a similar purpose, but it provides
+  neither the coefficients nor the pivots. We want to keep it, and to
+  implement it on top of echelon bases for spaces of vectors and matrices.
+- **The space spanned by the rows of a matrix.** We want to add an
+  attribute `RowSpace( M )` that returns this space, as a subspace of the
+  space of all vectors of this length over `BaseDomain( M )`. Its elements
+  are list vectors if `M` is a list matrix, and otherwise vector objects
+  that fit `M`. At the moment `RowSpace` is an undocumented synonym of
+  `FullRowModule`. The library uses it twice, and none of the packages
+  distributed with GAP does, so we can give the name a new meaning.
 - **More in-place operations.** With `AddMatrix` and `MultMatrix` one can
   already add matrices and multiply them by scalars in place. We want to
   add operations that do the following with a given mutable object. For
@@ -265,13 +329,13 @@ The following table shows how the two kinds will differ.
 | base domain | not stored; derived from the entries | stored, fixed at creation |
 | entries | any ring elements, fields may mix | in the base domain |
 | representation | may change: for example, GAP may compress a plain list, and assigning `Z(7)` to an entry of a vector over GF(2) turns it into a plain list | fixed |
-| dimensions | a matrix with no rows has no column count | stored, any m×n including 0 |
+| dimensions | a matrix with no rows is `[]` and has no column count | stored, any m×n including 0 |
 | `A = B` | entries only: the identities over GF(2) and GF(4) are equal | same representation, equal base domains, equal entries; other representation or base domain: error |
 | `A < B` | lexicographic, any two | lexicographic; other representation or base domain: error |
 | hash values | must agree for equal matrices over different fields | only need to agree within one representation and base domain |
 | arithmetic and comparisons with the other kind | error | error |
 | `A * B`, `A + B` with another representation or base domain | GF(2) times GF(4) gives GF(4) | error; convert with `Matrix( A, B )` |
-| scalar outside the base domain, e.g. `Z(4) * M` over GF(2) | result over GF(4) | error (open) |
+| scalar outside the base domain, e.g. `Z(4) * M` over GF(2) | result over GF(4) | error; convert with `ChangedBaseDomain( M, GF(4) )` |
 | results of library functions | list matrices, compressed where possible | input's representation and base domain |
 | vectors it acts on | list vectors | vector objects from `ZeroVector( n, M )` etc. |
 
@@ -333,9 +397,10 @@ representation can use the hash function that suits it best.
     from it. Without a representation, `FullRowModule( R, n )` and `R^n`
     keep returning modules of list vectors.
 
-    Subspaces and bases of `NaturalModule( G )` must work as well, but
-    currently spaces of vector objects mostly do not. For example, if the
-    elements of `G` are in `IsGenericMatrixRep` over `GF(5)`, then
+    Subspaces and bases of `NaturalModule( G )` must work as well, so
+    subspaces will also store a zero vector. Currently spaces of vector
+    objects mostly do not work. For example, if the elements of `G` are
+    in `IsGenericMatrixRep` over `GF(5)`, then
     `Dimension( VectorSpace( GF(5), RowsOfMatrix( One( G ) ) ) )` raises
     an error, because `SemiEchelonMat` tries to convert the vectors into
     a compressed matrix.
@@ -360,14 +425,23 @@ representation can use the hash function that suits it best.
   of GAP 3: modules are records, and most functions are components of the
   record `MTX`. At some point it may be time to introduce proper objects
   for MeatAxe modules. This is not part of the plan described here.
-- **`ImmutableMatrix( F, M )` no longer changes `M`.** Currently it may
-  replace a plain list matrix `M` by a compressed matrix in place, and so
-  do functions that call it, such as `MinimalPolynomial( M )`. A
-  compressed matrix stores its field. Hence if the entries of `M` lie in
-  a subfield of the field one works over, then `ZeroVector( n, M )` is
-  over this subfield afterwards. Callers will have to use the result of
-  `ImmutableMatrix`, and not `M`. As before, `M` may change if the
-  optional third argument is `true`.
+- **`ImmutableMatrix( F, M )` no longer changes `M`,** and
+  `ImmutableVector( F, v )` no longer changes `v`. Currently
+  `ImmutableMatrix` may replace a plain list matrix `M` by a compressed
+  matrix in place, and so do functions that call it, such as
+  `MinimalPolynomial( M )`. A compressed matrix stores its field. Hence
+  if the entries of `M` lie in a subfield of the field one works over,
+  then `ZeroVector( n, M )` is over this subfield afterwards. Callers
+  will have to use the result of `ImmutableMatrix`, and not `M`. As
+  before, `M` may change if the optional third argument is `true`. The
+  same holds for vectors.
+- **Results of `SemiEchelonMat`.** The function `SemiEchelonMat` returns a
+  record that contains a list of vectors, not a matrix. This stays as it
+  is, because existing code relies on it. For a matrix object, the
+  components `vectors`, `coeffs` and `relations` of this record and of the
+  one returned by `SemiEchelonMatTransformation` are lists of vector
+  objects. In contrast, `NullspaceMat`, `BaseMat` and `TriangulizedMat`
+  return matrix objects.
 - **`CompatibleVector` will be deprecated.** The call
   `CompatibleVector( M )` returns the same as
   `ZeroVector( NumberRows( M ), M )`, but neither the name nor the
@@ -383,7 +457,8 @@ representation can use the hash function that suits it best.
 ## Packages
 
 The following is based on reading the code of the current versions of
-these packages. We have not confirmed it by running their tests.
+these packages. Except for nofoma and homalg, we have not confirmed it
+by running their tests.
 
 The tests of the following packages will fail if the package is not
 adapted:
@@ -404,6 +479,15 @@ adapted:
   covers compressed matrices, so it has to use `IsMatrixOrMatrixObj`
   instead. To support all matrix objects, it should also create its
   results via `Matrix( list, M )`, and avoid `M[i]`.
+- **nofoma.** `JordanChevalleyDecMatF( A )` creates companion matrices
+  via `ZeroMatrix( F, n, n )`, that is, without an example object. Over
+  the rationals and over fields with more than 256 elements, these are
+  matrix objects. If `A` is a list matrix, the function then copies their
+  entries into another list matrix, which will raise an error. This causes
+  8 failures in the tests of nofoma 1.0.1. The package should use
+  `ZeroMatrix( n, n, A )` instead. In order to support matrix objects, it
+  also has to avoid `M[i]`, which it uses in about 13 places, and
+  `CompatibleVector`, which it uses twice.
 
 The following packages will continue to work for list matrices, but need
 changes in order to support matrix objects:
@@ -426,9 +510,6 @@ changes in order to support matrix objects:
 - **genss.** The package accesses rows via `M[i]` in 9 places, often only
   to get a vector of the right kind. It can use `ZeroVector( d, g )` and
   `RowOfMatrix` instead.
-- **nofoma.** The package accesses rows via `M[i]` in about 13 places,
-  and uses `CompatibleVector` twice. In one place, it creates a matrix in
-  the default representation instead of that of its input.
 - **matgrp.** In 8 places, the package multiplies list matrices or list
   vectors with group elements, or accesses the rows of matrix objects.
 - **utils.** The package accesses rows of results of `ExtractSubMatrix`
@@ -438,9 +519,9 @@ changes in order to support matrix objects:
 - **AtlasRep.** `MeatAxeString` uses `Length( M )` and `M[1]`, and should
   use `NumberRows` and `NumberColumns` instead.
 
-The matrices of the homalg packages are in the filter `IsMatrixObj`, but
-do not support `BaseDomain` or `ConstructingFilter`. These packages
-continue to work as they are, see also the open questions below.
+The matrices of the **homalg** packages are in the filter `IsMatrixObj`,
+but have no `ConstructingFilter`, which will be required. The pull request
+homalg-project/homalg_project#641 adds it.
 
 ## How we get there
 
@@ -448,12 +529,13 @@ continue to work as they are, see also the open questions below.
 2. Rewrite the manual chapter "Vector and Matrix Objects" such that it
    describes the new design. A draft exists.
 3. Add everything that does not depend on the rest of the plan right
-   away, in separate pull requests, in order to keep the remaining change
-   small. Candidates are `DegreeOfMatrixGroup` and `Degree`,
-   `NaturalModule` and the orbits on it, functions for stacking matrices,
-   `IsScalarMatrix`, the operation for Frobenius maps, variants of
-   `FullRowSpace` and of the functions for classical groups that take a
-   representation, and the documentation of `DirectSumMat`.
+   away, in separate pull requests, in order to keep the remaining
+   change small. Candidates are `DegreeOfMatrixGroup` and `Degree`,
+   `NaturalModule` and the orbits on it, functions for stacking
+   matrices, `IsScalarMatrix`, the operation for Frobenius maps, echelon
+   bases, `RowSpace`, variants of `FullRowSpace` and of the functions
+   for classical groups that take a representation, and the
+   documentation of `DirectSumMat`.
 4. Write the code for the rest on one branch. This includes changes to
    the affected packages, as far as possible. Adapting real code will
    show what is still missing in the interface.
@@ -489,18 +571,13 @@ affected packages at the same time.
 - **What are good names for the functions that stack matrices?** The
   current proposal is `VerticalJoin` and `HorizontalJoin`. These names
   are used by Magma, and by no GAP package.
-- **What happens with objects in `IsMatrixObj` that do not support all
-  required operations?** This concerns the matrices of the homalg
-  packages. Either these packages add the missing operations, or their
-  matrices no longer are in `IsMatrixObj`.
-- **What happens with scalars outside of the base domain?** For example,
-  should multiplying a matrix over GF(2) with an element of GF(4) raise
-  an error?
 - **What are good names for the new in-place operations?** The current
   proposals are `SetToZero`, `SetToOne` and `AddMatrixProduct`. The names
   `SetZero` and `SetOne` are not available, because they are the setters
   of the attributes `Zero` and `One`. The operation that adds a product
   `v * M` to a vector does not have a name yet.
+- **What are good names for the functions for echelon bases?** The current
+  proposals are listed above.
 - **How are matrix objects printed?**
 
 ## Status (December 2026)
