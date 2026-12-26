@@ -25,7 +25,7 @@ DeclareRepresentation( "IsMemberPcSeriesPermGroup",
 ##
 InstallGlobalFunction( AddNormalizingElementPcgs, function( G, z )
   local   S,  A,  pos,  relord,
-            pnt,  orb,  l,  L,  n,  m,  img,  i,  f,  p,  edg;
+            pnt,  orb,  l,  L,  n,  m,  img,  inv,  i,  f,  p,  edg;
 
     StretchImportantSLPElement(z);
     S := G;
@@ -53,14 +53,20 @@ InstallGlobalFunction( AddNormalizingElementPcgs, function( G, z )
         n := l;
         m := 1;
         img := pnt / z;
+
+        # Invert <z> once and use `x ^ inv' below, as `x / z' may trace the
+        # cycle of x under <z> every time, see `PERM_INVERSE_THRESHOLD'.
+        if not IsBound( S.translabels[ img ] )  then
+            inv := z ^ -1;
+        fi;
         while not IsBound( S.translabels[ img ] )  do
             orb[ n + 1 ] := img;
             for i  in [ 2 .. l ]  do
-                orb[ n + i ] := orb[ n - l + i ] / z;
+                orb[ n + i ] := orb[ n - l + i ] ^ inv;
             od;
             n := n + l;
             m := m + 1;
-            img := img / z;
+            img := img ^ inv;
         od;
 
         # Let  $m   =  p_1p_2...p_l$.  Then  instead   of  entering <z>  into

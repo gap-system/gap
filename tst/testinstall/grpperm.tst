@@ -1,4 +1,4 @@
-#@local F,G,N,cube,g,s,x,y,a,b,sym,h,iso
+#@local F,G,N,cube,g,s,x,y,a,b,sym,h,iso,pcgs
 gap> START_TEST("grpperm.tst");
 gap> G := Group((1,2),(1,2,3,4));;
 gap> HasAbelianFactorGroup(G,G);
@@ -150,6 +150,24 @@ true
 gap> g:= SymmetricGroup( 4 );;
 gap> h:= Subgroup( g, [ () ] );;
 gap> IsSolvable( h );
+true
+
+# Pcgs for a degree above PERM_INVERSE_THRESHOLD
+gap> g := Group(CycleFromList([1..87381]));;
+gap> pcgs := Pcgs(g);;
+gap> RelativeOrders(pcgs);
+[ 3, 3, 7, 19, 73 ]
+gap> ForAll([1, 2, 12345], i -> PcElementByExponents(pcgs,
+>      ExponentsOfPcElement(pcgs, g.1^i)) = g.1^i);
+true
+
+# Pcgs for straight line program elements
+gap> g := Group(StraightLineProgGens([(1,2,3,4), (1,2)]));;
+gap> pcgs := Pcgs(g);;
+gap> RelativeOrders(pcgs);
+[ 2, 3, 2, 2 ]
+gap> ForAll(SymmetricGroup(4), x -> PcElementByExponents(pcgs,
+>      ExponentsOfPcElement(pcgs, x)) = x);
 true
 
 #
