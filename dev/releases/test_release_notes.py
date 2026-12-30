@@ -1,6 +1,7 @@
 import os
 import subprocess
 
+import pytest
 import release_notes
 
 CHANGES_MD = """# GAP - history of changes
@@ -466,7 +467,7 @@ def test_report_unsorted_prs(capsys):
     assert "1 PRs without any release notes label" in err
     assert "pull/2  Unlabelled" in err
     assert "pull/3" not in err and "pull/1" not in err
-    assert "1 PRs labelled backport-to-4.17 are not part of this release" in err
+    assert "1 PRs still labelled backport-to-4.17 are not listed" in err
     assert "pull/5  Pending" in err
 
 
@@ -495,7 +496,7 @@ def test_in_release_major_before_branching():
         make_merged_pr(2, "early"),
         make_merged_pr(1, "old"),
     ]
-    assert selected(prs, "4.17.0-beta1", None) == [4, 2]
+    assert selected(prs, "4.17.0-beta1", None) == [4, 3, 2]
 
 
 def test_in_release_major_after_branching():
@@ -507,7 +508,7 @@ def test_in_release_major_after_branching():
         make_merged_pr(2, "early"),
         make_merged_pr(1, "old"),
     ]
-    assert selected(prs, "4.17.0", BRANCHED) == [5, 2]
+    assert selected(prs, "4.17.0", BRANCHED) == [5, 3, 2]
     assert [
         pr["number"]
         for pr in release_notes.pending_backports(prs, "4.17.0", EARLIER, BRANCHED)
@@ -544,6 +545,9 @@ def test_branch_point(tmp_path, monkeypatch):
     for name in ("base", "branch point", "Start work on GAP 4.18"):
         git("commit", "-q", "--allow-empty", "-m", name)
     assert release_notes.branch_point(4, 17) is None
+    git("branch", "stable-4.17", "HEAD^")
+    with pytest.raises(SystemExit):
+        release_notes.branch_point(4, 17)
     git("tag", "v4.18dev")
     assert release_notes.branch_point(4, 17) == release_notes.rev_parse("HEAD^")
 
@@ -559,6 +563,8 @@ def test_listed_earlier():
 """
     assert release_notes.listed_earlier(content, "4.17.0") == {1, 2}
     assert release_notes.listed_earlier(content, "4.16.1") == set()
+    # #1 and #2 may have been backported to stable-4.17 as well
+    assert release_notes.listed_earlier(content, "4.17.1") == {3}
 
 
 def test_tag_contents(tmp_path, monkeypatch):
@@ -618,3 +624,38 @@ def test_main_major_after_branching(tmp_path, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "pull/3  Change 3" in err
     assert "pull/6  Change 6" in err
+
+
+def test_main_minor(tmp_path, monkeypatch, capsys):
+    path = write_changes(
+        tmp_path,
+        "# GAP - history of changes\n\n## GAP 4.17.0 (December 2026)\n\n- old\n\n"
+        "## GAP 4.16.2 (December 2026)\n\n"
+        "- [#2](https://github.com/gap-system/gap/pull/2) Change 2\n",
+    )
+    labels = ["release notes: use title", "backport-to-4.17-DONE"]
+    queries = {
+        'label:"backport-to-4.17-DONE"': [
+            make_merged_pr(3, "late", labels),
+            # also backported to stable-4.16, and released in 4.16.2
+            make_merged_pr(2, "late", labels),
+            make_merged_pr(1, "late", labels),
+        ],
+        'label:"backport-to-4.17"': [],
+    }
+    for pr in queries['label:"backport-to-4.17-DONE"']:
+        pr["title"] = f"Change {pr['number']}"
+    contents = {"v4.17.0": release_notes.Contents({"early"}, {1})}
+    monkeypatch.setattr(release_notes, "verify_command_available", lambda cmd: None)
+    monkeypatch.setattr(release_notes, "repo_root", lambda: str(tmp_path))
+    monkeypatch.setattr(release_notes, "is_existing_tag", lambda tag: tag in contents)
+    monkeypatch.setattr(release_notes, "tag_contents", lambda tag: contents[tag])
+    monkeypatch.setattr(release_notes, "get_pr_list", lambda query: queries[query])
+    monkeypatch.setattr(release_notes, "package_updates", lambda out, version: None)
+
+    release_notes.main("4.17.1")
+
+    content = open(path, encoding="utf-8").read()
+    section = content[: content.index("## GAP 4.17.0")]
+    assert "Change 3" in section and "Change 2" in section
+    assert "Change 1" not in section
