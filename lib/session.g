@@ -26,11 +26,18 @@ end);
 
 BIND_GLOBAL("PROGRAM_CLEAN_UP", function()
     local f, funcs;
+    # no break loop on errors; SESSION sets this too, but GAP may exit
+    # without it
+    BreakOnError := false;
     if IsBound( GAPInfo.AtExitFuncs ) and IsList( GAPInfo.AtExitFuncs ) then
+        # run each function once: HPC-GAP's MULTI_SESSION calls this, and
+        # then the kernel does
         if IsHPCGAP then
             funcs := FromAtomicList(GAPInfo.AtExitFuncs);
+            GAPInfo.AtExitFuncs := AtomicList([]);
         else
-            funcs := ShallowCopy(GAPInfo.AtExitFuncs);
+            funcs := GAPInfo.AtExitFuncs;
+            GAPInfo.AtExitFuncs := [];
         fi;
         while not IsEmpty(funcs) do
             f := Remove(funcs);
@@ -69,7 +76,6 @@ BindGlobal("POST_RESTORE", function()
     if not GAPInfo.CommandLineOptions.norepl then
         SESSION();
     fi;
-    PROGRAM_CLEAN_UP();
 end);
 
 if IsHPCGAP then

@@ -1,0 +1,32 @@
+gap> # InstallAtExit functions run however GAP exits while reading a file or
+gap> # '-c' string from its command line, and with --norepl.
+gap> # RunChild returns the exit code of a child GAP and its at-exit output.
+gap> RunChild := function(args)
+>     local out, stream, code;
+>     out := "";
+>     stream := OutputTextString(out, true);
+>     code := Process(DirectoryCurrent(), GAPInfo.SystemCommandLine[1],
+>         InputTextNone(), stream,
+>         Concatenation(["-A", "-b", "-q", "-r", "-K", "1g", "-c",
+>             "InstallAtExit(function() Print(\"\\nat exit, QUITTING=\", QUITTING, \"\\n\"); end);"],
+>             args));
+>     CloseStream(stream);
+>     return [code, Filtered(SplitString(out, "\n"), l -> StartsWith(l, "at exit"))];
+> end;;
+gap> RunChild(["-c", "QUIT;"]);
+[ 0, [ "at exit, QUITTING=true" ] ]
+gap> RunChild(["-c", "QuitGap(3);"]);
+[ 3, [ "at exit, QUITTING=true" ] ]
+gap> RunChild(["-c", "quit;"]);
+[ 0, [ "at exit, QUITTING=false" ] ]
+gap> RunChild(["-c", "Error(\"x\");"]);
+[ 0, [ "at exit, QUITTING=false" ] ]
+gap> RunChild(["--norepl"]);
+[ 0, [ "at exit, QUITTING=false" ] ]
+gap> file := Filename(DirectoryTemporary(), "quit.g");;
+gap> PrintTo(file, "QUIT;\n");
+gap> RunChild([file]);
+[ 0, [ "at exit, QUITTING=true" ] ]
+gap> RunChild([]);
+[ 0, [ "at exit, QUITTING=false" ] ]
+gap> QUIT;
