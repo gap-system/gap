@@ -366,3 +366,107 @@ BindGlobal( "IsomorphismSolvableSmallGroups", function( g, h )
    fi;
    return GroupHomomorphismByImagesNC( g, h, GeneratorsOfGroup( g ), gens );
 end );
+
+#############################################################################
+##
+#F IsomorphismNonsolvableSmallGroups( G, H ) . . .  isomorphism from G onto H
+##
+##  Like `IsomorphismSolvableSmallGroups', this draws random generating tuples
+##  of both groups until two of them match. Without a pcgs to encode, tuples
+##  are compared by the orders of some words in them; as this is only a
+##  necessary condition, each match is then checked.
+##
+BindGlobal( "IsomorphismNonsolvableSmallGroups", function( g, h )
+    local size, toPerm, isos, groups, cocs, lens, poses, nposes, qual, nqual,
+          ngens, nrWords, words, tuples, keys, side, other, gens, key, pair,
+          iso, p, i;
+
+    size := Size( g );
+    if size <> Size( h ) then
+        return fail;
+    fi;
+    if ID_AVAILABLE( size ) = fail or size > 2000 then
+        Error( "IsomorphismNonsolvableSmallGroups: groups are not small" );
+    fi;
+    if IdGroup( g ) <> IdGroup( h ) then
+        return fail;
+    fi;
+    if IsSolvableGroup( g ) then
+        Error( "IsomorphismNonsolvableSmallGroups: groups are solvable" );
+    fi;
+
+    # all elements get listed, so avoid degrees beyond that of the regular
+    # representation
+    toPerm := function( u )
+        local hom;
+        if not IsPermGroup( u ) then
+            return IsomorphismPermGroup( u );
+        elif LargestMovedPoint( u ) <= size then
+            return IdentityMapping( u );
+        fi;
+        # relabel the points first, the reduction may keep large ones
+        hom := ActionHomomorphism( u, MovedPoints( u ), "surjective" );
+        return hom * SmallerDegreePermutationRepresentation( Image( hom ) );
+    end;
+    isos := [ toPerm( g ), toPerm( h ) ];
+    groups := List( isos, Image );
+
+    # cluster the nontrivial elements by order and class length
+    cocs := List( groups, CocGroup );
+    cocs := List( cocs, coc -> List( coc{[ 2 .. Length( coc ) ]},
+                                     Concatenation ) );
+    lens := List( cocs[ 1 ], Length );
+
+    # find clusters which contain generating tuples, but few tuples overall
+    ngens := 1;
+    poses := fail;
+    while poses = fail do
+        ngens := ngens + 1;
+        qual := infinity;
+        for i in [ 1 .. 60 * ngens ] do
+            nposes := List( [ 1 .. ngens ], x -> Random( 1, Length( lens ) ) );
+            nqual := Product( lens{ nposes } );
+            if nqual < qual and Size( Group( List( cocs[ 1 ]{ nposes },
+                                                   Random ) ) ) = size then
+                qual := nqual;
+                poses := nposes;
+            fi;
+        od;
+    od;
+    Info( InfoRandIso, 2, "strategy with ", qual, " generating set candidates" );
+    cocs := List( cocs, coc -> coc{ poses } );
+
+    nrWords := 25;
+    words := List( [ 1 .. nrWords ], i -> List( [ 1 .. Random( 2, 7 ) ],
+                                                j -> Random( 1, ngens ) ) );
+    tuples := [ [], [] ];
+    keys := [ [], [] ];
+    side := 1;
+    iso := fail;
+    while iso = fail do
+        other := 3 - side;
+        gens := List( cocs[ side ], Random );
+        if Size( Group( gens ) ) = size then
+            key := List( words, w -> Order( Product( gens{ w } ) ) );
+            for p in Positions( keys[ other ], key ) do
+                pair := [];
+                pair[ side ] := gens;
+                pair[ other ] := tuples[ other ][ p ];
+                iso := GroupHomomorphismByImages( groups[ 1 ], groups[ 2 ],
+                                                  pair[ 1 ], pair[ 2 ] );
+                if iso <> fail then
+                    break;
+                fi;
+            od;
+            Add( tuples[ side ], gens );
+            Add( keys[ side ], key );
+        fi;
+        side := other;
+    od;
+
+    gens := GeneratorsOfGroup( g );
+    return GroupHomomorphismByImagesNC( g, h, gens,
+               List( gens, x -> PreImagesRepresentative( isos[ 2 ],
+                   ImagesRepresentative( iso,
+                       ImagesRepresentative( isos[ 1 ], x ) ) ) ) );
+end );
