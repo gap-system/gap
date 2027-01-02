@@ -102,6 +102,7 @@ affect some users directly.
 
 ### Build system
 
+- [#6989](https://github.com/gap-system/gap/pull/6989) Support `make install` on native Windows
 - [#6744](https://github.com/gap-system/gap/pull/6744) Update bundled zlib to 1.3.2
 - [#6738](https://github.com/gap-system/gap/pull/6738) Fix building bundled GMP with C23 compilers
 - [#6533](https://github.com/gap-system/gap/pull/6533) Fix `--with-zlib=PREFIX` being ignored by the `configure` script
@@ -393,7 +394,7 @@ updated since GAP 4.16.1. The full list of updated packages is given below:
 - [**ToolsForHomalg**](https://homalg-project.github.io/pkg/ToolsForHomalg): 2026.04-01 -> 2026.12-02
 - [**TwistedConjugacy**](https://stertooy.github.io/TwistedConjugacy): 3.4.1 -> 3.5.1
 - [**typeset**](https://gap-packages.github.io/typeset/): 1.2.4 -> 1.3.0
-- [**utils**](https://gap-packages.github.io/utils): 0.98 -> 1.02
+- [**utils**](https://gap-packages.github.io/utils): 0.98 -> 1.03
 - [**Wedderga**](https://gap-packages.github.io/wedderga): 4.12.1 -> 4.12.2
 - [**XGAP**](https://gap-packages.github.io/xgap): 4.33 -> 4.34
 - [**XMod**](https://gap-packages.github.io/xmod/): 2.99 -> 3.01
