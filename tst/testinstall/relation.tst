@@ -183,4 +183,34 @@ gap> Size(UnderlyingRelation(rel));
 45
 gap> Size(GeneratorsOfEquivalenceRelationPartition(EquivalenceRelationByPairs(dom,el)));
 9
+gap> ##################################################
+gap> ##
+gap> ##  Every general mapping is in exactly one of
+gap> ##  IsSPGeneralMapping and IsNonSPGeneralMapping
+gap> ##
+gap> ##################################################
+gap> m := FullTransformationMonoid(2);;
+gap> tup := [[Transformation([1, 2]), Transformation([2, 1])]];;
+gap> rel := [
+>   EquivalenceRelationByPartition(dom, [[1, 2]]),
+>   EquivalenceRelationByPartitionNC(dom, [[1, 2]]),
+>   EquivalenceRelationByProperty(dom, IsReflexiveBinaryRelation),
+>   GreensRRelation(m),
+>   GreensLRelation(m),
+>   GreensJRelation(m),
+>   GreensDRelation(m),
+>   GreensHRelation(m),
+>   LeftMagmaCongruenceByGeneratingPairs(m, tup),
+>   RightMagmaCongruenceByGeneratingPairs(m, tup),
+>   MagmaCongruenceByGeneratingPairs(m, tup),
+>   LR2MagmaCongruenceByPartitionNCCAT(m, [AsList(m)], IsMagmaCongruence)];;
+gap> PositionsProperty(rel, r -> not IsNonSPGeneralMapping(r));
+[  ]
+gap> PositionsProperty(rel, IsSPGeneralMapping);
+[  ]
+gap> e := IdentityMapping(SymmetricGroup(3));;
+gap> IsEquivalenceRelation(e) and IsSPGeneralMapping(e);
+true
+gap> IsNonSPGeneralMapping(e);
+false
 gap> STOP_TEST("relation.tst");
