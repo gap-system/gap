@@ -381,6 +381,11 @@ end);
 ##  13
 ##  ]]></Example>
 ##  <P/>
+##  The call <C>func( args... )</C> does the same,
+##  see&nbsp;<Ref Subsect="Function Call With Arguments"/>,
+##  except that a method for <Ref Oper="CallFuncList"/> gets a new list
+##  with the entries of <A>args</A> instead of <A>args</A> itself.
+##  <P/>
 ##  A more useful application of <Ref Oper="CallFuncList"/> is for a function
 ##  <C>g</C> that is called in the body of a function <C>f</C> with
 ##  (a sublist of) the arguments of <C>f</C>, where <C>f</C> has been defined

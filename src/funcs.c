@@ -108,6 +108,11 @@ void SetRecursionDepth(Int depth)
 static Obj PushOptions;
 static Obj PopOptions;
 
+// <nr> passed to 'EvalOrExecCall' for calls with arguments 'x...'
+enum { NARG_SPLAT = STAT_PROCCALL_SPLAT - STAT_PROCCALL_0ARGS };
+GAP_STATIC_ASSERT(NARG_SPLAT == EXPR_FUNCCALL_SPLAT - EXPR_FUNCCALL_0ARGS,
+                  "splatting calls must have the same offset");
+
 static ALWAYS_INLINE Obj EvalOrExecCall(Int ignoreResult, UInt nr, Stat call, Stat opts)
 {
     Obj func;
@@ -119,7 +124,15 @@ static ALWAYS_INLINE Obj EvalOrExecCall(Int ignoreResult, UInt nr, Stat call, St
     func = EVAL_EXPR( FUNC_CALL( call ) );
 
     // evaluate the arguments
-    if (nr <= 6 && TNUM_OBJ(func) == T_FUNCTION) {
+    if (nr == NARG_SPLAT) {
+        UInt realNr = NARG_SIZE_CALL(SIZE_STAT(call));
+        args = NEW_PLIST(T_PLIST, realNr);
+        Int pos = 1;
+        for (UInt i = 1; i <= realNr; i++) {
+            pos = AssListEntryExpr(args, pos, ARGI_CALL(call, i));
+        }
+    }
+    else if (nr <= 6 && TNUM_OBJ(func) == T_FUNCTION) {
         for (UInt i = 1; i <= nr; i++) {
             a[i - 1] = EVAL_EXPR(ARGI_CALL(call, i));
         }
@@ -140,7 +153,10 @@ static ALWAYS_INLINE Obj EvalOrExecCall(Int ignoreResult, UInt nr, Stat call, St
 
     // call the function
     SET_BRK_CALL_TO( call );
-    if (TNUM_OBJ(func) != T_FUNCTION) {
+    if (nr == NARG_SPLAT) {
+        result = CallFuncList(func, args);
+    }
+    else if (TNUM_OBJ(func) != T_FUNCTION) {
         result = DoOperation2Args(CallFuncListOper, func, args);
     }
     else {
@@ -203,7 +219,8 @@ static ExecStatus ExecProccallOpts(Stat call)
     Expr opts = READ_STAT(call, 0);
     Expr real_call = READ_STAT(call, 1);
     UInt type = TNUM_STAT(real_call);
-    GAP_ASSERT(/*STAT_PROCCALL_0ARGS <= type && */type <= STAT_PROCCALL_XARGS);
+    GAP_ASSERT(/*STAT_PROCCALL_0ARGS <= type && */ type <=
+               STAT_PROCCALL_SPLAT);
     UInt narg = (type - STAT_PROCCALL_0ARGS);
 
     EvalOrExecCall(1, narg, real_call, opts);
@@ -263,6 +280,12 @@ static ExecStatus ExecProccallXargs(Stat call)
     return STATUS_END;
 }
 
+static ExecStatus ExecProccallSplat(Stat call)
+{
+    EvalOrExecCall(1, NARG_SPLAT, call, 0);
+    return STATUS_END;
+}
+
 /****************************************************************************
 **
 *F  EvalFunccallOpts( <call> ). . evaluate a function call with options
@@ -276,7 +299,7 @@ static Obj EvalFunccallOpts(Expr call)
     Expr opts = READ_STAT(call, 0);
     Expr real_call = READ_STAT(call, 1);
     UInt type = TNUM_STAT(real_call);
-    GAP_ASSERT(EXPR_FUNCCALL_0ARGS <= type && type <= EXPR_FUNCCALL_XARGS);
+    GAP_ASSERT(EXPR_FUNCCALL_0ARGS <= type && type <= EXPR_FUNCCALL_SPLAT);
     UInt narg = (type - EXPR_FUNCCALL_0ARGS);
     return EvalOrExecCall(0, narg, real_call, opts);
 }
@@ -339,6 +362,11 @@ static Obj EvalFunccallXargs(Expr call)
     // to allow the compiler to perform better optimizations
     // (as we know that the number of arguments is >= 7 here)
     return EvalOrExecCall(0, 7, call, 0);
+}
+
+static Obj EvalFunccallSplat(Expr call)
+{
+    return EvalOrExecCall(0, NARG_SPLAT, call, 0);
 }
 
 
@@ -845,6 +873,7 @@ static Int InitKernel (
     InstallExecStatFunc( STAT_PROCCALL_5ARGS , ExecProccall5args);
     InstallExecStatFunc( STAT_PROCCALL_6ARGS , ExecProccall6args);
     InstallExecStatFunc( STAT_PROCCALL_XARGS , ExecProccallXargs);
+    InstallExecStatFunc( STAT_PROCCALL_SPLAT , ExecProccallSplat);
     InstallExecStatFunc( STAT_PROCCALL_OPTS  , ExecProccallOpts);
 
     InstallEvalExprFunc( EXPR_FUNCCALL_0ARGS , EvalFunccall0args);
@@ -855,6 +884,7 @@ static Int InitKernel (
     InstallEvalExprFunc( EXPR_FUNCCALL_5ARGS , EvalFunccall5args);
     InstallEvalExprFunc( EXPR_FUNCCALL_6ARGS , EvalFunccall6args);
     InstallEvalExprFunc( EXPR_FUNCCALL_XARGS , EvalFunccallXargs);
+    InstallEvalExprFunc( EXPR_FUNCCALL_SPLAT , EvalFunccallSplat);
     InstallEvalExprFunc( EXPR_FUNCCALL_OPTS  , EvalFunccallOpts);
     InstallEvalExprFunc( EXPR_FUNC      , EvalFuncExpr);
 
@@ -867,6 +897,7 @@ static Int InitKernel (
     InstallPrintStatFunc( STAT_PROCCALL_5ARGS , PrintProccall);
     InstallPrintStatFunc( STAT_PROCCALL_6ARGS , PrintProccall);
     InstallPrintStatFunc( STAT_PROCCALL_XARGS , PrintProccall);
+    InstallPrintStatFunc( STAT_PROCCALL_SPLAT , PrintProccall);
     InstallPrintStatFunc( STAT_PROCCALL_OPTS  , PrintProccallOpts);
     InstallPrintExprFunc( EXPR_FUNCCALL_0ARGS , PrintFunccall);
     InstallPrintExprFunc( EXPR_FUNCCALL_1ARGS , PrintFunccall);
@@ -876,6 +907,7 @@ static Int InitKernel (
     InstallPrintExprFunc( EXPR_FUNCCALL_5ARGS , PrintFunccall);
     InstallPrintExprFunc( EXPR_FUNCCALL_6ARGS , PrintFunccall);
     InstallPrintExprFunc( EXPR_FUNCCALL_XARGS , PrintFunccall);
+    InstallPrintExprFunc( EXPR_FUNCCALL_SPLAT , PrintFunccall);
     InstallPrintExprFunc( EXPR_FUNCCALL_OPTS  , PrintFunccallOpts);
     InstallPrintExprFunc( EXPR_FUNC      , PrintFuncExpr);
 

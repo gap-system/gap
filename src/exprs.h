@@ -131,6 +131,29 @@ EXPORT_INLINE Obj EVAL_BOOL_EXPR(Expr expr)
 
 /****************************************************************************
 **
+*F  SplatIntoList(<list>,<pos>,<val>)  . . . . . . . . . . . . . . . . 'x...'
+**
+**  'SplatIntoList' assigns the entries of the list <val> to <list>, from
+**  position <pos> on, leaving holes of <val> unassigned, and returns the
+**  length of <val>. It signals an error if <val> is not a list.
+*/
+Int SplatIntoList(Obj list, Int pos, Obj val);
+
+
+/****************************************************************************
+**
+*F  AssListEntryExpr(<list>,<pos>,<expr>) . . . assign entry of list or call
+**
+**  'AssListEntryExpr' evaluates <expr>, an entry of a list expression or an
+**  argument of a function call, and assigns it to <list> at position <pos>;
+**  for 'x...', it assigns the entries of 'x' from <pos> on. It returns the
+**  position of the next entry.
+*/
+Int AssListEntryExpr(Obj list, Int pos, Expr expr);
+
+
+/****************************************************************************
+**
 *F  PrintExpr(<expr>) . . . . . . . . . . . . . . . . . . print an expression
 **
 **  'PrintExpr' prints the expression <expr>.

@@ -214,6 +214,36 @@ static UInt findValueInNams(Obj nams, const Char * val, UInt start, UInt end)
 */
 
 
+/****************************************************************************
+**
+*F  ReadSplat( <follow>, <call> )  . . . . . . . . . . . . read optional '...'
+**
+**  'ReadSplat' reads the '...' after an entry of a list expression or, if
+**  <call> is true, an argument of a function call, if present, and returns
+**  whether it did.
+*/
+static BOOL ReadSplat(ReaderState * rs, TypSymbolSet follow, BOOL call)
+{
+    if (rs->s.Symbol != S_DOTDOTDOT)
+        return FALSE;
+    Match_(rs, S_DOTDOTDOT, "...", follow);
+
+    // for any other symbol the caller reports a syntax error, which
+    // 'IntrSplat' must not precede with an error about 'x'; 'IS_IN' would
+    // also accept ':', '..' and '...' for ','
+    UInt next = rs->s.Symbol;
+    BOOL valid = next == S_COMMA || next == (call ? S_RPAREN : S_RBRACK) ||
+                 (call && next == S_COLON);
+    if (!valid)
+        return TRUE;
+    TRY_IF_NO_ERROR
+    {
+        IntrSplat(&rs->intr, call);
+    }
+    return TRUE;
+}
+
+
 /* This function reads the options part at the end of a function call
    The syntax is
 
@@ -609,7 +639,8 @@ static LHSRef ReadSelector(ReaderState * rs, TypSymbolSet follow, UInt level)
         }
     }
 
-    // <Var> '(' [ <Expr> { ',' <Expr> } ] ')'  function call
+    // <Var> '(' [ <Arg> { ',' <Arg> } ] ')'  function call
+    // <Arg> := <Expr> [ '...' ]
     else if (rs->s.Symbol == S_LPAREN) {
         Match_(rs, S_LPAREN, "(", follow);
         TRY_IF_NO_ERROR
@@ -619,11 +650,13 @@ static LHSRef ReadSelector(ReaderState * rs, TypSymbolSet follow, UInt level)
         ref.narg = 0;
         if (rs->s.Symbol != S_RPAREN && rs->s.Symbol != S_COLON) {
             ReadExpr(rs, S_RPAREN | follow, 'r');
+            ReadSplat(rs, S_RPAREN | follow, TRUE);
             ref.narg++;
         }
         while (rs->s.Symbol == S_COMMA) {
             Match_(rs, S_COMMA, ",", follow);
             ReadExpr(rs, S_RPAREN | follow, 'r');
+            ReadSplat(rs, S_RPAREN | follow, TRUE);
             ref.narg++;
         }
         ref.type = R_FUNCCALL;
@@ -981,6 +1014,23 @@ static void ReadPerm(ReaderState * rs, TypSymbolSet follow)
     TRY_IF_NO_ERROR { IntrPerm(&rs->intr,  nrc ); }
 }
 
+// Read the element at position <pos> of a list expression; return whether
+// it is 'x...'.
+static BOOL ReadListExprElm(ReaderState * rs, TypSymbolSet follow, UInt pos)
+{
+    TRY_IF_NO_ERROR { IntrListExprBeginElm(&rs->intr, pos); }
+    ReadExpr(rs, S_RBRACK | follow, 'r');
+    BOOL splat = ReadSplat(rs, S_RBRACK | follow, FALSE);
+
+    // '[a...b]' was probably meant to be a range
+    if (splat && IS_IN(rs->s.Symbol, EXPRBEGIN)) {
+        SyntaxError(&rs->s, "Only two dots in a range");
+    }
+    TRY_IF_NO_ERROR { IntrListExprEndElm(&rs->intr); }
+    return splat;
+}
+
+
 /****************************************************************************
 **
 *F  ReadListExpr( <follow> )  . . . . . . . . . . . . . . . . . . read a list
@@ -988,14 +1038,16 @@ static void ReadPerm(ReaderState * rs, TypSymbolSet follow)
 **  'ReadListExpr'  reads a list literal expression.   In case of an error it
 **  skips all symbols up to one contained in <follow>.
 **
-**  <List> := '[' [ <Expr> ] {',' [ <Expr> ] } ']'
+**  <List> := '[' [ <Elm> ] {',' [ <Elm> ] } ']'
 **         |  '[' <Expr> [',' <Expr>] '..' <Expr> ']'
+**  <Elm>  := <Expr> [ '...' ]
 */
 static void ReadListExpr(ReaderState * rs, TypSymbolSet follow)
 {
     volatile UInt       pos;            // actual position of element
     volatile UInt       nr;             // number of elements
     volatile UInt       range;          // is the list expression a range
+    volatile BOOL       splatted;       // was any element 'x...'
 
     // '['
     Match_(rs, S_LBRACK, "[", follow);
@@ -1008,36 +1060,31 @@ static void ReadListExpr(ReaderState * rs, TypSymbolSet follow)
     pos   = 1;
     nr    = 0;
     range = 0;
+    splatted = FALSE;
 
-    // [ <Expr> ]
+    // [ <Elm> ]
     if (rs->s.Symbol != S_COMMA && rs->s.Symbol != S_RBRACK) {
-        TRY_IF_NO_ERROR { IntrListExprBeginElm(&rs->intr,  pos ); }
-        ReadExpr(rs, S_RBRACK|follow, 'r');
-        TRY_IF_NO_ERROR { IntrListExprEndElm(&rs->intr); }
+        splatted |= ReadListExprElm(rs, follow, pos);
         nr++;
     }
 
-    // {',' [ <Expr> ] }
+    // {',' [ <Elm> ] }
     while (rs->s.Symbol == S_COMMA) {
         Match_(rs, S_COMMA, ",", follow);
         pos++;
         if (rs->s.Symbol != S_COMMA && rs->s.Symbol != S_RBRACK) {
-            TRY_IF_NO_ERROR { IntrListExprBeginElm(&rs->intr,  pos ); }
-            ReadExpr(rs, S_RBRACK|follow, 'r');
-            TRY_IF_NO_ERROR { IntrListExprEndElm(&rs->intr); }
+            splatted |= ReadListExprElm(rs, follow, pos);
             nr++;
         }
-    }
-
-    // incorrect place for three dots
-    if (rs->s.Symbol == S_DOTDOTDOT) {
-        SyntaxError(&rs->s, "Only two dots in a range");
     }
 
     // '..' <Expr> ']'
     if (rs->s.Symbol == S_DOTDOT) {
         if ( pos != nr ) {
             SyntaxError(&rs->s, "Must have no unbound entries in range");
+        }
+        if (splatted) {
+            SyntaxError(&rs->s, "Must have no splatted entries in range");
         }
         if ( 2 < nr ) {
             SyntaxError(&rs->s, "Must have at most 2 entries before '..'");

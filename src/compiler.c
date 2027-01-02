@@ -1097,6 +1097,102 @@ static CVar CompFunccallXArgs(Expr expr)
 
 /****************************************************************************
 **
+*F  CompSplatEntries( <list>, <expr>, <first>, <last> )  . . . . . . .  local
+**
+**  'CompSplatEntries' emits code assigning the entries in the slots <first>
+**  to <last> of <expr>, a list expression or a function call with arguments
+**  'x...', to the empty list <list>. The positions after an 'x...' depend on
+**  the length of 'x', so they are computed at runtime.
+*/
+static void CompSplatEntries(CVar list, Expr expr, UInt first, UInt last)
+{
+    CVar pos = CVAR_TEMP(NewTemp("pos"));
+    Emit("%c = INTOBJ_INT(1);\n", pos);
+
+    for (UInt i = first; i <= last; i++) {
+        Expr sub = READ_EXPR(expr, i);
+
+        // a hole
+        if (sub == 0) {
+            Emit("%c = INTOBJ_INT( INT_INTOBJ(%c) + 1 );\n", pos, pos);
+            continue;
+        }
+
+        if (TNUM_EXPR(sub) == EXPR_SPLAT) {
+            CVar val = CompExpr(READ_EXPR(sub, 0));
+            Emit("%c = INTOBJ_INT( INT_INTOBJ(%c) + "
+                 "SplatIntoList( %c, INT_INTOBJ(%c), %c ) );\n",
+                 pos, pos, list, pos, val);
+            if (IS_TEMP_CVAR(val))
+                FreeTemp(TEMP_CVAR(val));
+        }
+        else {
+            CVar val = CompExpr(sub);
+            Emit("ASS_LIST( %c, INT_INTOBJ(%c), %c );\n", list, pos, val);
+            Emit("%c = INTOBJ_INT( INT_INTOBJ(%c) + 1 );\n", pos, pos);
+            if (IS_TEMP_CVAR(val))
+                FreeTemp(TEMP_CVAR(val));
+        }
+    }
+
+    FreeTemp(TEMP_CVAR(pos));
+}
+
+
+/****************************************************************************
+**
+*F  CompSplatArgs( <call> )  . . . . . . . . . . . . . . . . . . . . .  local
+**
+**  'CompSplatArgs' emits code making the argument list of <call>, a
+**  function or procedure call with arguments 'x...'.
+*/
+static CVar CompSplatArgs(Expr call)
+{
+    UInt narg = NARG_SIZE_CALL(SIZE_EXPR(call));
+    CVar argl = CVAR_TEMP(NewTemp("argl"));
+    Emit("%c = NEW_PLIST( T_PLIST, %d );\n", argl, narg);
+    CompSplatEntries(argl, call, 1, narg);
+    return argl;
+}
+
+
+/****************************************************************************
+**
+*F  CompFunccallSplat( <expr> )  . . . . . . . . . . . .  EXPR_FUNCCALL_SPLAT
+*/
+static CVar CompFunccallSplat(Expr expr)
+{
+    CVar result;    // result, result
+    CVar func;      // function
+    CVar argl;      // argument list
+    Expr opts = CompTakeCallOpts();
+
+    // allocate a temporary for the result
+    result = CVAR_TEMP(NewTemp("result"));
+
+    // compile the reference to the function
+    func = CompExpr(FUNC_CALL(expr));
+
+    // compile the argument expressions and emit the code for the call
+    argl = CompSplatArgs(expr);
+    CompPushCallOpts(opts);
+    Emit("%c = CallFuncList( %c, %c );\n", result, func, argl);
+
+    // emit code for the check (sets the information for the result)
+    CompCheckFuncResult(result);
+
+    // free the temporaries
+    if (IS_TEMP_CVAR(argl))
+        FreeTemp(TEMP_CVAR(argl));
+    if (IS_TEMP_CVAR(func))
+        FreeTemp(TEMP_CVAR(func));
+
+    return result;
+}
+
+
+/****************************************************************************
+**
 *F  CompFunccallXArgs( <expr> ) . . . . . . . . . . . . .  EXPR_FUNCCALL_OPTS
 */
 static CVar CompFunccallOpts(Expr expr)
@@ -2434,8 +2530,26 @@ static CVar CompListTildeExpr(Expr expr)
     CVar                list;           // list value, result
     CVar                tilde;          // old value of tilde
 
-    // create the list value before 'tilde', which is freed first
-    list = CompListExpr1(expr);
+    // with 'x...', the positions of the entries are only known at runtime
+    Int  len = SIZE_EXPR(expr) / sizeof(Expr);
+    BOOL splat = FALSE;
+    for (Int i = 0; i < len; i++) {
+        Expr sub = READ_EXPR(expr, i);
+        if (sub != 0 && TNUM_EXPR(sub) == EXPR_SPLAT)
+            splat = TRUE;
+    }
+
+    // create the list value before 'tilde', which is freed first; with
+    // 'x...', as in 'EvalListTildeExpr', it holds only the entries assigned
+    // so far
+    if (splat) {
+        list = CVAR_TEMP(NewTemp("list"));
+        Emit("%c = NEW_PLIST( T_PLIST, %d );\n", list, len);
+        SetInfoCVar(list, W_LIST);
+    }
+    else {
+        list = CompListExpr1(expr);
+    }
 
     // remember the old value of '~'
     tilde = CVAR_TEMP( NewTemp( "tilde" ) );
@@ -2445,13 +2559,33 @@ static CVar CompListTildeExpr(Expr expr)
     Emit( "STATE(Tilde) = %c;\n", list );
 
     // evaluate the subexpressions into the list value
-    CompListExpr2( list, expr );
+    if (splat)
+        CompSplatEntries(list, expr, 0, len - 1);
+    else
+        CompListExpr2(list, expr);
 
     // restore old value of '~'
     Emit( "STATE(Tilde) = %c;\n", tilde );
     if ( IS_TEMP_CVAR( tilde ) )  FreeTemp( TEMP_CVAR( tilde ) );
 
     // return the list value
+    return list;
+}
+
+
+/****************************************************************************
+**
+*F  CompListSplatExpr( <expr> )  . . . . . . . . . . . . . .  EXPR_LIST_SPLAT
+*/
+static CVar CompListSplatExpr(Expr expr)
+{
+    Int  len = SIZE_EXPR(expr) / sizeof(Expr);
+    CVar list = CVAR_TEMP(NewTemp("list"));
+
+    // as in 'EvalListSplatExpr'
+    Emit("%c = NEW_PLIST( T_PLIST_EMPTY, %d );\n", list, len);
+    SetInfoCVar(list, W_LIST);
+    CompSplatEntries(list, expr, 0, len - 1);
     return list;
 }
 
@@ -3654,6 +3788,38 @@ static void CompProccallXArgs(Stat stat)
     // free the temporaries
     if ( IS_TEMP_CVAR( argl ) )  FreeTemp( TEMP_CVAR( argl ) );
     if ( IS_TEMP_CVAR( func ) )  FreeTemp( TEMP_CVAR( func ) );
+}
+
+/****************************************************************************
+**
+*F  CompProccallSplat( <stat> )  . . . . . . . . . . . .  STAT_PROCCALL_SPLAT
+*/
+static void CompProccallSplat(Stat stat)
+{
+    CVar func;    // function
+    CVar argl;    // argument list
+    Expr opts = CompTakeCallOpts();
+
+    // print a comment
+    if (CompPass == 2) {
+        Emit("\n/* ");
+        PrintStat(stat);
+        Emit(" */\n");
+    }
+
+    // compile the reference to the function
+    func = CompExpr(FUNC_CALL(stat));
+
+    // compile the argument expressions and emit the code for the call
+    argl = CompSplatArgs(stat);
+    CompPushCallOpts(opts);
+    Emit("CallFuncList( %c, %c );\n", func, argl);
+
+    // free the temporaries
+    if (IS_TEMP_CVAR(argl))
+        FreeTemp(TEMP_CVAR(argl));
+    if (IS_TEMP_CVAR(func))
+        FreeTemp(TEMP_CVAR(func));
 }
 
 /****************************************************************************
@@ -5415,6 +5581,7 @@ static Int InitKernel (
     CompExprFuncs[ EXPR_FUNCCALL_5ARGS  ] = CompFunccall0to6Args;
     CompExprFuncs[ EXPR_FUNCCALL_6ARGS  ] = CompFunccall0to6Args;
     CompExprFuncs[ EXPR_FUNCCALL_XARGS  ] = CompFunccallXArgs;
+    CompExprFuncs[ EXPR_FUNCCALL_SPLAT  ] = CompFunccallSplat;
     CompExprFuncs[ EXPR_FUNC       ] = CompFuncExpr;
 
     CompExprFuncs[ EXPR_OR              ] = CompOr;
@@ -5446,6 +5613,7 @@ static Int InitKernel (
     CompExprFuncs[ EXPR_PERM_CYCLE      ] = CompUnknownExpr;
     CompExprFuncs[ EXPR_LIST       ] = CompListExpr;
     CompExprFuncs[ EXPR_LIST_TILDE ] = CompListTildeExpr;
+    CompExprFuncs[ EXPR_LIST_SPLAT ] = CompListSplatExpr;
     CompExprFuncs[ EXPR_RANGE      ] = CompRangeExpr;
     CompExprFuncs[ EXPR_STRING     ] = CompStringExpr;
     CompExprFuncs[ EXPR_REC        ] = CompRecExpr;
@@ -5506,6 +5674,7 @@ static Int InitKernel (
     CompStatFuncs[ STAT_PROCCALL_5ARGS  ] = CompProccall0to6Args;
     CompStatFuncs[ STAT_PROCCALL_6ARGS  ] = CompProccall0to6Args;
     CompStatFuncs[ STAT_PROCCALL_XARGS  ] = CompProccallXArgs;
+    CompStatFuncs[ STAT_PROCCALL_SPLAT  ] = CompProccallSplat;
 
     CompStatFuncs[ STAT_SEQ_STAT        ] = CompSeqStat;
     CompStatFuncs[ STAT_SEQ_STAT2       ] = CompSeqStat;

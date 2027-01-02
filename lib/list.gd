@@ -1306,6 +1306,9 @@ DeclareGlobalFunction( "Apply" );
 ##  elements of <A>list1</A>, <A>list2</A>, etc.
 ##  (see&nbsp;<Ref Sect="Identical Lists"/>).
 ##  <P/>
+##  The list expression <C>[ list1..., list2... ]</C> has the same entries,
+##  see&nbsp;<Ref Sect="List Categories"/>.
+##  <P/>
 ##  Note that <Ref Func="Concatenation" Label="for several lists"/> creates
 ##  a new list and leaves its arguments unchanged,
 ##  while <Ref Oper="Append"/> changes its first argument.

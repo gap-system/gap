@@ -62,6 +62,24 @@ gap> [ [], [ 1 ], [ 1, 2 ] ];  # a list may contain other lists
 Each list constructed this way is mutable
 (see&nbsp;<Ref Sect="Mutability and Copyability"/>).
 A list literal can refer to itself, see <Ref Subsect="Tilde Expressions"/>.
+<P/>
+<Index Key="..." Subkey="in a list literal"><C>...</C></Index>
+<Index Subkey="in a list literal">splat</Index>
+An entry followed by <C>...</C>, as in <C>[ 1, x..., 4 ]</C>, is called a
+<E>splat</E>. It must be a list; its entries take its place, holes included,
+and the entries after it shift by its length minus one.
+So <C>[ x..., y... ]</C> has the same entries as
+<C>Concatenation( x, y )</C> (see&nbsp;<Ref Func="Concatenation" Label="for several lists"/>),
+but is a plain list even if <C>x</C> and <C>y</C> are strings.
+This syntax was introduced in &GAP;&nbsp;4.18.
+<P/>
+<Example><![CDATA[
+gap> x := [ 2, 3 ];;
+gap> [ 1, x..., 4, x... ];
+[ 1, 2, 3, 4, 2, 3 ]
+gap> [ 1, [ 2,, 4 ]..., [ ]..., 5 ];
+[ 1, 2,, 4, 5 ]
+]]></Example>
 
 <#Include Label="IsList">
 <#Include Label="IsDenseList">
