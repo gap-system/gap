@@ -1144,6 +1144,13 @@ InstallMethod( InducedPcgsByPcSequenceNC, "tail of perm pcgs", true,
 function( pcgs, pcs )
 local   l,i,ran;
 
+  # TailOfPcgsPermGroup needs the elementary abelian normal series.
+  if not HasEANormalSeriesByPcgs( pcgs ) and
+     not (HasIsPcgsElementaryAbelianSeries( pcgs ) and
+          IsPcgsElementaryAbelianSeries( pcgs )) then
+    TryNextMethod();
+  fi;
+
   l := Length( pcgs )-Length( pcs );
   i := Position( pcgs!.permpcgsNormalSteps, l+1 );
   ran:=[ l + 1 .. Length( pcgs ) ];
