@@ -97,39 +97,67 @@ local a,start,f,l,i,j,b,mats,p;
   return l;
 end);
 
+# the ClassicalMaximals package's lists are complete up to this dimension
+BindGlobal("CLASMAX_PACKAGE_MAXDIM",12);
+
+# Maximal subgroups from the ClassicalMaximals package, inside the same
+# classical group as `ClassicalMaximalsLookup` and `EpimorphismFromClassical`
+# use, or fail if the package does not cover the group.
+BindGlobal("ClassicalMaximalsFromPackage",function(type,d,q)
+local t,n,e,l,F,x;
+  e:=fail; # sign of the quadratic form, for orthogonal groups
+  if type="L" then
+    t:="L"; n:=d;
+  elif type="2A" then
+    t:="U"; n:=d+1;
+  elif type="C" then
+    t:="S"; n:=2*d;
+  elif type="B" and IsOddInt(q) then
+    t:="O"; n:=2*d+1; e:=0;
+  elif type="D" then
+    t:="O+"; n:=2*d; e:=1;
+  elif type="2D" then
+    t:="O-"; n:=2*d; e:=-1;
+  else
+    return fail;
+  fi;
+
+  if n>CLASMAX_PACKAGE_MAXDIM then
+    return fail;
+  fi;
+
+  # the package rejects groups that are not quasisimple
+  if (t="L" and (n<2 or (n=2 and q<=3)))
+    or (t="U" and (n<3 or (n=3 and q=2)))
+    or (t="S" and (n<4 or (n=4 and q=2)))
+    or (t="O" and (n<3 or (n=3 and q<=3)))
+    or (t="O+" and n<6)
+    or (t="O-" and n<4) then
+    return fail;
+  fi;
+
+  l:=ValueGlobal("ClassicalMaximalsGeneric")(t,n,q);
+  if e=fail then
+    return l;
+  fi;
+
+  # The package's groups preserve the form of `Omega`, those here the form
+  # of `SO`. The Forms package is a dependency of the package.
+  F:=GF(q);
+  x:=List([Omega(e,n,q),SO(e,n,q)],
+    G->ValueGlobal("BaseChangeToCanonical")(
+      ValueGlobal("QuadraticFormByMatrix")(InvariantQuadraticForm(G).matrix,F)));
+  x:=x[1]^-1*x[2];
+  return List(l,G->ConjugateGroup(G,x));
+end);
+
 BindGlobal("ClassicalMaximals",function(type,d,q)
-local l,a,gf,conj,r,gp;
-
-  l:=fail;
-  # try to use package
-  if IsPackageMarkedForLoading("ClassicalMaximals","")=true
+local l;
+  l:=ClassicalMaximalsLookup(type,d,q);
+  # ClassicalMaximals 1.1 returns wrong subgroups, e.g. for SU(3,8)
+  if l=fail and IsPackageMarkedForLoading("ClassicalMaximals",">= 1.2")=true
     and ValueOption(NO_PRECOMPUTED_DATA_OPTION)<>true then
-    if type="L" and d=2 and q>4 then
-      l:=CallFuncList(ValueGlobal("ClassicalMaximalsGeneric"),[type,d,q]);
-      r:=RootInt(q,2);
-      if (IsPrime(q) and q mod 10 in [1,9]) or
-        (r^2=q and IsPrime(r) and r mod 10 in [3,7]) then
-
-        # are the SL(2,5) in class S included ? (Depends on package status)
-        if not ForAny(l,x->Size(x)=120 and IsPerfectGroup(x)) then
-          # An A5, and its GL-conjugate
-          gf:=GF(q);
-          a:=Filtered(IrreducibleModules(TransitiveGroup(24,201),gf)[2],
-            x->x.dimension=2);
-          a:=Group(a[1].generators);
-          Assert(1,Size(a)=120);
-          Add(l,a);
-          conj:=[[PrimitiveRoot(gf),0],[0,1]]*One(gf);
-          Add(l,a^conj);
-        fi;
-      fi;
-    fi;
+    l:=ClassicalMaximalsFromPackage(type,d,q);
   fi;
-
-  # is the data stored?
-  if l=fail then
-    l:=ClassicalMaximalsLookup(type,d,q);
-  fi;
-
   return l;
 end);
