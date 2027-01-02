@@ -510,6 +510,10 @@ function(G, x, testDecomposition)
   degI := info.degI;
   dimA := info.dimA;
 
+  if NumberRows(x) <> info.dimension or NumberColumns(x) <> info.dimension then
+    return fail;
+  fi;
+
   # The top group element
   h := x ^ Projection(G);
   if h = fail then
