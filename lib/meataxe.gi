@@ -2371,7 +2371,7 @@ SMTX.Homomorphisms:= function(module1, module2)
 
    local F, mats1, mats2, dim1, dim2, m1bas, imbases,
          el, genpair, fac, mat, N, imlen, subdim, leadpos, vec, imvecs,
-         numrels, rels, leadposrels, newrels, bno, genno, colno, rowno,
+         numrels, rels, leadposrels, newrels, bno, genno, coeffs,
          zero, ans, i, j, k;
 
    if not SMTX.IsMTXModule(module1) then
@@ -2461,25 +2461,28 @@ SMTX.Homomorphisms:= function(module1, module2)
 
    leadposrels:=[];
    # This will play the same role as leadpos but for the relation matrix.
+   for i in [1..imlen] do
+      ConvertToMatrixRep(imbases[i], F);
+   od;
    Info(InfoMeatAxe,2,"Starting spinning.");
    bno:=1;
    while bno <= subdim do
       for genno in [1..Length(mats1)] do
          # apply generator no. genno to submodule generator bno
-         vec:=m1bas[bno] * mats1[genno];
-         # and do the same to the images
-         imvecs:=List([1..imlen], i -> imbases[i][bno] * mats2[genno]);
+         vec:=ShallowCopy(m1bas[bno] * mats1[genno]);
          # try to express w in terms of existing submodule generators
-         # make same changes to images
+         coeffs:=ListWithIdenticalEntries(subdim, zero);
          for  j in [1..subdim] do
             k:=vec[leadpos[j]];
             if k <> zero then
                AddVector(vec, m1bas[j], -k);
-               for i in [1..imlen] do
-                  AddVector(imvecs[i], imbases[i][j], -k);
-               od;
+               coeffs[j]:=k;
             fi;
          od;
+         # and make the same changes to the images
+         ConvertToVectorRep(coeffs, F);
+         imvecs:=List([1..imlen],
+                      i -> imbases[i][bno] * mats2[genno] - coeffs * imbases[i]);
 
          j:=PositionNonZero(vec);
          if j <= dim1 then
@@ -2489,9 +2492,9 @@ SMTX.Homomorphisms:= function(module1, module2)
             k:=vec[j]^-1;
             m1bas[subdim]:=k * vec;
             for i in [1..imlen] do
-               imbases[i][subdim]:=k * imvecs[i];
+               Add(imbases[i], k * imvecs[i]);
             od;
-         else
+         elif not ForAll(imvecs, IsZero) then
             # vec has reduced to zero. We get relations among the imvecs.
             # (these are given by the transpose of imvec)
             # reduce these against any existing relations.
@@ -2524,42 +2527,12 @@ SMTX.Homomorphisms:= function(module1, module2)
       bno:=bno + 1;
    od;
 
-   # That concludes the spinning. Now we do row operations on the im1bas to
-   # make it the identity, and do the same operations to the imvecs.
-   # Then the homomorphisms we output will be the basis images.
-   Info(InfoMeatAxe,2,"Done. Reducing spun up basis.");
-
-   for colno in [1..dim1] do
-      for rowno in [colno..dim1] do
-         if m1bas[rowno,colno] <> zero then
-            if rowno <> colno then
-               # swap rows rowno and colno
-               SwapMatrixRows(m1bas, rowno, colno);
-               # and of course the same in the images
-               for i in [1..imlen] do
-                  SwapMatrixRows(imbases[i], rowno, colno);
-               od;
-            fi;
-            # and then clear remainder of column
-            for j in [1..dim1] do
-               if j <> colno and m1bas[j][colno] <> zero then
-                  k:=m1bas[j][colno];
-                  AddVector(m1bas[j], m1bas[colno], -k);
-                  for i in [1..imlen] do
-                     AddVector(imbases[i][j], imbases[i][colno], -k);
-                  od;
-               fi;
-            od;
-            break;
-         fi;
-      od;
-   od;
-
-   # Now we are ready to compute and output the linearly independent
-   # homomorphisms.  The coefficients for the solution are given by
-   # the basis elements of the nullspace of the transpose of rels.
-
+   # That concludes the spinning. The homomorphisms we output are the images
+   # of the standard basis, so we multiply by the inverse of the spun basis.
+   # The coefficients for the solution are given by the basis elements of the
+   # nullspace of the transpose of rels.
    Info(InfoMeatAxe,2,"Done. Calculating homomorphisms.");
+   m1bas:=ImmutableMatrix(F, m1bas)^-1;
    if rels = [] then
       rels:=NullMat(imlen, 1, F);
    else
@@ -2568,7 +2541,7 @@ SMTX.Homomorphisms:= function(module1, module2)
    N:=NullspaceMat(rels);
    ans:=[];
    for vec in N do
-      mat:=ImmutableMatrix(F, Sum([1..imlen], i -> vec[i] * imbases[i]));
+      mat:=ImmutableMatrix(F, m1bas * Sum([1..imlen], i -> vec[i] * imbases[i]));
       Add(ans, mat);
    od;
 
