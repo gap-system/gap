@@ -2704,7 +2704,7 @@ Eh, Lh, Nh,G0;
     issub:=false;;
   fi;
 
-  if issub and HasFittingFreeLiftSetup(G) and NrMovedPoints(G)>1000
+  if issub=true and HasFittingFreeLiftSetup(G) and NrMovedPoints(G)>1000
     # radical is at lest 3rd root of |G| -- avoid smallish radical
     and Size(FittingFreeLiftSetup(G).radical)^3>Size(G) then
     return NormalizerViaRadical(G,E);
@@ -2714,7 +2714,7 @@ Eh, Lh, Nh,G0;
   mpE:=MovedPoints(GeneratorsOfGroup(E));
   if IsSubset(mpG,mpE) and not IsTransitive(G,mpG) then
     cnt:=0;
-    if issub=false then
+    if issub=fail then
       issub:=IsSubset(G,E);
     fi;
     G0:=G;
