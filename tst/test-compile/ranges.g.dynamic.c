@@ -4,7 +4,7 @@
 
 /* global variables used in handlers */
 static GVar G_CALL__WITH__CATCH;
-static Obj  GF_CALL__WITH__CATCH;
+static Obj  GC_CALL__WITH__CATCH;
 static GVar G_range2;
 static Obj  GC_range2;
 static GVar G_range3;
@@ -12,7 +12,7 @@ static Obj  GC_range3;
 static GVar G_runtest;
 static GVar G_BreakOnError;
 static GVar G_Display;
-static Obj  GF_Display;
+static Obj  GC_Display;
 
 /* record names used in handlers */
 
@@ -76,7 +76,8 @@ static Obj  HdlrFunc4 (
  AssGVar( G_BreakOnError, t_1 );
  
  /* CALL_WITH_CATCH( range2, [ 1, 2 ^ 80 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range2;
  CHECK_BOUND( t_2, "range2" );
  t_3 = NEW_PLIST( T_PLIST, 2 );
@@ -92,7 +93,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range2, [ - 2 ^ 80, 0 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range2;
  CHECK_BOUND( t_2, "range2" );
  t_3 = NEW_PLIST( T_PLIST, 2 );
@@ -109,7 +111,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range3, [ 1, 2, 2 ^ 80 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range3;
  CHECK_BOUND( t_2, "range3" );
  t_3 = NEW_PLIST( T_PLIST, 3 );
@@ -126,7 +129,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range3, [ - 2 ^ 80, 0, 1 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range3;
  CHECK_BOUND( t_2, "range3" );
  t_3 = NEW_PLIST( T_PLIST, 3 );
@@ -144,7 +148,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range3, [ 0, 2 ^ 80, 2 ^ 81 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range3;
  CHECK_BOUND( t_2, "range3" );
  t_3 = NEW_PLIST( T_PLIST, 3 );
@@ -162,7 +167,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* Display( [ 1, 2 .. 2 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = Range3Check( INTOBJ_INT(1), INTOBJ_INT(2), INTOBJ_INT(2) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -172,7 +178,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range3, [ 2, 2, 2 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range3;
  CHECK_BOUND( t_2, "range3" );
  t_3 = NEW_PLIST( T_PLIST, 3 );
@@ -188,7 +195,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* Display( [ 2, 4 .. 6 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = Range3Check( INTOBJ_INT(2), INTOBJ_INT(4), INTOBJ_INT(6) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -198,7 +206,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range3, [ 2, 4, 7 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range3;
  CHECK_BOUND( t_2, "range3" );
  t_3 = NEW_PLIST( T_PLIST, 3 );
@@ -214,7 +223,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* Display( [ 2, 4 .. 2 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = Range3Check( INTOBJ_INT(2), INTOBJ_INT(4), INTOBJ_INT(2) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -224,7 +234,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* Display( [ 2, 4 .. 0 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = Range3Check( INTOBJ_INT(2), INTOBJ_INT(4), INTOBJ_INT(0) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -234,7 +245,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* CALL_WITH_CATCH( range3, [ 4, 2, 1 ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = GC_range3;
  CHECK_BOUND( t_2, "range3" );
  t_3 = NEW_PLIST( T_PLIST, 3 );
@@ -250,7 +262,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* Display( [ 4, 2 .. 0 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = Range3Check( INTOBJ_INT(4), INTOBJ_INT(2), INTOBJ_INT(0) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -260,7 +273,8 @@ static Obj  HdlrFunc4 (
  }
  
  /* Display( [ 4, 2 .. 8 ] ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_2 = Range3Check( INTOBJ_INT(4), INTOBJ_INT(2), INTOBJ_INT(8) );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -371,10 +385,10 @@ static Int InitKernel ( StructInitInfo * module )
 {
  
  /* global variables used in handlers */
- InitFopyGVar( "CALL_WITH_CATCH", &GF_CALL__WITH__CATCH );
+ InitCopyGVar( "CALL_WITH_CATCH", &GC_CALL__WITH__CATCH );
  InitCopyGVar( "range2", &GC_range2 );
  InitCopyGVar( "range3", &GC_range3 );
- InitFopyGVar( "Display", &GF_Display );
+ InitCopyGVar( "Display", &GC_Display );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "ranges.g:FileName("FILE_CRC")" );

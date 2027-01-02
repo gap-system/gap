@@ -960,9 +960,6 @@ static void CompPushCallOpts(Expr opts)
 **
 *F  CompFunccall0to6Args( <expr> )  . . . EXPR_FUNCCALL_0ARGS...EXPR_FUNCCALL_6ARGS
 */
-static CVar CompRefGVarFopy(Expr expr);
-
-
 static CVar CompFunccall0to6Args(Expr expr)
 {
     CVar                result;         // result, result
@@ -993,13 +990,10 @@ static CVar CompFunccall0to6Args(Expr expr)
     // allocate a temporary for the result
     result = CVAR_TEMP( NewTemp( "result" ) );
 
-    // compile the reference to the function
-    if ( TNUM_EXPR( FUNC_CALL(expr) ) == EXPR_REF_GVAR ) {
-        func = CompRefGVarFopy( FUNC_CALL(expr) );
-    }
-    else {
-        func = CompExpr( FUNC_CALL(expr) );
-    }
+    // compile the reference to the function; a global is read from
+    // 'GC_<name>', as its function copy 'GF_<name>' holds an error handler
+    // if the value is not a function, even one with a 'CallFuncList' method
+    func = CompExpr( FUNC_CALL(expr) );
 
     // compile the argument expressions
     narg = NARG_SIZE_CALL(SIZE_EXPR(expr));
@@ -1058,12 +1052,7 @@ static CVar CompFunccallXArgs(Expr expr)
     result = CVAR_TEMP( NewTemp( "result" ) );
 
     // compile the reference to the function
-    if ( TNUM_EXPR( FUNC_CALL(expr) ) == EXPR_REF_GVAR ) {
-        func = CompRefGVarFopy( FUNC_CALL(expr) );
-    }
-    else {
-        func = CompExpr( FUNC_CALL(expr) );
-    }
+    func = CompExpr( FUNC_CALL(expr) );
 
     // compile the argument expressions
     narg = NARG_SIZE_CALL(SIZE_EXPR(expr));
@@ -2913,33 +2902,6 @@ static CVar CompRefGVar(Expr expr)
 
 /****************************************************************************
 **
-*F  CompRefGVarFopy( <expr> ) . . . . . . . . . . . . . . . . . . . . . local
-*/
-static CVar CompRefGVarFopy(Expr expr)
-{
-    CVar                val;            // value, result
-    GVar                gvar;           // higher variable
-
-    // get the global variable
-    gvar = (GVar)(READ_EXPR(expr, 0));
-    CompSetUseGVar( gvar, COMP_USE_GVAR_FOPY );
-
-    // allocate a new temporary for the value
-    val = CVAR_TEMP( NewTemp( "val" ) );
-
-    // emit the code to get the value
-    Emit( "%c = GF_%n;\n", val, NameGVar(gvar) );
-
-    // we know that the object in a function copy is a function
-    SetInfoCVar( val, W_FUNC );
-
-    // return the value
-    return val;
-}
-
-
-/****************************************************************************
-**
 *F  CompIsbGVar( <expr> ) . . . . . . . . . . . . . . . . . . . .  EXPR_ISB_GVAR
 */
 static CVar CompIsbGVar(Expr expr)
@@ -3564,12 +3526,7 @@ static void CompProccall0to6Args(Stat stat)
     }
 
     // compile the reference to the function
-    if ( TNUM_EXPR( FUNC_CALL(stat) ) == EXPR_REF_GVAR ) {
-        func = CompRefGVarFopy( FUNC_CALL(stat) );
-    }
-    else {
-        func = CompExpr( FUNC_CALL(stat) );
-    }
+    func = CompExpr( FUNC_CALL(stat) );
 
     // compile the argument expressions
     narg = NARG_SIZE_CALL(SIZE_STAT(stat));
@@ -3624,12 +3581,7 @@ static void CompProccallXArgs(Stat stat)
     }
 
     // compile the reference to the function
-    if ( TNUM_EXPR( FUNC_CALL(stat) ) == EXPR_REF_GVAR ) {
-        func = CompRefGVarFopy( FUNC_CALL(stat) );
-    }
-    else {
-        func = CompExpr( FUNC_CALL(stat) );
-    }
+    func = CompExpr( FUNC_CALL(stat) );
 
     // compile the argument expressions
     narg = NARG_SIZE_CALL(SIZE_STAT(stat));

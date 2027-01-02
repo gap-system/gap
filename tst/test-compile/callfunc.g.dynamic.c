@@ -1,6 +1,6 @@
 /* C file produced by GAC */
 #include "compiled.h"
-#define FILE_CRC  "6760218"
+#define FILE_CRC  "-99968003"
 
 /* global variables used in handlers */
 static GVar G_ReturnTrue;
@@ -8,40 +8,54 @@ static Obj  GC_ReturnTrue;
 static GVar G_fail;
 static Obj  GC_fail;
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_CALL__WITH__CATCH;
-static Obj  GF_CALL__WITH__CATCH;
+static Obj  GC_CALL__WITH__CATCH;
 static GVar G_p0;
-static Obj  GF_p0;
+static Obj  GC_p0;
 static GVar G_p1;
-static Obj  GF_p1;
+static Obj  GC_p1;
 static GVar G_p7;
-static Obj  GF_p7;
+static Obj  GC_p7;
 static GVar G_f0;
-static Obj  GF_f0;
+static Obj  GC_f0;
 static GVar G_Display;
-static Obj  GF_Display;
+static Obj  GC_Display;
 static GVar G_f1;
-static Obj  GF_f1;
+static Obj  GC_f1;
 static GVar G_f7;
-static Obj  GF_f7;
+static Obj  GC_f7;
+static GVar G_globalFunc;
+static Obj  GC_globalFunc;
+static GVar G_gp0;
+static Obj  GC_gp0;
+static GVar G_gp1;
+static Obj  GC_gp1;
+static GVar G_gp7;
+static Obj  GC_gp7;
+static GVar G_gf0;
+static Obj  GC_gf0;
+static GVar G_gf1;
+static Obj  GC_gf1;
+static GVar G_gf7;
+static Obj  GC_gf7;
 static GVar G_runtest;
 static GVar G_NewCategory;
-static Obj  GF_NewCategory;
+static Obj  GC_NewCategory;
 static GVar G_IsFunction;
 static Obj  GC_IsFunction;
 static GVar G_InstallMethod;
-static Obj  GF_InstallMethod;
+static Obj  GC_InstallMethod;
 static GVar G_CallFuncList;
 static Obj  GC_CallFuncList;
 static GVar G_IsList;
 static Obj  GC_IsList;
 static GVar G_Objectify;
-static Obj  GF_Objectify;
+static Obj  GC_Objectify;
 static GVar G_NewType;
-static Obj  GF_NewType;
+static Obj  GC_NewType;
 static GVar G_NewFamily;
-static Obj  GF_NewFamily;
+static Obj  GC_NewFamily;
 static GVar G_IsPositionalObjectRep;
 static Obj  GC_IsPositionalObjectRep;
 static GVar G_BreakOnError;
@@ -49,7 +63,7 @@ static GVar G_BreakOnError;
 /* record names used in handlers */
 
 /* information for the functions */
-static Obj  NameFunc[16];
+static Obj  NameFunc[22];
 static Obj FileName;
 
 /* handler for function 2 */
@@ -65,7 +79,8 @@ static Obj  HdlrFunc2 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "p0\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "p0\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -100,7 +115,8 @@ static Obj  HdlrFunc3 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "p1\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "p1\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -135,7 +151,8 @@ static Obj  HdlrFunc4 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "p7\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "p7\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -179,7 +196,8 @@ static Obj  HdlrFunc5 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "f0\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "f0\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -189,7 +207,8 @@ static Obj  HdlrFunc5 (
  }
  
  /* Display( f(  ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( a_f ) == T_FUNCTION ) {
   t_2 = CALL_0ARGS( a_f );
  }
@@ -222,7 +241,8 @@ static Obj  HdlrFunc6 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "f1\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "f1\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -232,7 +252,8 @@ static Obj  HdlrFunc6 (
  }
  
  /* Display( f( 1 ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  if ( TNUM_OBJ( a_f ) == T_FUNCTION ) {
   t_2 = CALL_1ARGS( a_f, INTOBJ_INT(1) );
  }
@@ -266,7 +287,8 @@ static Obj  HdlrFunc7 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "f7\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "f7\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -276,7 +298,8 @@ static Obj  HdlrFunc7 (
  }
  
  /* Display( f( 1, 2, 3, 4, 5, 6, 7 ) ); */
- t_1 = GF_Display;
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
  t_3 = NEW_PLIST( T_PLIST, 7 );
  SET_LEN_PLIST( t_3, 7 );
  SET_ELM_PLIST( t_3, 1, INTOBJ_INT(1) );
@@ -305,20 +328,78 @@ static Obj  HdlrFunc7 (
  return 0;
 }
 
-/* handler for function 9 */
-static Obj  HdlrFunc9 (
- Obj  self,
- Obj  a_func,
- Obj  a_args )
+/* handler for function 8 */
+static Obj  HdlrFunc8 (
+ Obj  self )
 {
+ Obj t_1 = 0;
+ Obj t_2 = 0;
  Bag oldFrame;
  
  /* allocate new stack frame */
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
- /* return args; */
+ /* Print( "gp0\n" ); */
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_2 = MakeString( "gp0\n" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* globalFunc(  ); */
+ t_1 = GC_globalFunc;
+ CHECK_BOUND( t_1, "globalFunc" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* return; */
  SWITCH_TO_OLD_FRAME(oldFrame);
- return a_args;
+ return 0;
+}
+
+/* handler for function 9 */
+static Obj  HdlrFunc9 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* Print( "gp1\n" ); */
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_2 = MakeString( "gp1\n" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* globalFunc( 1 ); */
+ t_1 = GC_globalFunc;
+ CHECK_BOUND( t_1, "globalFunc" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, INTOBJ_INT(1) );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( INTOBJ_INT(1) ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
 }
 
 /* handler for function 10 */
@@ -332,15 +413,34 @@ static Obj  HdlrFunc10 (
  /* allocate new stack frame */
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
- /* p0( fail ); */
- t_1 = GF_p0;
- t_2 = GC_fail;
- CHECK_BOUND( t_2, "fail" );
+ /* Print( "gp7\n" ); */
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_2 = MakeString( "gp7\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
  }
  else {
   DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* globalFunc( 1, 2, 3, 4, 5, 6, 7 ); */
+ t_1 = GC_globalFunc;
+ CHECK_BOUND( t_1, "globalFunc" );
+ t_2 = NEW_PLIST( T_PLIST, 7 );
+ SET_LEN_PLIST( t_2, 7 );
+ SET_ELM_PLIST( t_2, 1, INTOBJ_INT(1) );
+ SET_ELM_PLIST( t_2, 2, INTOBJ_INT(2) );
+ SET_ELM_PLIST( t_2, 3, INTOBJ_INT(3) );
+ SET_ELM_PLIST( t_2, 4, INTOBJ_INT(4) );
+ SET_ELM_PLIST( t_2, 5, INTOBJ_INT(5) );
+ SET_ELM_PLIST( t_2, 6, INTOBJ_INT(6) );
+ SET_ELM_PLIST( t_2, 7, INTOBJ_INT(7) );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_XARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, t_2 );
  }
  
  /* return; */
@@ -354,15 +454,35 @@ static Obj  HdlrFunc11 (
 {
  Obj t_1 = 0;
  Obj t_2 = 0;
+ Obj t_3 = 0;
  Bag oldFrame;
  
  /* allocate new stack frame */
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
- /* p1( fail ); */
- t_1 = GF_p1;
- t_2 = GC_fail;
- CHECK_BOUND( t_2, "fail" );
+ /* Print( "gf0\n" ); */
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_2 = MakeString( "gf0\n" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* Display( globalFunc(  ) ); */
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_globalFunc;
+ CHECK_BOUND( t_3, "globalFunc" );
+ if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
+  t_2 = CALL_0ARGS( t_3 );
+ }
+ else {
+  t_2 = DoOperation2Args( CallFuncListOper, t_3, NewPlistFromArgs( ) );
+ }
+ CHECK_FUNC_RESULT( t_2 );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
  }
@@ -381,15 +501,35 @@ static Obj  HdlrFunc12 (
 {
  Obj t_1 = 0;
  Obj t_2 = 0;
+ Obj t_3 = 0;
  Bag oldFrame;
  
  /* allocate new stack frame */
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
- /* p7( fail ); */
- t_1 = GF_p7;
- t_2 = GC_fail;
- CHECK_BOUND( t_2, "fail" );
+ /* Print( "gf1\n" ); */
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_2 = MakeString( "gf1\n" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* Display( globalFunc( 1 ) ); */
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_globalFunc;
+ CHECK_BOUND( t_3, "globalFunc" );
+ if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
+  t_2 = CALL_1ARGS( t_3, INTOBJ_INT(1) );
+ }
+ else {
+  t_2 = DoOperation2Args( CallFuncListOper, t_3, NewPlistFromArgs( INTOBJ_INT(1) ) );
+ }
+ CHECK_FUNC_RESULT( t_2 );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
  }
@@ -408,13 +548,227 @@ static Obj  HdlrFunc13 (
 {
  Obj t_1 = 0;
  Obj t_2 = 0;
+ Obj t_3 = 0;
+ Obj t_4 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* Print( "gf7\n" ); */
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_2 = MakeString( "gf7\n" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* Display( globalFunc( 1, 2, 3, 4, 5, 6, 7 ) ); */
+ t_1 = GC_Display;
+ CHECK_BOUND( t_1, "Display" );
+ t_3 = GC_globalFunc;
+ CHECK_BOUND( t_3, "globalFunc" );
+ t_4 = NEW_PLIST( T_PLIST, 7 );
+ SET_LEN_PLIST( t_4, 7 );
+ SET_ELM_PLIST( t_4, 1, INTOBJ_INT(1) );
+ SET_ELM_PLIST( t_4, 2, INTOBJ_INT(2) );
+ SET_ELM_PLIST( t_4, 3, INTOBJ_INT(3) );
+ SET_ELM_PLIST( t_4, 4, INTOBJ_INT(4) );
+ SET_ELM_PLIST( t_4, 5, INTOBJ_INT(5) );
+ SET_ELM_PLIST( t_4, 6, INTOBJ_INT(6) );
+ SET_ELM_PLIST( t_4, 7, INTOBJ_INT(7) );
+ if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
+  t_2 = CALL_XARGS( t_3, t_4 );
+ }
+ else {
+  t_2 = DoOperation2Args( CallFuncListOper, t_3, t_4 );
+ }
+ CHECK_FUNC_RESULT( t_2 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
+}
+
+/* handler for function 15 */
+static Obj  HdlrFunc15 (
+ Obj  self,
+ Obj  a_func,
+ Obj  a_args )
+{
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* return args; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return a_args;
+}
+
+/* handler for function 16 */
+static Obj  HdlrFunc16 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* p0( fail ); */
+ t_1 = GC_p0;
+ CHECK_BOUND( t_1, "p0" );
+ t_2 = GC_fail;
+ CHECK_BOUND( t_2, "fail" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
+}
+
+/* handler for function 17 */
+static Obj  HdlrFunc17 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* p1( fail ); */
+ t_1 = GC_p1;
+ CHECK_BOUND( t_1, "p1" );
+ t_2 = GC_fail;
+ CHECK_BOUND( t_2, "fail" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
+}
+
+/* handler for function 18 */
+static Obj  HdlrFunc18 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* p7( fail ); */
+ t_1 = GC_p7;
+ CHECK_BOUND( t_1, "p7" );
+ t_2 = GC_fail;
+ CHECK_BOUND( t_2, "fail" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
+}
+
+/* handler for function 19 */
+static Obj  HdlrFunc19 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
  Bag oldFrame;
  
  /* allocate new stack frame */
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* f0( fail ); */
- t_1 = GF_f0;
+ t_1 = GC_f0;
+ CHECK_BOUND( t_1, "f0" );
+ t_2 = GC_fail;
+ CHECK_BOUND( t_2, "fail" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
+}
+
+/* handler for function 20 */
+static Obj  HdlrFunc20 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* f1( fail ); */
+ t_1 = GC_f1;
+ CHECK_BOUND( t_1, "f1" );
+ t_2 = GC_fail;
+ CHECK_BOUND( t_2, "fail" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_1ARGS( t_1, t_2 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
+ }
+ 
+ /* return; */
+ SWITCH_TO_OLD_FRAME(oldFrame);
+ return 0;
+}
+
+/* handler for function 21 */
+static Obj  HdlrFunc21 (
+ Obj  self )
+{
+ Obj t_1 = 0;
+ Obj t_2 = 0;
+ Bag oldFrame;
+ 
+ /* allocate new stack frame */
+ SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
+ 
+ /* f7( fail ); */
+ t_1 = GC_f7;
+ CHECK_BOUND( t_1, "f7" );
  t_2 = GC_fail;
  CHECK_BOUND( t_2, "fail" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -431,60 +785,6 @@ static Obj  HdlrFunc13 (
 
 /* handler for function 14 */
 static Obj  HdlrFunc14 (
- Obj  self )
-{
- Obj t_1 = 0;
- Obj t_2 = 0;
- Bag oldFrame;
- 
- /* allocate new stack frame */
- SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
- 
- /* f1( fail ); */
- t_1 = GF_f1;
- t_2 = GC_fail;
- CHECK_BOUND( t_2, "fail" );
- if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
-  CALL_1ARGS( t_1, t_2 );
- }
- else {
-  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
- }
- 
- /* return; */
- SWITCH_TO_OLD_FRAME(oldFrame);
- return 0;
-}
-
-/* handler for function 15 */
-static Obj  HdlrFunc15 (
- Obj  self )
-{
- Obj t_1 = 0;
- Obj t_2 = 0;
- Bag oldFrame;
- 
- /* allocate new stack frame */
- SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
- 
- /* f7( fail ); */
- t_1 = GF_f7;
- t_2 = GC_fail;
- CHECK_BOUND( t_2, "fail" );
- if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
-  CALL_1ARGS( t_1, t_2 );
- }
- else {
-  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2 ) );
- }
- 
- /* return; */
- SWITCH_TO_OLD_FRAME(oldFrame);
- return 0;
-}
-
-/* handler for function 8 */
-static Obj  HdlrFunc8 (
  Obj  self )
 {
  Obj l_IsCustomFunction = 0;
@@ -505,7 +805,8 @@ static Obj  HdlrFunc8 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( "test with a regular function\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "test with a regular function\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -520,7 +821,8 @@ static Obj  HdlrFunc8 (
  l_f = t_1;
  
  /* p0( f ); */
- t_1 = GF_p0;
+ t_1 = GC_p0;
+ CHECK_BOUND( t_1, "p0" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -529,7 +831,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* p1( f ); */
- t_1 = GF_p1;
+ t_1 = GC_p1;
+ CHECK_BOUND( t_1, "p1" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -538,7 +841,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* p7( f ); */
- t_1 = GF_p7;
+ t_1 = GC_p7;
+ CHECK_BOUND( t_1, "p7" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -547,7 +851,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* f0( f ); */
- t_1 = GF_f0;
+ t_1 = GC_f0;
+ CHECK_BOUND( t_1, "f0" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -556,7 +861,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* f1( f ); */
- t_1 = GF_f1;
+ t_1 = GC_f1;
+ CHECK_BOUND( t_1, "f1" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -565,7 +871,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* f7( f ); */
- t_1 = GF_f7;
+ t_1 = GC_f7;
+ CHECK_BOUND( t_1, "f7" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -573,8 +880,72 @@ static Obj  HdlrFunc8 (
   DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( l_f ) );
  }
  
+ /* globalFunc := f; */
+ AssGVar( G_globalFunc, l_f );
+ 
+ /* gp0(  ); */
+ t_1 = GC_gp0;
+ CHECK_BOUND( t_1, "gp0" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gp1(  ); */
+ t_1 = GC_gp1;
+ CHECK_BOUND( t_1, "gp1" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gp7(  ); */
+ t_1 = GC_gp7;
+ CHECK_BOUND( t_1, "gp7" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gf0(  ); */
+ t_1 = GC_gf0;
+ CHECK_BOUND( t_1, "gf0" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gf1(  ); */
+ t_1 = GC_gf1;
+ CHECK_BOUND( t_1, "gf1" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gf7(  ); */
+ t_1 = GC_gf7;
+ CHECK_BOUND( t_1, "gf7" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
  /* Print( "test with a custom function\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "test with a custom function\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -584,7 +955,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* IsCustomFunction := NewCategory( "IsCustomFunction", IsFunction ); */
- t_2 = GF_NewCategory;
+ t_2 = GC_NewCategory;
+ CHECK_BOUND( t_2, "NewCategory" );
  t_3 = MakeString( "IsCustomFunction" );
  t_4 = GC_IsFunction;
  CHECK_BOUND( t_4, "IsFunction" );
@@ -600,7 +972,8 @@ static Obj  HdlrFunc8 (
  /* InstallMethod( CallFuncList, [ IsCustomFunction, IsList ], function ( func, args )
       return args;
   end ); */
- t_1 = GF_InstallMethod;
+ t_1 = GC_InstallMethod;
+ CHECK_BOUND( t_1, "InstallMethod" );
  t_2 = GC_CallFuncList;
  CHECK_BOUND( t_2, "CallFuncList" );
  t_3 = NEW_PLIST( T_PLIST, 2 );
@@ -609,11 +982,11 @@ static Obj  HdlrFunc8 (
  t_4 = GC_IsList;
  CHECK_BOUND( t_4, "IsList" );
  SET_ELM_PLIST( t_3, 2, t_4 );
- t_4 = NewFunction( NameFunc[9], 2, NewPlistFromArgs(MakeImmString("func"), MakeImmString("args")), HdlrFunc9 );
+ t_4 = NewFunction( NameFunc[15], 2, NewPlistFromArgs(MakeImmString("func"), MakeImmString("args")), HdlrFunc15 );
  SET_ENVI_FUNC( t_4, STATE(CurrLVars) );
  t_5 = NewFunctionBody();
- SET_STARTLINE_BODY(t_5, 49);
- SET_ENDLINE_BODY(t_5, 49);
+ SET_STARTLINE_BODY(t_5, 92);
+ SET_ENDLINE_BODY(t_5, 92);
  SET_FILENAME_BODY(t_5, FileName);
  SET_BODY_FUNC(t_4, t_5);
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -624,9 +997,12 @@ static Obj  HdlrFunc8 (
  }
  
  /* f := Objectify( NewType( NewFamily( "CustomFunctionFamily" ), IsCustomFunction and IsPositionalObjectRep ), [  ] ); */
- t_2 = GF_Objectify;
- t_4 = GF_NewType;
- t_6 = GF_NewFamily;
+ t_2 = GC_Objectify;
+ CHECK_BOUND( t_2, "Objectify" );
+ t_4 = GC_NewType;
+ CHECK_BOUND( t_4, "NewType" );
+ t_6 = GC_NewFamily;
+ CHECK_BOUND( t_6, "NewFamily" );
  t_7 = MakeString( "CustomFunctionFamily" );
  if ( TNUM_OBJ( t_6 ) == T_FUNCTION ) {
   t_5 = CALL_1ARGS( t_6, t_7 );
@@ -672,7 +1048,8 @@ static Obj  HdlrFunc8 (
  l_f = t_1;
  
  /* p0( f ); */
- t_1 = GF_p0;
+ t_1 = GC_p0;
+ CHECK_BOUND( t_1, "p0" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -681,7 +1058,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* p1( f ); */
- t_1 = GF_p1;
+ t_1 = GC_p1;
+ CHECK_BOUND( t_1, "p1" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -690,7 +1068,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* p7( f ); */
- t_1 = GF_p7;
+ t_1 = GC_p7;
+ CHECK_BOUND( t_1, "p7" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -699,7 +1078,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* f0( f ); */
- t_1 = GF_f0;
+ t_1 = GC_f0;
+ CHECK_BOUND( t_1, "f0" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -708,7 +1088,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* f1( f ); */
- t_1 = GF_f1;
+ t_1 = GC_f1;
+ CHECK_BOUND( t_1, "f1" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -717,7 +1098,8 @@ static Obj  HdlrFunc8 (
  }
  
  /* f7( f ); */
- t_1 = GF_f7;
+ t_1 = GC_f7;
+ CHECK_BOUND( t_1, "f7" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, l_f );
  }
@@ -725,12 +1107,76 @@ static Obj  HdlrFunc8 (
   DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( l_f ) );
  }
  
+ /* globalFunc := f; */
+ AssGVar( G_globalFunc, l_f );
+ 
+ /* gp0(  ); */
+ t_1 = GC_gp0;
+ CHECK_BOUND( t_1, "gp0" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gp1(  ); */
+ t_1 = GC_gp1;
+ CHECK_BOUND( t_1, "gp1" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gp7(  ); */
+ t_1 = GC_gp7;
+ CHECK_BOUND( t_1, "gp7" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gf0(  ); */
+ t_1 = GC_gf0;
+ CHECK_BOUND( t_1, "gf0" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gf1(  ); */
+ t_1 = GC_gf1;
+ CHECK_BOUND( t_1, "gf1" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
+ /* gf7(  ); */
+ t_1 = GC_gf7;
+ CHECK_BOUND( t_1, "gf7" );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_0ARGS( t_1 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( ) );
+ }
+ 
  /* BreakOnError := false; */
  t_1 = False;
  AssGVar( G_BreakOnError, t_1 );
  
  /* Print( "test with a non-function\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_2 = MakeString( "test with a non-function\n" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
   CALL_1ARGS( t_1, t_2 );
@@ -743,12 +1189,13 @@ static Obj  HdlrFunc8 (
       p0( fail );
       return;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
- t_2 = NewFunction( NameFunc[10], 0, 0, HdlrFunc10 );
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = NewFunction( NameFunc[16], 0, 0, HdlrFunc16 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
- SET_STARTLINE_BODY(t_3, 64);
- SET_ENDLINE_BODY(t_3, 64);
+ SET_STARTLINE_BODY(t_3, 116);
+ SET_ENDLINE_BODY(t_3, 116);
  SET_FILENAME_BODY(t_3, FileName);
  SET_BODY_FUNC(t_2, t_3);
  t_3 = NEW_PLIST( T_PLIST, 0 );
@@ -764,12 +1211,13 @@ static Obj  HdlrFunc8 (
       p1( fail );
       return;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
- t_2 = NewFunction( NameFunc[11], 0, 0, HdlrFunc11 );
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = NewFunction( NameFunc[17], 0, 0, HdlrFunc17 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
- SET_STARTLINE_BODY(t_3, 65);
- SET_ENDLINE_BODY(t_3, 65);
+ SET_STARTLINE_BODY(t_3, 117);
+ SET_ENDLINE_BODY(t_3, 117);
  SET_FILENAME_BODY(t_3, FileName);
  SET_BODY_FUNC(t_2, t_3);
  t_3 = NEW_PLIST( T_PLIST, 0 );
@@ -785,12 +1233,13 @@ static Obj  HdlrFunc8 (
       p7( fail );
       return;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
- t_2 = NewFunction( NameFunc[12], 0, 0, HdlrFunc12 );
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = NewFunction( NameFunc[18], 0, 0, HdlrFunc18 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
- SET_STARTLINE_BODY(t_3, 66);
- SET_ENDLINE_BODY(t_3, 66);
+ SET_STARTLINE_BODY(t_3, 118);
+ SET_ENDLINE_BODY(t_3, 118);
  SET_FILENAME_BODY(t_3, FileName);
  SET_BODY_FUNC(t_2, t_3);
  t_3 = NEW_PLIST( T_PLIST, 0 );
@@ -806,12 +1255,13 @@ static Obj  HdlrFunc8 (
       f0( fail );
       return;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
- t_2 = NewFunction( NameFunc[13], 0, 0, HdlrFunc13 );
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = NewFunction( NameFunc[19], 0, 0, HdlrFunc19 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
- SET_STARTLINE_BODY(t_3, 68);
- SET_ENDLINE_BODY(t_3, 68);
+ SET_STARTLINE_BODY(t_3, 120);
+ SET_ENDLINE_BODY(t_3, 120);
  SET_FILENAME_BODY(t_3, FileName);
  SET_BODY_FUNC(t_2, t_3);
  t_3 = NEW_PLIST( T_PLIST, 0 );
@@ -827,12 +1277,13 @@ static Obj  HdlrFunc8 (
       f1( fail );
       return;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
- t_2 = NewFunction( NameFunc[14], 0, 0, HdlrFunc14 );
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = NewFunction( NameFunc[20], 0, 0, HdlrFunc20 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
- SET_STARTLINE_BODY(t_3, 69);
- SET_ENDLINE_BODY(t_3, 69);
+ SET_STARTLINE_BODY(t_3, 121);
+ SET_ENDLINE_BODY(t_3, 121);
  SET_FILENAME_BODY(t_3, FileName);
  SET_BODY_FUNC(t_2, t_3);
  t_3 = NEW_PLIST( T_PLIST, 0 );
@@ -848,14 +1299,104 @@ static Obj  HdlrFunc8 (
       f7( fail );
       return;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
- t_2 = NewFunction( NameFunc[15], 0, 0, HdlrFunc15 );
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = NewFunction( NameFunc[21], 0, 0, HdlrFunc21 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
- SET_STARTLINE_BODY(t_3, 70);
- SET_ENDLINE_BODY(t_3, 70);
+ SET_STARTLINE_BODY(t_3, 122);
+ SET_ENDLINE_BODY(t_3, 122);
  SET_FILENAME_BODY(t_3, FileName);
  SET_BODY_FUNC(t_2, t_3);
+ t_3 = NEW_PLIST( T_PLIST, 0 );
+ SET_LEN_PLIST( t_3, 0 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_2ARGS( t_1, t_2, t_3 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2, t_3 ) );
+ }
+ 
+ /* globalFunc := fail; */
+ t_1 = GC_fail;
+ CHECK_BOUND( t_1, "fail" );
+ AssGVar( G_globalFunc, t_1 );
+ 
+ /* CALL_WITH_CATCH( gp0, [  ] ); */
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = GC_gp0;
+ CHECK_BOUND( t_2, "gp0" );
+ t_3 = NEW_PLIST( T_PLIST, 0 );
+ SET_LEN_PLIST( t_3, 0 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_2ARGS( t_1, t_2, t_3 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2, t_3 ) );
+ }
+ 
+ /* CALL_WITH_CATCH( gp1, [  ] ); */
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = GC_gp1;
+ CHECK_BOUND( t_2, "gp1" );
+ t_3 = NEW_PLIST( T_PLIST, 0 );
+ SET_LEN_PLIST( t_3, 0 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_2ARGS( t_1, t_2, t_3 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2, t_3 ) );
+ }
+ 
+ /* CALL_WITH_CATCH( gp7, [  ] ); */
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = GC_gp7;
+ CHECK_BOUND( t_2, "gp7" );
+ t_3 = NEW_PLIST( T_PLIST, 0 );
+ SET_LEN_PLIST( t_3, 0 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_2ARGS( t_1, t_2, t_3 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2, t_3 ) );
+ }
+ 
+ /* CALL_WITH_CATCH( gf0, [  ] ); */
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = GC_gf0;
+ CHECK_BOUND( t_2, "gf0" );
+ t_3 = NEW_PLIST( T_PLIST, 0 );
+ SET_LEN_PLIST( t_3, 0 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_2ARGS( t_1, t_2, t_3 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2, t_3 ) );
+ }
+ 
+ /* CALL_WITH_CATCH( gf1, [  ] ); */
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = GC_gf1;
+ CHECK_BOUND( t_2, "gf1" );
+ t_3 = NEW_PLIST( T_PLIST, 0 );
+ SET_LEN_PLIST( t_3, 0 );
+ if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
+  CALL_2ARGS( t_1, t_2, t_3 );
+ }
+ else {
+  DoOperation2Args( CallFuncListOper, t_1, NewPlistFromArgs( t_2, t_3 ) );
+ }
+ 
+ /* CALL_WITH_CATCH( gf7, [  ] ); */
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
+ t_2 = GC_gf7;
+ CHECK_BOUND( t_2, "gf7" );
  t_3 = NEW_PLIST( T_PLIST, 0 );
  SET_LEN_PLIST( t_3, 0 );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -965,6 +1506,95 @@ static Obj  HdlrFunc1 (
  SET_BODY_FUNC(t_1, t_2);
  AssGVar( G_f7, t_1 );
  
+ /* globalFunc := ReturnTrue; */
+ t_1 = GC_ReturnTrue;
+ CHECK_BOUND( t_1, "ReturnTrue" );
+ AssGVar( G_globalFunc, t_1 );
+ 
+ /* gp0 := function (  )
+      Print( "gp0\n" );
+      globalFunc(  );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[8], 0, 0, HdlrFunc8 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 37);
+ SET_ENDLINE_BODY(t_2, 40);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_gp0, t_1 );
+ 
+ /* gp1 := function (  )
+      Print( "gp1\n" );
+      globalFunc( 1 );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[9], 0, 0, HdlrFunc9 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 42);
+ SET_ENDLINE_BODY(t_2, 45);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_gp1, t_1 );
+ 
+ /* gp7 := function (  )
+      Print( "gp7\n" );
+      globalFunc( 1, 2, 3, 4, 5, 6, 7 );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[10], 0, 0, HdlrFunc10 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 47);
+ SET_ENDLINE_BODY(t_2, 50);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_gp7, t_1 );
+ 
+ /* gf0 := function (  )
+      Print( "gf0\n" );
+      Display( globalFunc(  ) );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[11], 0, 0, HdlrFunc11 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 52);
+ SET_ENDLINE_BODY(t_2, 55);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_gf0, t_1 );
+ 
+ /* gf1 := function (  )
+      Print( "gf1\n" );
+      Display( globalFunc( 1 ) );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[12], 0, 0, HdlrFunc12 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 57);
+ SET_ENDLINE_BODY(t_2, 60);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_gf1, t_1 );
+ 
+ /* gf7 := function (  )
+      Print( "gf7\n" );
+      Display( globalFunc( 1, 2, 3, 4, 5, 6, 7 ) );
+      return;
+  end; */
+ t_1 = NewFunction( NameFunc[13], 0, 0, HdlrFunc13 );
+ SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
+ t_2 = NewFunctionBody();
+ SET_STARTLINE_BODY(t_2, 62);
+ SET_ENDLINE_BODY(t_2, 65);
+ SET_FILENAME_BODY(t_2, FileName);
+ SET_BODY_FUNC(t_1, t_2);
+ AssGVar( G_gf7, t_1 );
+ 
  /* runtest := function (  )
       local IsCustomFunction, f;
       Print( "test with a regular function\n" );
@@ -975,6 +1605,13 @@ static Obj  HdlrFunc1 (
       f0( f );
       f1( f );
       f7( f );
+      globalFunc := f;
+      gp0(  );
+      gp1(  );
+      gp7(  );
+      gf0(  );
+      gf1(  );
+      gf7(  );
       Print( "test with a custom function\n" );
       IsCustomFunction := NewCategory( "IsCustomFunction", IsFunction );
       InstallMethod( CallFuncList, [ IsCustomFunction, IsList ], function ( func, args )
@@ -987,6 +1624,13 @@ static Obj  HdlrFunc1 (
       f0( f );
       f1( f );
       f7( f );
+      globalFunc := f;
+      gp0(  );
+      gp1(  );
+      gp7(  );
+      gf0(  );
+      gf1(  );
+      gf7(  );
       BreakOnError := false;
       Print( "test with a non-function\n" );
       CALL_WITH_CATCH( function (  )
@@ -1013,13 +1657,20 @@ static Obj  HdlrFunc1 (
             f7( fail );
             return;
         end, [  ] );
+      globalFunc := fail;
+      CALL_WITH_CATCH( gp0, [  ] );
+      CALL_WITH_CATCH( gp1, [  ] );
+      CALL_WITH_CATCH( gp7, [  ] );
+      CALL_WITH_CATCH( gf0, [  ] );
+      CALL_WITH_CATCH( gf1, [  ] );
+      CALL_WITH_CATCH( gf7, [  ] );
       return;
   end; */
- t_1 = NewFunction( NameFunc[8], 0, 0, HdlrFunc8 );
+ t_1 = NewFunction( NameFunc[14], 0, 0, HdlrFunc14 );
  SET_ENVI_FUNC( t_1, STATE(CurrLVars) );
  t_2 = NewFunctionBody();
- SET_STARTLINE_BODY(t_2, 33);
- SET_ENDLINE_BODY(t_2, 72);
+ SET_STARTLINE_BODY(t_2, 67);
+ SET_ENDLINE_BODY(t_2, 133);
  SET_FILENAME_BODY(t_2, FileName);
  SET_BODY_FUNC(t_1, t_2);
  AssGVar( G_runtest, t_1 );
@@ -1045,6 +1696,13 @@ static Int PostRestore ( StructInitInfo * module )
  G_Display = GVarName( "Display" );
  G_f1 = GVarName( "f1" );
  G_f7 = GVarName( "f7" );
+ G_globalFunc = GVarName( "globalFunc" );
+ G_gp0 = GVarName( "gp0" );
+ G_gp1 = GVarName( "gp1" );
+ G_gp7 = GVarName( "gp7" );
+ G_gf0 = GVarName( "gf0" );
+ G_gf1 = GVarName( "gf1" );
+ G_gf7 = GVarName( "gf7" );
  G_runtest = GVarName( "runtest" );
  G_NewCategory = GVarName( "NewCategory" );
  G_IsFunction = GVarName( "IsFunction" );
@@ -1075,6 +1733,12 @@ static Int PostRestore ( StructInitInfo * module )
  NameFunc[13] = 0;
  NameFunc[14] = 0;
  NameFunc[15] = 0;
+ NameFunc[16] = 0;
+ NameFunc[17] = 0;
+ NameFunc[18] = 0;
+ NameFunc[19] = 0;
+ NameFunc[20] = 0;
+ NameFunc[21] = 0;
  
  return 0;
  
@@ -1088,23 +1752,30 @@ static Int InitKernel ( StructInitInfo * module )
  /* global variables used in handlers */
  InitCopyGVar( "ReturnTrue", &GC_ReturnTrue );
  InitCopyGVar( "fail", &GC_fail );
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "CALL_WITH_CATCH", &GF_CALL__WITH__CATCH );
- InitFopyGVar( "p0", &GF_p0 );
- InitFopyGVar( "p1", &GF_p1 );
- InitFopyGVar( "p7", &GF_p7 );
- InitFopyGVar( "f0", &GF_f0 );
- InitFopyGVar( "Display", &GF_Display );
- InitFopyGVar( "f1", &GF_f1 );
- InitFopyGVar( "f7", &GF_f7 );
- InitFopyGVar( "NewCategory", &GF_NewCategory );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "CALL_WITH_CATCH", &GC_CALL__WITH__CATCH );
+ InitCopyGVar( "p0", &GC_p0 );
+ InitCopyGVar( "p1", &GC_p1 );
+ InitCopyGVar( "p7", &GC_p7 );
+ InitCopyGVar( "f0", &GC_f0 );
+ InitCopyGVar( "Display", &GC_Display );
+ InitCopyGVar( "f1", &GC_f1 );
+ InitCopyGVar( "f7", &GC_f7 );
+ InitCopyGVar( "globalFunc", &GC_globalFunc );
+ InitCopyGVar( "gp0", &GC_gp0 );
+ InitCopyGVar( "gp1", &GC_gp1 );
+ InitCopyGVar( "gp7", &GC_gp7 );
+ InitCopyGVar( "gf0", &GC_gf0 );
+ InitCopyGVar( "gf1", &GC_gf1 );
+ InitCopyGVar( "gf7", &GC_gf7 );
+ InitCopyGVar( "NewCategory", &GC_NewCategory );
  InitCopyGVar( "IsFunction", &GC_IsFunction );
- InitFopyGVar( "InstallMethod", &GF_InstallMethod );
+ InitCopyGVar( "InstallMethod", &GC_InstallMethod );
  InitCopyGVar( "CallFuncList", &GC_CallFuncList );
  InitCopyGVar( "IsList", &GC_IsList );
- InitFopyGVar( "Objectify", &GF_Objectify );
- InitFopyGVar( "NewType", &GF_NewType );
- InitFopyGVar( "NewFamily", &GF_NewFamily );
+ InitCopyGVar( "Objectify", &GC_Objectify );
+ InitCopyGVar( "NewType", &GC_NewType );
+ InitCopyGVar( "NewFamily", &GC_NewFamily );
  InitCopyGVar( "IsPositionalObjectRep", &GC_IsPositionalObjectRep );
  
  /* information for the functions */
@@ -1139,6 +1810,18 @@ static Int InitKernel ( StructInitInfo * module )
  InitGlobalBag( &(NameFunc[14]), "callfunc.g:NameFunc[14]("FILE_CRC")" );
  InitHandlerFunc( HdlrFunc15, "callfunc.g:HdlrFunc15("FILE_CRC")" );
  InitGlobalBag( &(NameFunc[15]), "callfunc.g:NameFunc[15]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc16, "callfunc.g:HdlrFunc16("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[16]), "callfunc.g:NameFunc[16]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc17, "callfunc.g:HdlrFunc17("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[17]), "callfunc.g:NameFunc[17]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc18, "callfunc.g:HdlrFunc18("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[18]), "callfunc.g:NameFunc[18]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc19, "callfunc.g:HdlrFunc19("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[19]), "callfunc.g:NameFunc[19]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc20, "callfunc.g:HdlrFunc20("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[20]), "callfunc.g:NameFunc[20]("FILE_CRC")" );
+ InitHandlerFunc( HdlrFunc21, "callfunc.g:HdlrFunc21("FILE_CRC")" );
+ InitGlobalBag( &(NameFunc[21]), "callfunc.g:NameFunc[21]("FILE_CRC")" );
  
  return 0;
  
@@ -1170,7 +1853,7 @@ static Int InitLibrary ( StructInitInfo * module )
 static StructInitInfo module = {
  .type        = MODULE_DYNAMIC,
  .name        = "callfunc.g",
- .crc         = 6760218,
+ .crc         = -99968003,
  .initKernel  = InitKernel,
  .initLibrary = InitLibrary,
  .postRestore = PostRestore,

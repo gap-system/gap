@@ -4,9 +4,9 @@
 
 /* global variables used in handlers */
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_CALL__WITH__CATCH;
-static Obj  GF_CALL__WITH__CATCH;
+static Obj  GC_CALL__WITH__CATCH;
 static GVar G_runtest;
 static GVar G_IsAssociative;
 static Obj  GC_IsAssociative;
@@ -225,7 +225,8 @@ static Obj  HdlrFunc2 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( false and 1, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = False;
  if ( t_3 == False ) {
   t_2 = t_3;
@@ -250,7 +251,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( true or 1, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_4 = True;
  t_3 = (Obj)(UInt)(t_4 != False);
  t_2 = (t_3 ? True : False);
@@ -270,7 +272,8 @@ static Obj  HdlrFunc2 (
  /* Print( function (  )
         return false and 1;
     end(  ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = NewFunction( NameFunc[3], 0, 0, HdlrFunc3 );
  SET_ENVI_FUNC( t_3, STATE(CurrLVars) );
  t_4 = NewFunctionBody();
@@ -296,7 +299,8 @@ static Obj  HdlrFunc2 (
  /* Print( function (  )
         return true or 1;
     end(  ), "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = NewFunction( NameFunc[4], 0, 0, HdlrFunc4 );
  SET_ENVI_FUNC( t_3, STATE(CurrLVars) );
  t_4 = NewFunctionBody();
@@ -320,7 +324,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( IsAssociative and IsAssociative, "\n" ); */
- t_1 = GF_Print;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
  t_3 = GC_IsAssociative;
  CHECK_BOUND( t_3, "IsAssociative" );
  if ( t_3 == False ) {
@@ -356,7 +361,8 @@ static Obj  HdlrFunc2 (
  /* CALL_WITH_CATCH( function (  )
       return Center and IsAssociative;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = NewFunction( NameFunc[5], 0, 0, HdlrFunc5 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
@@ -376,7 +382,8 @@ static Obj  HdlrFunc2 (
  /* CALL_WITH_CATCH( function (  )
       return IsAssociative and Center;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = NewFunction( NameFunc[6], 0, 0, HdlrFunc6 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
@@ -396,7 +403,8 @@ static Obj  HdlrFunc2 (
  /* CALL_WITH_CATCH( function (  )
       return 1 and false;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = NewFunction( NameFunc[7], 0, 0, HdlrFunc7 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
@@ -416,7 +424,8 @@ static Obj  HdlrFunc2 (
  /* CALL_WITH_CATCH( function (  )
       return 1 or true;
   end, [  ] ); */
- t_1 = GF_CALL__WITH__CATCH;
+ t_1 = GC_CALL__WITH__CATCH;
+ CHECK_BOUND( t_1, "CALL_WITH_CATCH" );
  t_2 = NewFunction( NameFunc[8], 0, 0, HdlrFunc8 );
  SET_ENVI_FUNC( t_2, STATE(CurrLVars) );
  t_3 = NewFunctionBody();
@@ -522,8 +531,8 @@ static Int InitKernel ( StructInitInfo * module )
 {
  
  /* global variables used in handlers */
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "CALL_WITH_CATCH", &GF_CALL__WITH__CATCH );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "CALL_WITH_CATCH", &GC_CALL__WITH__CATCH );
  InitCopyGVar( "IsAssociative", &GC_IsAssociative );
  InitCopyGVar( "Center", &GC_Center );
  

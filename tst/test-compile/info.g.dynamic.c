@@ -4,14 +4,14 @@
 
 /* global variables used in handlers */
 static GVar G_Print;
-static Obj  GF_Print;
+static Obj  GC_Print;
 static GVar G_runtest;
 static GVar G_InfoLevel;
-static Obj  GF_InfoLevel;
+static Obj  GC_InfoLevel;
 static GVar G_InfoDebug;
 static Obj  GC_InfoDebug;
 static GVar G_SetInfoLevel;
-static Obj  GF_SetInfoLevel;
+static Obj  GC_SetInfoLevel;
 
 /* record names used in handlers */
 
@@ -33,8 +33,10 @@ static Obj  HdlrFunc2 (
  SWITCH_TO_NEW_FRAME(self,0,0,oldFrame);
  
  /* Print( InfoLevel( InfoDebug ), "\n" ); */
- t_1 = GF_Print;
- t_3 = GF_InfoLevel;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_3 = GC_InfoLevel;
+ CHECK_BOUND( t_3, "InfoLevel" );
  t_4 = GC_InfoDebug;
  CHECK_BOUND( t_4, "InfoDebug" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
@@ -77,7 +79,8 @@ static Obj  HdlrFunc2 (
  }
  
  /* SetInfoLevel( InfoDebug, 2 ); */
- t_1 = GF_SetInfoLevel;
+ t_1 = GC_SetInfoLevel;
+ CHECK_BOUND( t_1, "SetInfoLevel" );
  t_2 = GC_InfoDebug;
  CHECK_BOUND( t_2, "InfoDebug" );
  if ( TNUM_OBJ( t_1 ) == T_FUNCTION ) {
@@ -88,8 +91,10 @@ static Obj  HdlrFunc2 (
  }
  
  /* Print( InfoLevel( InfoDebug ), "\n" ); */
- t_1 = GF_Print;
- t_3 = GF_InfoLevel;
+ t_1 = GC_Print;
+ CHECK_BOUND( t_1, "Print" );
+ t_3 = GC_InfoLevel;
+ CHECK_BOUND( t_3, "InfoLevel" );
  t_4 = GC_InfoDebug;
  CHECK_BOUND( t_4, "InfoDebug" );
  if ( TNUM_OBJ( t_3 ) == T_FUNCTION ) {
@@ -215,10 +220,10 @@ static Int InitKernel ( StructInitInfo * module )
 {
  
  /* global variables used in handlers */
- InitFopyGVar( "Print", &GF_Print );
- InitFopyGVar( "InfoLevel", &GF_InfoLevel );
+ InitCopyGVar( "Print", &GC_Print );
+ InitCopyGVar( "InfoLevel", &GC_InfoLevel );
  InitCopyGVar( "InfoDebug", &GC_InfoDebug );
- InitFopyGVar( "SetInfoLevel", &GF_SetInfoLevel );
+ InitCopyGVar( "SetInfoLevel", &GC_SetInfoLevel );
  
  /* information for the functions */
  InitGlobalBag( &FileName, "info.g:FileName("FILE_CRC")" );
