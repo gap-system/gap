@@ -36,12 +36,15 @@ BIND_GLOBAL( "GF2Zero", 0*Z(2) );
 ##  <Filt Name="IsGF2VectorRep" Arg='obj' Type='Representation'/>
 ##
 ##  <Description>
-##  An object <A>obj</A> in <Ref Filt="IsGF2VectorRep"/> describes
-##  a vector object (see <Ref Filt="IsVectorObj"/>) with entries in the
+##  An object <A>obj</A> in <Ref Filt="IsGF2VectorRep"/> is a compressed
+##  list vector (see <Ref Filt="IsRowVector"/>) with entries in the
 ##  finite field with <M>2</M> elements.
+##  It is not a vector object (see <Ref Filt="IsVectorObj"/>),
+##  but the operations in Chapter <Ref Chap="Vector and Matrix Objects"/>
+##  apply to it.
 ##  <P/>
 ##  <Ref Filt="IsGF2VectorRep"/> implies <Ref Filt="IsCopyable"/>,
-##  thus vector objects in this representation can be mutable.
+##  thus vectors in this representation can be mutable.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -236,14 +239,17 @@ DeclareGlobalFunction( "ConvertToMatrixRep" );
 ##  <Filt Name="IsGF2MatrixRep" Arg='obj' Type='Representation'/>
 ##
 ##  <Description>
-##  An object <A>obj</A> in <Ref Filt="IsGF2MatrixRep"/> describes
-##  a matrix object (see <Ref Filt="IsMatrixObj"/>) with entries in the
-##  finite field with <M>2</M> elements, which behaves like the
-##  list of its rows (see <Ref Filt="IsRowListMatrix"/>).
-##  The base domain of <A>obj</A> is the field with <M>2</M> elements.
+##  An object <A>obj</A> in <Ref Filt="IsGF2MatrixRep"/> is a compressed
+##  list matrix (see <Ref Filt="IsMatrix"/>) with entries in the
+##  finite field with <M>2</M> elements, whose rows are in
+##  <Ref Filt="IsGF2VectorRep"/>.
+##  It is not a matrix object (see <Ref Filt="IsMatrixObj"/>),
+##  but the operations in Chapter <Ref Chap="Vector and Matrix Objects"/>
+##  apply to it;
+##  its base domain is the field with <M>2</M> elements.
 ##  <P/>
 ##  <Ref Filt="IsGF2MatrixRep"/> implies <Ref Filt="IsCopyable"/>,
-##  thus matrix objects in this representation can be mutable.
+##  thus matrices in this representation can be mutable.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -324,18 +330,15 @@ DeclareSynonym( "ConvertToGF2MatrixRep", CONV_GF2MAT);
 ##  <Ref Oper="ImmutableMatrix"/> for the same <A>field</A> are compatible
 ##  for fast arithmetic without need for field conversion.
 ##  <P/>
-##  If the input matrix <A>matrix</A> is in <Ref Filt="IsMatrix"/>
-##  then it or its rows might change their representation as a side effect
-##  of this function.
-##  However, one cannot rely on this side effect.
-##  Also, if <A>matrix</A> is already immutable and the result of
+##  If <A>matrix</A> is already immutable and the result of
 ##  <Ref Oper="ImmutableMatrix"/> has the same internal representation as
 ##  <A>matrix</A>, the result is not necessarily <E>identical</E> to
 ##  <A>matrix</A>.
 ##  <P/>
 ##  If <A>change</A> is <K>true</K>, <A>matrix</A> or its rows (if there are
-##  subobjects that represent rows) may be changed to become immutable;
-##  otherwise the rows of <A>matrix</A> are copied first.
+##  subobjects that represent rows) may be changed to become immutable,
+##  and may change their representation;
+##  otherwise <A>matrix</A> and its rows are left unchanged.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -371,17 +374,14 @@ DeclareOperation( "ImmutableMatrix",[IsObject,IsMatrix]);
 ##  <Ref Oper="ImmutableVector"/> for the same <A>field</A> are compatible
 ##  for fast arithmetic without need for field conversion.
 ##  <P/>
-##  If the input vector <A>vector</A> is in <Ref Filt="IsRowVector"/>
-##  then it might change its representation as a side effect
-##  of this function.
-##  However, one cannot rely on this side effect.
-##  Also, if <A>vector</A> is already immutable and the result of
+##  If <A>vector</A> is already immutable and the result of
 ##  <Ref Oper="ImmutableVector"/> has the same internal representation as
 ##  <A>vector</A>, the result is not necessarily <E>identical</E> to
 ##  <A>vector</A>.
 ##  <P/>
-##  If <A>change</A> is <K>true</K>, then <A>vector</A> may be changed to
-##  become immutable; otherwise it is copied first.
+##  If <A>change</A> is <K>true</K>, <A>vector</A> may be changed to become
+##  immutable, and may change its representation;
+##  otherwise <A>vector</A> is left unchanged.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

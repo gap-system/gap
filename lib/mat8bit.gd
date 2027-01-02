@@ -21,16 +21,18 @@
 ##  <Filt Name="Is8BitMatrixRep" Arg='obj' Type='Representation'/>
 ##
 ##  <Description>
-##  An object <A>obj</A> in <Ref Filt="Is8BitMatrixRep"/> describes
-##  a matrix object (see <Ref Filt="IsMatrixObj"/>) that behaves like the
-##  list of its rows (see <Ref Filt="IsRowListMatrix"/>).
-##  The base domain of <A>obj</A> is a field that contains all matrix
-##  entries (but not necessarily the smallest such field),
-##  it must be a finite field with <M>q</M> elements,
-##  for <M>3 \leq q \leq 256</M>.
+##  An object <A>obj</A> in <Ref Filt="Is8BitMatrixRep"/> is a compressed
+##  list matrix (see <Ref Filt="IsMatrix"/>) whose rows are in
+##  <Ref Filt="Is8BitVectorRep"/> over the same finite field with <M>q</M>
+##  elements, for <M>3 \leq q \leq 256</M>.
+##  It is not a matrix object (see <Ref Filt="IsMatrixObj"/>),
+##  but the operations in Chapter <Ref Chap="Vector and Matrix Objects"/>
+##  apply to it;
+##  its base domain is the field over which it is compressed,
+##  which is not necessarily the smallest field that contains all entries.
 ##  <P/>
 ##  <Ref Filt="Is8BitMatrixRep"/> implies <Ref Filt="IsCopyable"/>,
-##  thus matrix objects in this representation can be mutable.
+##  thus matrices in this representation can be mutable.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

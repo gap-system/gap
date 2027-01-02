@@ -30,6 +30,16 @@
 ##  <P/>
 ##  <Ref Filt="IsZmodnZVectorRep"/> implies <Ref Filt="IsCopyable"/>,
 ##  thus vector objects in this representation can be mutable.
+##  It is the
+##  <Ref Attr="CompatibleVectorFilter" Label="for a matrix object"/> value
+##  of matrices in <Ref Filt="IsZmodnZMatrixRep"/>.
+##  <Example><![CDATA[
+##  gap> M:= Matrix( IsZmodnZMatrixRep, Integers mod 6, [ [ 1, 2 ], [ 3, 4 ] ] );;
+##  gap> v:= Vector( [ 1, 1 ], M );
+##  <vector mod 6: [ 1, 1 ]>
+##  gap> v * M;
+##  <vector mod 6: [ 4, 0 ]>
+##  ]]></Example>
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

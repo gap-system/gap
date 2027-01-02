@@ -68,7 +68,8 @@
 ##  or elements of structure constants algebras.
 ##  <P/>
 ##  There are mutable bases that use special information to perform their
-##  tasks; examples are mutable bases of Gaussian row and matrix spaces.
+##  tasks; examples are mutable bases of Gaussian row and matrix spaces,
+##  which store an echelon basis (see <Ref Filt="IsEchelonBasis"/>).
 ##  <#/GAPDoc>
 ##
 

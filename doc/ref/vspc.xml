@@ -125,6 +125,7 @@
 <#Include Label="IsMatrixSpace">
 <#Include Label="IsGaussianSpace">
 <#Include Label="FullRowSpace">
+<#Include Label="RowSpace">
 <#Include Label="FullMatrixSpace">
 <#Include Label="DimensionOfVectors">
 <#Include Label="IsSemiEchelonized">
