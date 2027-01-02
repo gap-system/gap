@@ -900,13 +900,31 @@ end );
 ##
 #M  IsomorphismFpGroupByGeneratorsNC( G, gens, str )
 ##
-InstallMethod( IsomorphismFpGroupByGeneratorsNC, "via cokernel", IsFamFamX,
+InstallMethod( IsomorphismFpGroupByGeneratorsNC, "via regular action", IsFamFamX,
                [IsGroup, IsList, IsString], 0,
 function( G, gens, str )
-    local F, hom, rels, H, gensH, iso;
+    local F, elms, tab, g, p, rels, H, gensH, iso;
+    # listing the elements of an infinite G below would not terminate
+    if not IsFinite( G ) then
+      TryNextMethod();
+    fi;
     F   := FreeGroup( Length(gens), str );
-    hom := GroupGeneralMappingByImagesNC( G, F, gens, GeneratorsOfGroup(F) );
-    rels := GeneratorsOfGroup( CoKernelOfMultiplicativeGeneralMapping( hom ) );
+
+    # The relators are the free generators of the kernel of F -> G. Its coset
+    # table is the action of <gens> on the elements of G by right
+    # multiplication, so build that directly (on a sorted list, 6 times faster
+    # than `CosetTableBySubgroup`). A coset enumeration can blow up: for G of
+    # order 11, a pcgs yields relators like F1 = F2^70.
+    elms := AsSSortedList( GroupWithGenerators( gens ) );
+    tab  := [];
+    for g in gens do
+      p := Permutation( g, elms, OnRight );
+      Add( tab, ListPerm( p, Length( elms ) ) );
+      Add( tab, ListPerm( p^-1, Length( elms ) ) );
+    od;
+    StandardizeTable( tab );
+    rels := GeneratorsOfGroup(
+              SubgroupOfWholeGroupByCosetTable( FamilyObj( F ), tab ) );
     H := F /rels;
     gensH := GeneratorsOfGroup( H );
     iso := GroupHomomorphismByImagesNC( G, H, gens, gensH );
