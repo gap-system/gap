@@ -272,6 +272,15 @@ Note that <C>MultRowVector</C> was also renamed to <C>MultVectorLeft</C>.
 </Item>
 
 <Item>
+<Index Key="ConstructingFiltersForMatrixGroupElements">
+<C>ConstructingFiltersForMatrixGroupElements</C></Index>
+The list <C>ConstructingFiltersForMatrixGroupElements</C> has been deprecated
+in GAP 4.18.
+There is no need anymore to add new representations of matrix objects to it,
+see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
+</Item>
+
+<Item>
 <Index Key="TemporaryGlobalVarName"><C>TemporaryGlobalVarName</C></Index>
 The function <C>TemporaryGlobalVarName</C> has been deprecated in GAP 4.11.
 Code using it typically can be restructured to not need it, e.g. by

@@ -210,9 +210,10 @@ DeclareConstructor( "ConformalSymplecticGroupCons", [ IsGroup, IsPosInt, IsPosIn
 ##  <P/>
 ##  If <A>filt</A> is not given it defaults to <Ref Filt="IsMatrixGroup"/>,
 ##  and the returned group is the conformal symplectic group itself.
-##  Another supported value for <A>filt</A> is
-##  <Ref Filt="IsPermGroup"/>;
-##  in this case, the argument <A>form</A> is not supported.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  (in this case, the argument <A>form</A> is not supported)
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  If version at least 1.2.15 of the <Package>Forms</Package> package is
 ##  loaded and the arguments describe a matrix group over a finite field then

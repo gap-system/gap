@@ -121,6 +121,38 @@
 
 #############################################################################
 ##
+#F  MatrixGroupInRepresentation( <filt>, <R>, <G> )
+##
+##  Let <G> be a matrix group over the ring <R>, as returned by the
+##  functions for classical groups, and let <filt> be a representation of
+##  matrices such as `IsPlistMatrixRep', or `fail'.
+##
+##  If <filt> is `fail' then <G> is returned.
+##  Otherwise the function returns the group whose generators, identity, and
+##  invariant forms are matrices over <R> in <filt> with the same entries as
+##  those of <G>.
+##
+DeclareGlobalFunction( "MatrixGroupInRepresentation" );
+
+
+#############################################################################
+##
+#F  ClassicalGroupByConstructor( <cons>, <filt>, <arg1>, <arg2>, ... )
+##
+##  Return the group that is constructed by <cons>, such as
+##  `GeneralUnitaryGroupCons', from <filt> and the remaining arguments.
+##
+##  If <filt> implies `IsMatrixObj', such as `IsPlistMatrixRep', then a matrix
+##  group is constructed, and <filt> is passed on to <cons> as the value of
+##  the global option `ConstructingFilter'.
+##  The constructors for matrix groups return a group of matrices in the
+##  representation given by this option.
+##
+DeclareGlobalFunction( "ClassicalGroupByConstructor" );
+
+
+#############################################################################
+##
 #O  GeneralLinearGroupCons( <filter>, <d>, <R> )
 ##
 ##  <ManSection>
@@ -165,6 +197,10 @@ DeclareConstructor( "GeneralLinearGroupCons", [ IsGroup, IsPosInt, IsRing ] );
 ##  and the returned group is the general linear group as a matrix group in
 ##  its natural action (see also&nbsp;<Ref Prop="IsNaturalGL"/>,
 ##  <Ref Prop="IsNaturalGLnZ"/>).
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  and, for matrix groups over finite rings,
+##  filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  Currently supported rings <A>R</A> are finite fields,
 ##  the ring <Ref Var="Integers" Label="global variable"/>,
@@ -208,9 +244,11 @@ BindGlobal( "GeneralLinearGroup", function ( arg )
     fi;
   elif Length( arg ) = 3 and IsOperation( arg[1] ) then
     if IsRing( arg[3] ) then
-      return GeneralLinearGroupCons( arg[1], arg[2], arg[3] );
+      return ClassicalGroupByConstructor( GeneralLinearGroupCons,
+                 arg[1], arg[2], arg[3] );
     elif IsPrimePowerInt( arg[3] ) then
-      return GeneralLinearGroupCons( arg[1], arg[2], GF( arg[3] ) );
+      return ClassicalGroupByConstructor( GeneralLinearGroupCons,
+                 arg[1], arg[2], GF( arg[3] ) );
     fi;
   fi;
   Error( "usage: GeneralLinearGroup( [<filter>, ]<d>, <R> )" );
@@ -263,6 +301,10 @@ DeclareConstructor( "GeneralOrthogonalGroupCons",
 ##  <M>-1</M> for even <A>d</A>.
 ##  If <A>filt</A> is not given it defaults to <Ref Filt="IsMatrixGroup"/>,
 ##  and the returned group is the general orthogonal group itself.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  (in this case, the argument <A>form</A> is not supported)
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  If version at least 1.2.6 of the <Package>Forms</Package> package is
 ##  loaded then the desired quadratic form can be specified via <A>form</A>,
@@ -315,24 +357,29 @@ BindGlobal( "GeneralOrthogonalGroup", function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return GeneralOrthogonalGroupCons( filt, form );
+      return ClassicalGroupByConstructor( GeneralOrthogonalGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] )
                            and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
       # ( [<filt>, ]<d>, <q>, form ) or ( [<filt>, ]<d>, <R>, form )
-      return GeneralOrthogonalGroupCons( filt, 0, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( GeneralOrthogonalGroupCons, filt,
+                 0, arg[1], arg[2], form );
     elif Length( arg ) = 3 and IsInt( arg[1] ) and IsPosInt( arg[2] )
                            and ( IsPosInt( arg[3] ) or IsRing( arg[3] ) ) then
       # ( [<filt>, ]<e>, <d>, <q>, form ) or ( [<filt>, ]<e>, <d>, <R>, form )
-      return GeneralOrthogonalGroupCons( filt, arg[1], arg[2], arg[3], form );
+      return ClassicalGroupByConstructor( GeneralOrthogonalGroupCons, filt,
+                 arg[1], arg[2], arg[3], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] )
                          and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
     # ( [<filt>, ]<d>, <q> ) or ( [<filt>, ]<d>, <R> )
-    return GeneralOrthogonalGroupCons( filt, 0, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( GeneralOrthogonalGroupCons, filt,
+               0, arg[1], arg[2] );
   elif Length( arg ) = 3 and IsInt( arg[1] ) and IsPosInt( arg[2] )
                          and ( IsPosInt( arg[3] ) or IsRing( arg[3] ) ) then
     # ( [<filt>, ]<e>, <d>, <q> ) or ( [<filt>, ]<e>, <d>, <R> )
-    return GeneralOrthogonalGroupCons( filt, arg[1], arg[2], arg[3] );
+    return ClassicalGroupByConstructor( GeneralOrthogonalGroupCons, filt,
+               arg[1], arg[2], arg[3] );
   fi;
   Error( "usage: GeneralOrthogonalGroup( [<filt>, ][<e>, ]<d>, <q>[, <form>] )\n",
          "or GeneralOrthogonalGroup( [<filt>, ][<e>, ]<d>, <q>[, <form>] )\n",
@@ -380,6 +427,10 @@ DeclareConstructor( "GeneralUnitaryGroupCons",
 ##  <P/>
 ##  If <A>filt</A> is not given it defaults to <Ref Filt="IsMatrixGroup"/>,
 ##  and the returned group is the general unitary group itself.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  (in this case, the argument <A>form</A> is not supported)
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  If version at least 1.2.6 of the <Package>Forms</Package> package is
 ##  loaded then the desired sesquilinear form can be specified via
@@ -425,14 +476,17 @@ BindGlobal( "GeneralUnitaryGroup", function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return GeneralUnitaryGroupCons( filt, form );
+      return ClassicalGroupByConstructor( GeneralUnitaryGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] ) and IsPosInt( arg[2] ) then
       # ( [<filt>, ]<d>, <q>, <form> )
-      return GeneralUnitaryGroupCons( filt, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( GeneralUnitaryGroupCons, filt,
+                 arg[1], arg[2], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] ) and IsPosInt( arg[2] ) then
     # ( [<filt>, ]<d>, <q> )
-    return GeneralUnitaryGroupCons( filt, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( GeneralUnitaryGroupCons, filt,
+               arg[1], arg[2] );
   fi;
   Error( "usage: GeneralUnitaryGroup( [<filt>, ]<d>, <q>[, <form>] )\n",
          "or GeneralUnitaryGroup( [<filt>, ]<form> )" );
@@ -488,6 +542,10 @@ DeclareConstructor( "SpecialLinearGroupCons", [ IsGroup, IsInt, IsRing ] );
 ##  and the returned group is the special linear group as a matrix group in
 ##  its natural action (see also&nbsp;<Ref Prop="IsNaturalSL"/>,
 ##  <Ref Prop="IsNaturalSLnZ"/>).
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  and, for matrix groups over finite rings,
+##  filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  Currently supported rings <A>R</A> are finite fields,
 ##  the ring <Ref Var="Integers"/>,
@@ -515,9 +573,11 @@ BindGlobal( "SpecialLinearGroup", function ( arg )
     fi;
   elif Length( arg ) = 3 and IsOperation( arg[1] ) then
     if IsRing( arg[3] ) then
-      return SpecialLinearGroupCons( arg[1], arg[2], arg[3] );
+      return ClassicalGroupByConstructor( SpecialLinearGroupCons,
+                 arg[1], arg[2], arg[3] );
     elif IsPrimePowerInt( arg[3] ) then
-      return SpecialLinearGroupCons( arg[1], arg[2], GF( arg[3] ) );
+      return ClassicalGroupByConstructor( SpecialLinearGroupCons,
+                 arg[1], arg[2], GF( arg[3] ) );
     fi;
   fi;
   Error( "usage: SpecialLinearGroup( [<filter>, ]<d>, <R> )" );
@@ -575,6 +635,10 @@ DeclareConstructor( "SpecialOrthogonalGroupCons",
 ##  <P/>
 ##  If <A>filt</A> is not given it defaults to <Ref Filt="IsMatrixGroup"/>,
 ##  and the returned group is the special orthogonal group itself.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  (in this case, the argument <A>form</A> is not supported)
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  If version at least 1.2.6 of the <Package>Forms</Package> package is
 ##  loaded then the desired quadratic form can be specified via <A>form</A>,
@@ -616,24 +680,29 @@ BindGlobal( "SpecialOrthogonalGroup", function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return SpecialOrthogonalGroupCons( filt, form );
+      return ClassicalGroupByConstructor( SpecialOrthogonalGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] )
                            and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
       # ( [<filt>, ]<d>, <q>, form ) or ( [<filt>, ]<d>, <R>, form )
-      return SpecialOrthogonalGroupCons( filt, 0, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( SpecialOrthogonalGroupCons, filt,
+                 0, arg[1], arg[2], form );
     elif Length( arg ) = 3 and IsInt( arg[1] ) and IsPosInt( arg[2] )
                            and ( IsPosInt( arg[3] ) or IsRing( arg[3] ) ) then
       # ( [<filt>, ]<e>, <d>, <q>, form ) or ( [<filt>, ]<e>, <d>, <R>, form )
-      return SpecialOrthogonalGroupCons( filt, arg[1], arg[2], arg[3], form );
+      return ClassicalGroupByConstructor( SpecialOrthogonalGroupCons, filt,
+                 arg[1], arg[2], arg[3], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] )
                          and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
     # ( [<filt>, ]<d>, <q> ) or ( [<filt>, ]<d>, <R> )
-    return SpecialOrthogonalGroupCons( filt, 0, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( SpecialOrthogonalGroupCons, filt,
+               0, arg[1], arg[2] );
   elif Length( arg ) = 3 and IsInt( arg[1] ) and IsPosInt( arg[2] )
                          and ( IsPosInt( arg[3] ) or IsRing( arg[3] ) ) then
     # ( [<filt>, ]<e>, <d>, <q> ) or ( [<filt>, ]<e>, <d>, <R> )
-    return SpecialOrthogonalGroupCons( filt, arg[1], arg[2], arg[3] );
+    return ClassicalGroupByConstructor( SpecialOrthogonalGroupCons, filt,
+               arg[1], arg[2], arg[3] );
   fi;
   Error( "usage: SpecialOrthogonalGroup( [<filt>, ][<e>, ]<d>, <q>[, <form>] )\n",
          "or SpecialOrthogonalGroup( [<filt>, ]<form> )" );
@@ -681,6 +750,10 @@ DeclareConstructor( "SpecialUnitaryGroupCons",
 ##  <P/>
 ##  If <A>filt</A> is not given it defaults to <Ref Filt="IsMatrixGroup"/>,
 ##  and the returned group is the special unitary group itself.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  (in this case, the argument <A>form</A> is not supported)
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  If version at least 1.2.6 of the <Package>Forms</Package> package is
 ##  loaded then the desired sesquilinear form can be specified via
@@ -720,15 +793,18 @@ BindGlobal( "SpecialUnitaryGroup", function ( arg )
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return SpecialUnitaryGroupCons( filt, form );
+      return ClassicalGroupByConstructor( SpecialUnitaryGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] ) and IsPosInt( arg[2] ) then
       # ( [<filt>, ]<d>, <q>, form)
-      return SpecialUnitaryGroupCons( filt, arg[1], arg[2], form );
+      return ClassicalGroupByConstructor( SpecialUnitaryGroupCons, filt,
+                 arg[1], arg[2], form );
     fi;
 
   elif Length( arg ) = 2 and IsPosInt( arg[1] ) and IsPosInt( arg[2] ) then
     # ( [<filt>, ]<d>, <q> )
-    return SpecialUnitaryGroupCons( filt, arg[1], arg[2] );
+    return ClassicalGroupByConstructor( SpecialUnitaryGroupCons, filt,
+               arg[1], arg[2] );
   fi;
   Error( "usage: SpecialUnitaryGroup( [<filt>, ]<d>, <q>[, <form>] )\n",
          "or SpecialUnitaryGroup( [<filt>, ]<form> )" );
@@ -798,7 +874,8 @@ DeclareConstructor( "SymplecticGroupCons", [ IsGroup, IsPosInt, IsRing ] );
 ##  and the returned group is the symplectic group itself.
 ##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
 ##  (in this case, the argument <A>form</A> is not supported)
-##  and the entries of <Ref Var="ConstructingFiltersForMatrixGroupElements"/>.
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  At the moment finite fields or residue class rings
 ##  <C>Integers mod <A>q</A></C>, with <A>q</A> a prime power, are
@@ -842,35 +919,30 @@ BindGlobal( "DescribesInvariantBilinearForm",
            ( IsGroup( obj ) and HasInvariantBilinearForm( obj ) ) );
 
 BindGlobal( "SymplecticGroup", function ( arg )
-  local filt, rep, form;
+  local filt, form;
 
   if IsFilter( First( arg ) ) then
     filt:= Remove( arg, 1 );
   else
     filt:= IsMatrixGroup;
   fi;
-  if filt in ConstructingFiltersForMatrixGroupElements then
-    rep:= filt;
-    filt:= IsMatrixGroup;
-  else
-    rep:= ValueOption( "ConstructingFilter" );
-  fi;
   if DescribesInvariantBilinearForm( Last( arg ) ) then
     form:= Remove( arg );
     if Length( arg ) = 0 then
       # ( [<filt>, ]<form> )
-      return SymplecticGroupCons( filt, form : ConstructingFilter:= rep );
+      return ClassicalGroupByConstructor( SymplecticGroupCons, filt,
+                 form );
     elif Length( arg ) = 2 and IsPosInt( arg[1] )
                            and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
       # ( [<filt>, ]<d>, <q>, <form> ) or ( [<filt>, ]<d>, <R>, <form> )
-      return SymplecticGroupCons( filt, arg[1], arg[2], form
-                                  : ConstructingFilter:= rep );
+      return ClassicalGroupByConstructor( SymplecticGroupCons, filt,
+                 arg[1], arg[2], form );
     fi;
   elif Length( arg ) = 2 and IsPosInt( arg[1] )
                          and ( IsPosInt( arg[2] ) or IsRing( arg[2] ) ) then
     # ( [<filt>, ]<d>, <q> ) or ( [<filt>, ]<d>, <R> )
-    return SymplecticGroupCons( filt, arg[1], arg[2]
-                                : ConstructingFilter:= rep );
+    return ClassicalGroupByConstructor( SymplecticGroupCons, filt,
+               arg[1], arg[2] );
   fi;
   Error( "usage: SymplecticGroup( [<filt>, ]<d>, <q>[, <form>] )\n",
          "or SymplecticGroup( [<filt>, ]<d>, <R>[, <form>] )\n",
@@ -930,6 +1002,10 @@ DeclareConstructor( "OmegaCons", [ IsGroup, IsInt, IsPosInt, IsPosInt ] );
 ##  If <A>filt</A> is not given it defaults to <Ref Filt="IsMatrixGroup"/>,
 ##  and the returned group is the group
 ##  <M>\Omega</M>( <A>e</A>, <A>d</A>, <A>q</A> ) itself.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  (in this case, the argument <A>form</A> is not supported)
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  <P/>
 ##  If version at least 1.2.6 of the <Package>Forms</Package> package is
 ##  loaded then the desired quadratic form can be specified via <A>form</A>,
@@ -1013,6 +1089,9 @@ DeclareConstructor( "GeneralSemilinearGroupCons",
 ##  and the returned group consists of matrices of dimension
 ##  <A>d</A> <M>f</M> over the field with <M>p</M> elements,
 ##  where <A>q</A> <M>= p^f</M>, for a prime integer <M>p</M>.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1021,7 +1100,8 @@ BindGlobal( "GeneralSemilinearGroup", function( arg )
   if Length( arg ) = 2 then
     return GeneralSemilinearGroupCons( IsMatrixGroup, arg[1], arg[2] );
   elif Length( arg ) = 3 and IsOperation( arg[1] ) then
-    return GeneralSemilinearGroupCons( arg[1], arg[2], arg[3] );
+    return ClassicalGroupByConstructor( GeneralSemilinearGroupCons,
+               arg[1], arg[2], arg[3] );
   fi;
   Error( "usage: GeneralSemilinearGroup( [<filter>, ]<d>, <q> )" );
 end );
@@ -1066,6 +1146,9 @@ DeclareConstructor( "SpecialSemilinearGroupCons",
 ##  and the returned group consists of matrices of dimension
 ##  <A>d</A> <M>f</M> over the field with <M>p</M> elements,
 ##  where <A>q</A> <M>= p^f</M>, for a prime integer <M>p</M>.
+##  Other supported values for <A>filt</A> are <Ref Filt="IsPermGroup"/>
+##  and filters for matrix objects such as <Ref Filt="IsPlistMatrixRep"/>,
+##  see Section <Ref Sect="Groups Consisting of Matrix Objects"/>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
@@ -1074,7 +1157,8 @@ BindGlobal( "SpecialSemilinearGroup", function( arg )
   if Length( arg ) = 2 then
     return SpecialSemilinearGroupCons( IsMatrixGroup, arg[1], arg[2] );
   elif Length( arg ) = 3 and IsOperation( arg[1] ) then
-    return SpecialSemilinearGroupCons( arg[1], arg[2], arg[3] );
+    return ClassicalGroupByConstructor( SpecialSemilinearGroupCons,
+               arg[1], arg[2], arg[3] );
   fi;
   Error( "usage: SpecialSemilinearGroup( [<filter>, ]<d>, <q> )" );
 end );
@@ -1111,7 +1195,8 @@ local pnam,cons,opr;
       [ IsPermGroup, IsPosInt,IsPosInt ],
   function(fil,n,q)
   local g,f,p;
-    g:=opr(IsMatrixGroup,n,q);
+    # The action on lines does not depend on the representation of matrices.
+    g:=opr(IsMatrixGroup,n,q : ConstructingFilter:=fail);
     f:=GF(q^extdeg);
     p:=ProjectiveActionOnFullSpace(g,f,n);
     if szf<>fail then
@@ -1318,7 +1403,8 @@ BindGlobal("DECLARE_PROJECTIVE_ORTHOGONAL_GROUPS_OPERATION",
     function( filter, e, n, q )
     local g, p;
 
-    g:= opr( IsMatrixGroup, e, n, q );
+    # The action on lines does not depend on the representation of matrices.
+    g:= opr( IsMatrixGroup, e, n, q : ConstructingFilter:= fail );
     p:= ProjectiveActionOnFullSpace( g, GF( q ), n );
     if szf <> fail then
       SetSize( p, szf( e, n, q, g ) );
@@ -1469,7 +1555,8 @@ BindGlobal( "DECLARE_PROJECTIVE_SEMILINEAR_GROUPS_OPERATION",
       function( filt, n, q )
       local lin, facts, d, p, F, points, gens, indices, g;
 
-      lin:= lineargroup( IsMatrixGroup, n, q );
+      # The action on lines does not depend on the representation of matrices.
+      lin:= lineargroup( IsMatrixGroup, n, q : ConstructingFilter:= fail );
       facts:= Factors( Integers, q );
       d:= Length( facts );
       p:= facts[1];

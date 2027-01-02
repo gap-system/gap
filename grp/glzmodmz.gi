@@ -68,7 +68,7 @@ InstallMethod( SpecialLinearGroupCons,
     SetDimensionOfMatrixGroup(G,d);
     SetIsFinite(G,true);
     SetSize(G,SizeOfGLdZmodmZ(d,m)/Phi(m));
-    return G;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), R, G );
   end );
 
 #############################################################################
@@ -102,7 +102,7 @@ InstallMethod( GeneralLinearGroupCons,
     SetDimensionOfMatrixGroup(G,d);
     SetIsFinite(G,true);
     SetSize(G,SizeOfGLdZmodmZ(d,m));
-    return G;
+    return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), R, G );
   end );
 
 BindGlobal("OrderMatrixIntegerResidue",function(p,a,M)
@@ -200,9 +200,9 @@ local oper,n,R,o,nrit,
   zero:=Zero(field);
   one:=One(field);
   if Length(arg)=3 then
-    g:=oper(n,p);
+    g:=oper(n,p : ConstructingFilter:=fail);
   else
-    g:=oper(arg[2],n,p);
+    g:=oper(arg[2],n,p : ConstructingFilter:=fail);
   fi;
 
   # get the form and get the correct -1's
@@ -451,7 +451,7 @@ function ( filter, n, R )
 local g;
   g:=ConstructFormPreservingGroup(SP,n,R);
   SetName(g,Concatenation("Sp(",String(n),",Z/",String(Size(R)),"Z)"));
-  return g;
+  return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), R, g );
 end);
 
 #############################################################################
@@ -472,7 +472,7 @@ local g;
     SetName(g,Concatenation("GO(",String(sign),",",String(n),
       ",Z/",String(Size(R)),"Z)"));
   fi;
-  return g;
+  return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), R, g );
 end);
 
 #############################################################################
@@ -495,5 +495,5 @@ local g;
     SetName(g,Concatenation("SO(",String(sign),",",String(n),
       ",Z/",String(Size(R)),"Z)"));
   fi;
-  return g;
+  return MatrixGroupInRepresentation( ValueOption( "ConstructingFilter" ), R, g );
 end);

@@ -35,6 +35,22 @@ InstallMethod( IsIntegerMatrixGroup, [ IsCyclotomicMatrixGroup ],
 
 #############################################################################
 ##
+#F  CheckNoMatrixObjectsOverIntegers()
+##
+##  A requested representation is rejected for groups over the integers,
+##  because some basic operations do not support matrix objects:
+##  `in' and `FieldOfMatrixGroup' run into errors, and for subgroups
+##  `IsRationalMatrixGroup' returns `false'.
+##
+BindGlobal( "CheckNoMatrixObjectsOverIntegers", function()
+    if not ValueOption( "ConstructingFilter" ) in [ fail, IsPlistRep ] then
+      Error( "matrix objects are not supported in GL(n,Integers) and ",
+             "SL(n,Integers)" );
+    fi;
+end );
+
+#############################################################################
+##
 #M  GeneralLinearGroupCons(IsMatrixGroup,n,Integers)
 ##
 InstallMethod( GeneralLinearGroupCons,
@@ -42,6 +58,7 @@ InstallMethod( GeneralLinearGroupCons,
     [ IsMatrixGroup, IsPosInt, IsIntegers ],
 function(fil,n,ints)
 local gens,mat,G;
+  CheckNoMatrixObjectsOverIntegers();
   # permutations
   gens:=List(GeneratorsOfGroup(SymmetricGroup(n)),i->PermutationMat(i,n));
   # sign swapper
@@ -77,6 +94,7 @@ InstallMethod(SpecialLinearGroupCons,"some generators for SL_n(Z)",
   [IsMatrixGroup,IsPosInt,IsIntegers],
 function(fil,n,ints)
 local gens,mat,G;
+  CheckNoMatrixObjectsOverIntegers();
   # permutations
   gens:=List(GeneratorsOfGroup(AlternatingGroup(n)),i->PermutationMat(i,n));
   if n>1 then

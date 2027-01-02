@@ -96,5 +96,3 @@ DeclareRepresentation( "IsZmodnZMatrixRep",
     and IsNoImmediateMethodsObject
     and HasNumberRows and HasNumberColumns
     and HasBaseDomain and HasOneOfBaseDomain and HasZeroOfBaseDomain );
-
-Add( ConstructingFiltersForMatrixGroupElements, IsZmodnZMatrixRep );

@@ -253,6 +253,20 @@ DeclareObsoleteSynonym( "RadicalGroup", "SolvableRadical" );
 
 #############################################################################
 ##
+#V  ConstructingFiltersForMatrixGroupElements
+##
+##  Documented in GAP 4.16 and 4.17, moved to obsolete in December 2026.
+##
+##  The functions that construct classical groups now accept any filter that
+##  implies 'IsMatrixObj', so it has no effect to add filters to this list.
+##
+BindGlobal( "ConstructingFiltersForMatrixGroupElements",
+    [ IsGF2MatrixRep, Is8BitMatrixRep, IsPlistMatrixRep, IsGenericMatrixRep,
+      IsZmodnZMatrixRep ] );
+
+
+#############################################################################
+##
 #A  RowLength( <matobj> )
 ##
 ##  Moved to obsolete in April 2026.

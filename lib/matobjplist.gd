@@ -119,8 +119,6 @@ DeclareRepresentation( "IsPlistMatrixRep",
     and HasNumberRows and HasNumberColumns
     and HasBaseDomain and HasOneOfBaseDomain and HasZeroOfBaseDomain );
 
-Add( ConstructingFiltersForMatrixGroupElements, IsPlistMatrixRep );
-
 # Some constants for matrix access:
 BindConstant( "BDPOS", 1 );
 BindConstant( "EMPOS", 2 );
