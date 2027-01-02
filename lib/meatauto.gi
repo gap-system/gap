@@ -70,116 +70,24 @@ local f, d1, d2, e, z, g1, g2, r, b, n, a, gp, i, j, k;
 end);
 
 
-BindGlobal("SMTX_AddEqns", function(eqns, newmat)
-local newrow;
-
-  Info(InfoMtxHom,6,"addEqns: entering (n = ", eqns.dim, ", rank = ", NrBasisVectors(eqns.mb), ")" );
-
-  # reduce each row of newmat against the semi-echelonised current matrix;
-  # if we find any new pivots, insert them
-  for newrow in newmat do
-    CloseMutableBasis(eqns.mb, newrow);
-  od;
-end);
-
-BindGlobal("SMTX_NewEqns",function (dim, field)
-local zero;
-  # must be a row vector like the equations, which ZeroVector(field, dim)
-  # is not for fields with more than 256 elements
-  zero := ImmutableVector(field, ListWithIdenticalEntries(dim, Zero(field)));
-  return rec(
-    dim := dim,         # number of variables
-    field := field,     # field over which the equation hold
-    mb := MutableBasis(field, [], zero),
-  );
-end);
-
-BindGlobal("SMTX_KillAbovePivotsEqns",function (eqns)
-# Eliminate entries above pivots. Note that the pivot entries are
-# all 1 courtesy of SMTX_AddEqns.
-
-local m, i, c, j, factor;
-
-  Info(InfoMtxHom,6,"killAbovePivotsEqns: entering" );
-
-  m := Length(eqns.mat);
-  for i in [1..m] do
-    c := eqns.pivots[i];
-    Assert(0, IsOne(eqns.mat[i,c]));
-    for j in [1..i-1] do
-      factor := eqns.mat[j,c];
-      if not IsZero(factor) then
-        Info(InfoMtxHom,6,"solveEqns: kill mat[",j,",",c,"]");
-        AddVector(eqns.mat[j], eqns.mat[i], -factor);
-      fi;
-    od;
-  od;
-  Info(InfoMtxHom,6,"killAbovePivotsEqns: leaving" );
-end);
-
-BindGlobal("SMTX_NullspaceEqns",function(e)
-
-# Take the matrix stored in equation record <e> and compute a basis
-# for its nullspace, ie  x  such that  mat * x = 0.  Note that the
-# vector is on the other side of the matrix from GAP's NullspaceMat.
-# This means we get to skip the Transposing that occurs at the top
-# of that function (a bonus!).
-#
-# This function is a modified version NullspaceMat in matrix.g
-
-local mat, n, one, zerovec, i, k, nullspace, row;
-
-  # HACK: convert MutableBasis into the "old" format expected by this code
-  if IsBound( e.mb!.basisVectors ) then
-    e.mat:= ShallowCopy( e.mb!.basisVectors );
-  else
-    e.mat:= List( BasisVectors( e.mb ), ShallowCopy );
-  fi;
-  e.pivots := List(e.mat, PositionNonZero);
-  SortParallel(e.pivots, e.mat);
-
-  SMTX_KillAbovePivotsEqns(e);
-  mat := e.mat;
-
-  n := e.dim;
-  one  := One(e.field);
-
-  # insert zero rows to bring the leading term of each row on the diagonal
-  if mat = [] then
-    if n=0 then return [];fi;
-    mat := ZeroMatrix(e.field, n, n);
-  else
-    zerovec := MakeImmutable(ZeroVector(n, mat));
-    i := 1;
-    while i <= NrRows(mat) do
-      if i < n and IsZero(mat[i,i]) then
-        Add(mat, zerovec, i);
-      fi;
-      i := i+1;
-    od;
-    for i  in [ NrRows(mat)+1 .. n ]  do
-      Add(mat, zerovec);
-    od;
-    ConvertToMatrixRep(mat, e.field);
-  fi;
-
-  # The following comment from NullspaceMat:
-  # 'mat' now  looks  like  [ [1,2,0,2], [0,0,0,0], [0,0,1,3], [0,0,0,0] ],
-  # and the solutions can be read in those columns with a 0 on the diagonal
-  # by replacing this 0 by a -1, in  this  example  [2,-1,0,0], [2,0,3,-1].
-  nullspace := [];
-  for k in [1..n] do
-    if IsZero(mat[k,k])  then
-      row := ZeroVector(n, mat);
-      for i  in [1..k-1]  do row[i] := -mat[i,k];  od;
-      row[k] := one;
-      Add( nullspace, row );
+# <base> is a list of vectors over the field <F> in semi-echelon form with
+# pivot positions <piv>: <base>[i] has the entry 1 at <piv>[i], and the
+# later vectors have 0 there. Subtracts from the mutable vector <v>, in
+# place, the combination of <base> that makes its entries at <piv> zero,
+# and returns the coefficients of that combination.
+BindGlobal("SMTX_SiftVector", function(base, piv, v, F)
+local coeffs, z, i;
+  coeffs:=ListWithIdenticalEntries(Length(base), Zero(F));
+  for i in [1..Length(base)] do
+    z:=v[piv[i]];
+    if not IsZero(z) then
+      AddVector(v, base[i], -z);
+      coeffs[i]:=z;
     fi;
   od;
-
-  return nullspace;
+  ConvertToVectorRep(coeffs, F);
+  return coeffs;
 end);
-
 
 BindGlobal("EchResidueCoeffs",function (base, ech, v,mode)
 local n, coeffs, x, zero, z, i;
@@ -497,6 +405,31 @@ local n, m, zero, ech, k, i, j, l, entry;
   return [List(gens,i->ImmutableMatrix(F,i)), ech];
 end);
 
+# <cand> is a list of candidate homomorphisms into W, each a list of r
+# vectors in W: its images of the same r basis vectors. <rel> is a list of
+# coefficient vectors, each of length Length(<cand>). For each a in <rel>,
+# this returns the candidate whose l-th image is
+#   Sum([1 .. Length(<cand>)], j -> a[j] * <cand>[j][l]).
+# The vectors in <rel> come from SemiEchelonMatTransformation and have few
+# nonzero entries, so only those terms are added.
+BindGlobal("SMTX_CombineCandidates", function(cand, rel, F)
+local res, z, img, pos, l;
+
+  res:=[];
+  for z in rel do
+    img:=List(cand[1], ZeroMutable);
+    pos:=PositionNonZero(z);
+    while pos <= Length(z) do
+      for l in [1..Length(img)] do
+        AddVector(img[l], cand[pos][l], z[pos]);
+      od;
+      pos:=PositionNonZero(z, pos);
+    od;
+    Add(res, img);
+  od;
+  return res;
+end);
+
 # The SpinHom routine in this file was written during August 1996. The
 # basic idea comes from a discussion I had with Charles Leedham-Green early
 # in 1995. He gave me a rough sketch of the algorithm that he and John
@@ -516,10 +449,8 @@ end);
 # The code is heavily commented, and I appreciate suggestions on how to
 # improve it (particularly bits of code).
 BindGlobal("SpinHom",function (V, W)
-local nv, nw, F, zero, minusone, zeroW, gV, gW, k, U, echu, r, homs, s, work, ans, v0,
-      M, x, pos, z, echm, t, v, echv, a, u, e, start, oldlen, ag, m, uu, ret,
-      c, s1, X, mat, uuc, uic, newhoms, hom, Uhom, imv0, imv0c, image, i, j, l,
-      nullspace, nullspace_row;
+local nv, nw, F, zero, zeroW, gV, gW, k, U, echu, homs, work, ans, v0, M, r,
+      x, pos, z, cand, img, hom, m, i, j, l, y, coeffs, e;
 
 # Compute Hom(V,W) for G-modules <V> and <W>. The algorithm starts with
 # the trivial submodule <U> of <V> for which Hom(U,W) is trivial.  It
@@ -528,6 +459,24 @@ local nv, nw, F, zero, minusone, zeroW, gV, gW, k, U, echu, r, homs, s, work, an
 # is iterated, ending when <U'> = <V>. The element <v0> is chosen in a
 # nullspace of a group algebra element in order to restrict its possible
 # images in <W>.
+#
+# A hom on U' is determined by its restriction to U and its value at v0,
+# which lies in the subspace <M> of W that comes with <v0>. So the homs on
+# U' are linear combinations of these candidates: the elements of a basis
+# of Hom(U,W), each extended by v0 -> 0, and the maps that vanish on U and
+# send v0 to an element of a basis of <M>. Each candidate is stored as the
+# list of its images of the basis vectors of U' found so far.
+#
+# The basis of U' grows by multiplying a basis vector u by a generator g
+# and reducing u*g by the basis so far. If the remainder is nonzero, it is
+# the next basis vector; its image under a candidate phi is phi(u)*g minus
+# the images of the subtracted multiples of basis vectors. If the
+# remainder is zero, u*g is a combination of basis vectors, and a hom must
+# send it to the same combination of their images. Usually all candidates
+# do, which costs two vector-matrix products per candidate to check;
+# otherwise we replace the candidates by a basis of their linear
+# combinations that do. Once U' is closed under the generators, the
+# candidates form a basis of Hom(U',W).
 
   nv:=V.dimension;
   nw:=W.dimension;
@@ -535,267 +484,103 @@ local nv, nw, F, zero, minusone, zeroW, gV, gW, k, U, echu, r, homs, s, work, an
   TestModulesFitTogether(V,W);
   F:=V.field;
   zero:=Zero(F);
-  minusone:=-One(F);
-
-  zeroW:=ListWithIdenticalEntries(nw,zero);
-  zeroW:=ImmutableVector(F,zeroW);
+  zeroW:=ImmutableVector(F, ListWithIdenticalEntries(nw, zero));
 
   # group generating sets acting on each module
   gV:=V.generators;
   gW:=W.generators;
-
-  # <k> is the number of generators of the acting group
   k:=Length(gV);
 
-  # <U> is the semi-ech basis for the currently known submodule, of
-  # dimension <r>
+  # <U> is a semi-echelonised basis of the submodule found so far, with
+  # pivots <echu>. Each element of <homs> is the list of images of <U>
+  # under an element of a basis of Hom(U,W).
   U:=[];
   echu:=[];
-  r:=0;
-
-  # <homs> contains a basis for Hom(U,W), of dimension <s>
   homs:=[];
-  s:=0;
 
-  # define a record which stores information about the modules <V>, <W>
-  # and <U> for passing into a routine that selects a new vector <v0>
-  # for spinning up to a larger submodule U'.
+  # SpinHomFindVector sees <U> grow, as we change these lists in place
   work:=rec(V:=V, W:=W, U:=U, echu:=echu);
 
   repeat
-
-    # we loop until <U> is the whole of <V>
-
     ans:=SpinHomFindVector(work);
     v0:=ans[1];
     M:=ans[2];
-    ConvertToMatrixRep(M, F);
+    r:=Length(U);
 
-    # find residue of <v0> modulo current submodule <U>
-    x:=EchResidueCoeffs(U, echu, v0,2);
-
-    # normalise <x> (ie get a 1 in leading position)
+    # the first new basis vector is v0 minus its projection onto U, normed
+    x:=ShallowCopy(v0);
+    coeffs:=SMTX_SiftVector(U, echu, x, F);
     pos:=PositionNonZero(x);
-    z:=x[pos];
-    x:=x / z;
-    v0:=v0 / z;
+    z:=Inverse(x[pos]);
+    MultVector(x, z);
 
-    # we know that <v0> has to map into the subspace <M> of <W>.
-    echm:=List(M, PositionNonZero);
-    t:=Length(M);
-
-    # now we start building extension of semi-echelonised basis for
-    # the submodule U' generated by <U> and <v0>
-    #
-    # new elements of semi-ech basis will be stored in <v>, with
-    # echelon weights stored in <echv>
-
-    v:=[ x ];
-    echv:=[ pos ];
-
-    # we need to keep track of how each new element of the semi-ech
-    # basis was obtained from <v0> --- new basis element <v[i]> will
-    # satisfy:
-    #
-    #     v[i]  =  v0*a[i] + u[i]
-    #
-    # where <a[i]> is an element of the group algebra FG, and <u[i]> is
-    # the element of <U> that was subtracted during semi-ech reduction
-
-    a:=[ M ];
-    u:=[ x - v0 ];
-
-    # we will accumulate the homogeneous linear system in <e>
-    #
-    # the first <s> variables are the coefficients of basis elements of
-    # Hom(U,W), which describes how a hom of U' acts on submodule <U>
-    #
-    # the other <t> variables are the coefficients of basis elements of
-    # <M>, which describes the image of <v0> under a hom
-    #
-    e:=SMTX_NewEqns(s + t, F);
-
-    # we will close the submodule by spinning <v0> --- the variable
-    # <start> will trim off the elements of <v> that we have already
-    # used
-    start:=1;
-
-    repeat
-
-      # take an element <v[i]> of <v> and a group generator <g[j]>
-      # and check whether <v[i]^g[j]> is a new basis element.
-      #
-      # if it is, add it to the basis, with its definition.
-      #
-      # if it isn't, we get an equation which an element of Hom(U',W)
-      # must satisfy
-
-      oldlen:=Length(v);
-
-      for i in [start..oldlen] do     ### loop on vectors in <v>
-        for j in [1..k] do          ### loop on generators of G
-
-          if Length(a[i])=0 then
-            #T: special treatment 0-dimensional
-            ag:=[];
-          else
-            ag:=a[i] * gW[j];
-          fi;
-
-          # create new element <x>, with its definition as the
-          # difference between <v0^m> and <uu> in <U>.
-          x:=v[i] * gV[j];
-          m:=MutableCopyMatrix(ag);
-          ConvertToMatrixRep(m, F);
-          uu:=u[i] * gV[j];
-
-          ret:=EchResidueCoeffs(U, echu, x,3);
-          x:=ret.residue;
-          AddVector(uu, ret.projection, minusone);
-          # reduce modulo the new semi-ech basis elements in <v>,
-          # storing the coefficients in <c>
-          #
-          c:=ListWithIdenticalEntries(Length(v),zero);
-          for l in [1..Length(v)] do
-            z:=x[echv[l]];
-            if z <> zero then
-              AddVector(x, v[l], -z);
-              if Length(m) > 0 then
-                  AddMatrix(m, a[l], -z);
-              fi;
-              c[l]:=c[l] + z;
-              AddVector(uu, u[l], -z);
-            fi;
-          od;
-          c:=ImmutableVector(F,c);
-
-          # Note: at this point, <x> has been reduced modulo the
-          # semi-ech basis <U> union <v>, and that
-          #
-          #     x = v0 * a[i] + uu
-
-          pos:=PositionNonZero(x);
-          if pos <= Length(x) then
-
-            # new semi-ech basis element <x>
-
-            z:=x[pos];
-            Add(v, x/z);
-            Add(echv, pos);
-            Add(a, m/z);
-            Add(u, uu/z);
-
-          else
-
-            # we get some equations !
-
-            s1:=Sum([1..Length(v)], y -> c[y] * v[y]);
-            uu:=v[i] * gV[j] - s1;
-
-            X:=NullMat(t, nw, F);
-            ConvertToMatrixRep(X, F);
-            for l in [1..Length(v)] do
-              if c[l] <> zero then
-                if Length(X) > 0 then
-                  AddMatrix(X, a[l], c[l]);
-                fi;
-                AddVector(uu, u[l], c[l]);
-              fi;
-            od;
-
-            if Length(X) > 0 then
-              AddMatrix(X, ag, minusone);
-            fi;
-
-            mat:=[];
-            uuc:=EchResidueCoeffs(U, echu, uu,1);
-            uic:=EchResidueCoeffs(U, echu, u[i],1);
-            for l in [1..s] do
-              Add(mat, uuc * homs[l] - uic * homs[l] * gW[j]);
-            od;
-            Append(mat, X);
-            ConvertToMatrixRep(mat);
-            SMTX_AddEqns(e, TransposedMat(mat));
-          fi;
-        od;
-      od;
-
-      start:=oldlen+1;
-
-      # exit when no new elements were added --- i.e. the subspace
-      # is closed under action of G and is therefore a submodule
-
-    until oldlen = Length(v);
-
-    # we have the system of equations, so find its solution space
-    nullspace:=SMTX_NullspaceEqns(e);
-
-    # Now build the homomorphisms
-
-    newhoms:=[];
-    for nullspace_row in nullspace do
-
-      # Each row of nullspace is of the form:
-      #
-      #     [ b_1, b_2, ..., b_s, c_1, c_2, ..., c_t ]
-      #
-      # where the action of this hom on <U> is as \Sum{b_l homs[l]}
-      # and the hom sends <v0> to Sum{c_l M[l]}
-
-      hom:=[];
-      if r > 0 then
-        Uhom:=NullMat(r, nw, F);
-        ConvertToMatrixRep(Uhom, F);
-        for l in [1..s] do
-          if nullspace_row[l] <> zero then
-            AddMatrix(Uhom, homs[l], nullspace_row[l]);
-          fi;
-        od;
-        for l in [1..r] do
-          Add(hom, Uhom[l]);
-        od;
-      fi;
-
-      imv0:=ZeroMutable(zeroW);
-      for l in [1..t] do
-        if nullspace_row[s+l] <> zero then
-          AddVector(imv0, M[l], nullspace_row[s+l]);
-        fi;
-      od;
-      imv0c:=EchResidueCoeffs(M, echm, imv0,1);
-      for l in [1..Length(v)] do
-        if Length(imv0c)=0 then image:= ZeroMutable( Uhom[1] );
-        else image:=imv0c * a[l];fi;
-        if r > 0 then
-          AddVector(image, EchResidueCoeffs(U, echu, u[l],1) * Uhom);
-        fi;
-        Add(hom, image);
-      od;
-      hom:=ImmutableMatrix(F,hom);
-      Assert(1,not IsZero( hom ));
-      Add(newhoms, hom);
+    cand:=[];
+    for hom in homs do
+      img:=ShallowCopy(hom);
+      Add(img, -z * (coeffs * hom));
+      Add(cand, img);
+    od;
+    for m in M do
+      img:=ListWithIdenticalEntries(r, zeroW);
+      Add(img, z * m);
+      ConvertToMatrixRep(img, F);
+      Add(cand, img);
     od;
 
-    # now update <U> to be the now larger submodule
+    Add(U, x);
+    Add(echu, pos);
 
-    Append(U,v);
-    Append(echu, echv);
-    homs:=newhoms;
-    r:=Length(U);
-    s:=Length(homs);
+    # close U + <x> under the generators
+    i:=r + 1;
+    while i <= Length(U) do
+      for j in [1..k] do
+        y:=ShallowCopy(U[i] * gV[j]);
+        coeffs:=SMTX_SiftVector(U, echu, y, F);
 
-    Info(InfoMtxHom,1,"U is now dimension ", r, " and dim(Hom(U,W)) = ", s);
+        # phi(u)*g minus the images of the subtracted multiples of basis
+        # vectors, for each candidate phi
+        if Length(cand) > 0 then
+          e:=List(cand, img -> img[i] * gW[j] - coeffs * img);
+        fi;
 
-  until r = nv; # i.e. <U> = <V>
+        pos:=PositionNonZero(y);
+        if pos <= nv then
+          # new basis vector
+          z:=Inverse(y[pos]);
+          MultVector(y, z);
+          Add(U, y);
+          Add(echu, pos);
+          for l in [1..Length(cand)] do
+            Add(cand[l], z * e[l]);
+          od;
+        elif Length(cand) > 0 and not ForAll(e, IsZero) then
+          # some candidates are not homs: keep the linear combinations of
+          # candidates for which e vanishes
+          ConvertToMatrixRep(e, F);
+          e:=SemiEchelonMatTransformation(e).relations;
+          if Length(e) = 0 then
+            cand:=[];
+          else
+            cand:=SMTX_CombineCandidates(cand, e, F);
+          fi;
+        fi;
+      od;
+      i:=i + 1;
+    od;
+
+    homs:=cand;
+    Info(InfoMtxHom,1,"U is now dimension ", Length(U),
+         " and dim(Hom(U,W)) = ", Length(homs));
+
+  until Length(U) = nv;
 
   if Length(homs)=0 then
     return homs;
   fi;
 
-  # We must change basis on <V> from <U> to the usual one before returning
-
-  U:=ImmutableMatrix(F,U);
-  return U^-1 * homs;
+  # change basis on <V> from <U> to the usual one
+  U:=ImmutableMatrix(F,U)^-1;
+  return List(homs, hom -> U * ImmutableMatrix(F,hom));
 
 end);
 
