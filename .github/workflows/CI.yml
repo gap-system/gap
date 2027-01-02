@@ -429,11 +429,13 @@ jobs:
             make
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-gmp
+            mingw-w64-x86_64-pkgconf
             mingw-w64-x86_64-readline
             mingw-w64-x86_64-zlib
 
+      # the default prefix is /mingw64, the MSYS2 toolchain itself
       - name: Configure
-        run: ./autogen.sh && ./configure
+        run: ./autogen.sh && ./configure --prefix=/tmp/gapinst
 
       - name: Build GAP
         run: make -j4 V=1
@@ -447,7 +449,7 @@ jobs:
         run: rm tst/testinstall/read.tst
 
       - name: Run tests
-        run: NO_COVERAGE=1 dev/ci.sh testinstall testmockpkg
+        run: NO_COVERAGE=1 NO_MANUALS=1 dev/ci.sh testinstall testmockpkg testmakeinstall
 
   openbsd:
     runs-on: ubuntu-latest

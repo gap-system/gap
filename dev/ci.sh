@@ -270,21 +270,28 @@ GAPInput
 
   testmakeinstall)
     # get the install prefix from the GAP build system
-    eval $($MAKE print-prefix)
+    eval $($MAKE print-prefix print-EXEEXT)
     GAPPREFIX=$prefix
 
     # verify $GAPPREFIX does not yet exist
     test ! -d $GAPPREFIX
 
-    # perform he installation
-    $MAKE install
+    # without a manual, as in the native Windows job, skip installing it
+    if [[ -n "$NO_MANUALS" ]] ; then
+      INSTALL_TARGETS="install-bin install-gaproot install-sysinfo install-headers install-libgap"
+    else
+      INSTALL_TARGETS=install
+    fi
+
+    # perform the installation
+    $MAKE $INSTALL_TARGETS
 
     # verify $GAPPREFIX now exists
     test -d $GAPPREFIX
 
     # verify `make install DESTDIR=...` produces identical content, just
     # in a different directory
-    $MAKE install DESTDIR=/tmp/DESTDIR
+    $MAKE $INSTALL_TARGETS DESTDIR=/tmp/DESTDIR
     diff -ru /tmp/DESTDIR/$GAPPREFIX $GAPPREFIX
 
     # change directory to prevent the installed GAP from accidentally picking
@@ -293,22 +300,23 @@ GAPInput
     cd /
 
     # test for the presence of bunch of important files
-    test -f $GAPPREFIX/bin/gap
+    test -f $GAPPREFIX/bin/gap$EXEEXT
     test -f $GAPPREFIX/bin/gac
     test -f $GAPPREFIX/include/gap/gap_all.h
     test -f $GAPPREFIX/include/gap/version.h
     test -f $GAPPREFIX/lib/gap/sysinfo.gap
     test -f $GAPPREFIX/lib/pkgconfig/libgap.pc
-    test -f $GAPPREFIX/share/gap/doc/ref/chap0_mj.html
+    [[ -n "$NO_MANUALS" ]] || test -f $GAPPREFIX/share/gap/doc/ref/chap0_mj.html
     test -f $GAPPREFIX/share/gap/grp/basic.gd
     test -f $GAPPREFIX/share/gap/hpcgap/lib/hpc/tasks.g
     test -f $GAPPREFIX/share/gap/lib/init.g
 
     # verify that there are no references to the build, source or home
     # directories after stripping gap and libgap
-    strip $GAPPREFIX/bin/gap > /dev/null
+    strip $GAPPREFIX/bin/gap$EXEEXT > /dev/null
     strip $GAPPREFIX/lib/libgap.so > /dev/null 2>&1 || :      # for Linux
     strip -S $GAPPREFIX/lib/libgap.dylib > /dev/null 2>&1 || :   # for macOS
+    strip $GAPPREFIX/bin/libgap.dll > /dev/null 2>&1 || :     # for Windows
     fgrep -r $BUILDDIR $GAPPREFIX && exit 1
     fgrep -r $SRCDIR $GAPPREFIX && exit 1
     fgrep -r $HOME $GAPPREFIX && exit 1

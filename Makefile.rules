@@ -334,8 +334,9 @@ ifneq (,$(findstring cygwin,$(host_os)))
 else ifneq (,$(findstring mingw,$(host_os)))
   GAC_CFLAGS =
   # link against libgap.dll itself: unlike its import library, the linker
-  # takes it in any argument order (same install caveat as Cygwin)
-  GAC_LDFLAGS = -shared -static-libgcc -Wl,$(abs_builddir)/libgap.dll
+  # takes it in any argument order
+  GAC_LIBGAP = $(abs_builddir)/libgap.dll
+  GAC_LDFLAGS = -shared -static-libgcc -Wl,$(GAC_LIBGAP)
 else
   ifneq (,$(findstring darwin,$(host_os)))
     GAC_CFLAGS = -fno-common
@@ -559,6 +560,9 @@ build/obj/gap.rc.o: $(srcdir)/cnf/gap.rc $(srcdir)/cnf/gap.exe.manifest
 gap$(EXEEXT): build/obj/src/main.c.o build/obj/gap.rc.o libgap$(SHLIB_EXT) cnf/GAP-LDFLAGS cnf/GAP-LIBS cnf/GAP-OBJS
 	$(QUIET_LINK)$(LINK) $(GAP_LDFLAGS) $< build/obj/gap.rc.o $(GAP_LIBS) -L${abs_builddir} -lgap -o $@
 
+build/gap-install$(EXEEXT): build/obj/build/main.c.o build/obj/gap.rc.o libgap$(SHLIB_EXT) cnf/GAP-LDFLAGS cnf/GAP-LIBS cnf/GAP-OBJS
+	$(QUIET_LINK)$(LINK) $(GAP_LDFLAGS) $< build/obj/gap.rc.o $(GAP_LIBS) -L${abs_builddir} -lgap -o $@
+
 else
 
 # create a symlink  libgap.so -> libgap.so.9   resp.  libgap.dylib -> libgap.9.dylib
@@ -570,18 +574,26 @@ libgap$(SHLIB_EXT): $(LIBGAP_FULL)
 gap$(EXEEXT): build/obj/src/main.c.o $(OBJS) cnf/GAP-LDFLAGS cnf/GAP-LIBS cnf/GAP-OBJS
 	$(QUIET_LINK)$(LINK) $(GAP_LDFLAGS) $< $(OBJS) $(GAP_LIBS) -o $@
 
-# generate a special main.c which sets SYS_DEFAULT_PATHS and then includes
-# regular main.c; this is used to build the `gap-install` binary
-build/main.c: sysinfo.gap
-	@echo "#define SYS_DEFAULT_PATHS \"$(libdir)/gap;$(datarootdir)/gap\"" > $@
-	@echo "#include \"$(abs_srcdir)/src/main.c\"" >> $@
-
 # build rule for the gap executable used by the `install-bin` target
 build/gap-install: build/obj/build/main.c.o libgap$(SHLIB_EXT) cnf/GAP-LDFLAGS cnf/GAP-LIBS cnf/GAP-OBJS
 	$(QUIET_LINK)$(LINK) $(GAP_LDFLAGS) $(GAP_INSTALL_EXTRAFLAGS) $< $(GAP_LIBS) -L${abs_builddir} -lgap -o $@
 	$(INSTALL_NAME_TOOL) -change $(LIBGAP_FULL) $(libdir)/$(LIBGAP_FULL) $@
 
 endif
+
+ifneq (,$(findstring mingw,$(host_os)))
+# gap.exe cannot open MSYS paths such as /c/gap; cygpath is missing when
+# cross compiling
+native_path = $(shell cygpath -m '$(1)' 2>/dev/null || echo '$(1)')
+else
+native_path = $(1)
+endif
+
+# generate a special main.c which sets SYS_DEFAULT_PATHS and then includes
+# regular main.c; this is used to build the `gap-install` binary
+build/main.c: sysinfo.gap
+	@echo "#define SYS_DEFAULT_PATHS \"$(call native_path,$(libdir))/gap;$(call native_path,$(datarootdir))/gap\"" > $@
+	@echo "#include \"$(call native_path,$(abs_srcdir))/src/main.c\"" >> $@
 
 ########################################################################
 # Rules for rebuilding C code generated from GAP code via gac.
@@ -699,10 +711,10 @@ install-dirs:
 	$(INSTALL) -d -m 0755 $(DESTDIR)$(libdir)/gap
 	$(INSTALL) -d -m 0755 $(DESTDIR)$(datarootdir)/gap/pkg
 
-install-bin: build/gap-install
+install-bin: build/gap-install$(EXEEXT)
 	# install a special build of gap with SYS_DEFAULT_PATHS set suitably
 	$(INSTALL) -d -m 0755 $(DESTDIR)$(bindir)
-	$(INSTALL) -m 0755 build/gap-install $(DESTDIR)$(bindir)/gap
+	$(INSTALL) -m 0755 build/gap-install$(EXEEXT) $(DESTDIR)$(bindir)/gap$(EXEEXT)
 	# install gac
 	sed -e "s;@SYSINFO_GAPROOT@;$(libdir)/gap;" < $(srcdir)/cnf/gac.in > $(DESTDIR)$(bindir)/gac
 	chmod 0755 $(DESTDIR)$(bindir)/gac
@@ -751,6 +763,7 @@ install-sysinfo: SYSINFO_CPPFLAGS = -I${includedir}/gap/extra $(GAP_DEFINES)
 install-sysinfo: SYSINFO_LDFLAGS = $(ABI_CFLAGS)
 install-sysinfo: SYSINFO_GAP = $(bindir)/gap
 install-sysinfo: SYSINFO_GAC = $(bindir)/gac
+install-sysinfo: GAC_LIBGAP = $(bindir)/libgap.dll
 install-sysinfo: GMP_PREFIX =
 install-sysinfo: install-dirs
 	@echo "$$sysinfo_gap" > $(DESTDIR)$(libdir)/gap/sysinfo.gap
@@ -769,9 +782,16 @@ install-headers: $(FFDATA_H) build/version.h
 
 install-libgap: install-dirs $(LIBGAP_FULL) libgap.pc
 	$(INSTALL) -d -m 0755 $(DESTDIR)$(libdir)
+ifneq (,$(findstring mingw,$(host_os)))
+	# Windows finds a DLL next to the program, linkers find its import library
+	$(INSTALL) -d -m 0755 $(DESTDIR)$(bindir)
+	$(INSTALL) -m 0755 $(LIBGAP_FULL) $(DESTDIR)$(bindir)
+	$(INSTALL) -m 0644 libgap.dll.a $(DESTDIR)$(libdir)
+else
 	$(INSTALL) -m 0644 $(LIBGAP_FULL) $(DESTDIR)$(libdir)
 	ln -sf $(LIBGAP_FULL) $(DESTDIR)$(libdir)/libgap$(SHLIB_EXT)
 	$(INSTALL_NAME_TOOL) -id $(libdir)/$(LIBGAP_FULL) $(DESTDIR)$(libdir)/$(LIBGAP_FULL)
+endif
 	$(INSTALL) -d -m 0755 $(DESTDIR)$(libdir)/pkgconfig
 	$(INSTALL) -m 0644 libgap.pc $(DESTDIR)$(libdir)/pkgconfig
 
