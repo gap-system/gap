@@ -256,6 +256,10 @@ gap> ForAll(permAll, g -> n/g = n);
 true
 gap> 30000/(1,20000);  # test a perm with degree > PERM_INVERSE_THRESHOLD
 30000
+gap> PERM_INVERSE_THRESHOLD := 3;;
+gap> List([1..5], n -> n/(1,2,3,4));
+[ 4, 1, 2, 3, 5 ]
+gap> PERM_INVERSE_THRESHOLD := 10000;;
 gap> List([1,2,3,4,1000],n->List(permSml, g->n/g));
 [ [ 1, 1, 2, 3, 2, 3 ], [ 2, 3, 1, 1, 3, 2 ], [ 3, 2, 3, 2, 1, 1 ], 
   [ 4, 4, 4, 4, 4, 4 ], [ 1000, 1000, 1000, 1000, 1000, 1000 ] ]

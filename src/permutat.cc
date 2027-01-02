@@ -54,6 +54,7 @@ extern "C" {
 #include "bool.h"
 #include "error.h"
 #include "gapstate.h"
+#include "gvars.h"
 #include "integer.h"
 #include "io.h"
 #include "listfunc.h"
@@ -2878,7 +2879,8 @@ static Int InitKernel (
     MakeBagTypePublic( T_PERM4);
 #endif
 
-    ImportGVarFromLibrary("PERM_INVERSE_THRESHOLD", &PERM_INVERSE_THRESHOLD);
+    // not ImportGVarFromLibrary, which would make the variable read-only
+    InitCopyGVar("PERM_INVERSE_THRESHOLD", &PERM_INVERSE_THRESHOLD);
 
     // needed for SmallestMovedPoint
     ImportGVarFromLibrary("infinity", &Infinity);
