@@ -293,7 +293,7 @@ DeclareOperation( "{}", [ IsVectorObj, IsList ] );
 ##
 ##  <#GAPDoc Label="MatObj_PositionNonZero">
 ##  <ManSection>
-##  <Oper Name="PositionNonZero" Arg="v" Label="for a vector object"/>
+##  <Oper Name="PositionNonZero" Arg="v[, from]" Label="for a vector object"/>
 ##
 ##  <Returns>An integer</Returns>
 ##  <Description>
@@ -301,11 +301,18 @@ DeclareOperation( "{}", [ IsVectorObj, IsList ] );
 ##  that is not zero.
 ##  If all entries are zero,
 ##  the function returns <C>Length(<A>v</A>) + 1</C>.
+##  <P/>
+##  If the optional argument <A>from</A> is given,
+##  the search starts <E>after</E> position <A>from</A>,
+##  and the function returns <C>Length(<A>v</A>) + 1</C>
+##  if all entries after this position are zero,
+##  in particular if <A>from</A> is at least <C>Length(<A>v</A>)</C>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>
 ##
 DeclareOperation( "PositionNonZero", [ IsVectorObj ] );
+DeclareOperation( "PositionNonZero", [ IsVectorObj, IsInt ] );
 
 
 #############################################################################
@@ -2106,7 +2113,9 @@ DeclareOperation( "AddMatrixColumnsLeft", [ IsMatrixOrMatrixObj and IsMutable, I
 ##  Returns the position of the first nonzero entry in the <A>i</A>-th row of
 ##  the matrix <A>M</A>, or <C>NrCols( M ) + 1</C> if the row is zero.
 ##  If the optional argument <A>from</A> is given, the search starts after
-##  position <A>from</A>.
+##  position <A>from</A>, and the result is <C>NrCols( M ) + 1</C> if there
+##  is no nonzero entry after it, in particular if <A>from</A> is at least
+##  <C>NrCols( M )</C>.
 ##  </Description>
 ##  </ManSection>
 ##  <#/GAPDoc>

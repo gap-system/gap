@@ -3934,8 +3934,8 @@ end);
 
 InstallMethod( PositionNonZero, "default method with start", [IsHomogeneousList, IsInt ],
         function(l,from)
-    if Length(l) = 0 then
-        return from+1;
+    if Length(l) = 0 or from >= Length(l) then
+        return Length(l)+1;
     fi;
     return POSITION_NOT(l, Zero(l[1]), from);
 end);

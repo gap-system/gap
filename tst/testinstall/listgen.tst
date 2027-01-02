@@ -61,7 +61,11 @@ gap> PositionNonZero( [ 0, 1 ] );
 gap> PositionNonZero( [ 0, 0 ] );
 3
 gap> PositionNonZero( [ 0, 0 ], 3 );
-4
+3
+gap> PositionNonZero( [ [ 0 ], [ 0 ] ], 3 );
+3
+gap> PositionNonZero( [], 2 );
+1
 gap> l:= [ 1 .. 10 ];;
 gap> SortParallel( [ 2, 3, 4, 1, 5, 10, 9, 7, 8, 6 ], l );
 gap> l;

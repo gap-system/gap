@@ -342,7 +342,7 @@ InstallMethod( \{\},
 InstallMethod( PositionNonZero, [ "IsPlistVectorRep" ],
   v -> PositionNonZero( v![ELSPOS] ) );
 
-InstallOtherMethod( PositionNonZero,
+InstallMethod( PositionNonZero,
   [ "IsPlistVectorRep", "IsInt" ],
   { v, s } -> PositionNonZero( v![ELSPOS], s ) );
 
