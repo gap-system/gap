@@ -1116,6 +1116,9 @@ InstallTrueMethod( IsMultiplicativeGeneralizedRowVector,
 ##
 DeclareCategory( "IsLieMatrix", IsGeneralizedRowVector and IsMatrix );
 
+ForbidFilter( IsOrdinaryMatrix and IsLieMatrix,
+    "a matrix has either the ordinary or the Lie product" );
+
 
 #############################################################################
 ##

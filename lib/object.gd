@@ -12,14 +12,6 @@
 ##
 
 
-#T Shall we add a check that no  object ever lies in both
-#T `IsComponentObjectRep' and `IsPositionalObjectRep'?
-#T (A typical pitfall is that one decides to use `IsAttributeStoringRep'
-#T for storing attribute values, *and* `IsPositionalObjectRep' for
-#T convenience.)
-#T Could we use `IsImpossible' and an immediate method that signals an error?
-
-
 #############################################################################
 ##
 #C  IsObject( <obj> ) . . . . . . . . . . . .  test if an object is an object
@@ -624,27 +616,6 @@ DeclareOperation( "DisplayString", [ IsObject ] );
 ##  <#/GAPDoc>
 ##
 DeclareOperation( "IsInternallyConsistent", [ IsObject ] );
-
-
-#############################################################################
-##
-#A  IsImpossible( <obj> )
-##
-##  <ManSection>
-##  <Attr Name="IsImpossible" Arg='obj'/>
-##
-##  <Description>
-##  For debugging purposes, it may be useful to install immediate methods
-##  that raise an error if an object lies in a filter which is impossible.
-##  For example, if a matrix is in the two filters <C>IsOrdinaryMatrix</C> and
-##  <C>IsLieMatrix</C> then apparently something went wrong.
-##  Since we can install these immediate methods only for attributes
-##  (and not for the operation <Ref Oper="IsInternallyConsistent"/>),
-##  we need such an attribute.
-##  </Description>
-##  </ManSection>
-##
-DeclareAttribute( "IsImpossible", IsObject );
 
 
 #############################################################################

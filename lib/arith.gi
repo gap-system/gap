@@ -42,17 +42,6 @@ end);
 
 #############################################################################
 ##
-#M  IsImpossible( <matrix> )
-##
-##  Forbid that a matrix is both an ordinary matrix and a Lie matrix.
-##
-InstallImmediateMethod( IsImpossible,
-    IsOrdinaryMatrix and IsLieMatrix, 0,
-    matrix -> Error( "<matrix> cannot be both assoc. and Lie matrix" ) );
-
-
-#############################################################################
-##
 #A  NestingDepthA( <obj> )
 ##
 InstallMethod( NestingDepthA,
