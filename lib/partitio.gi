@@ -408,27 +408,6 @@ end );
 
 #############################################################################
 ##
-#F  SmallestPrimeDivisor( <size> )  . . . . . . . . .  smallest prime divisor
-##
-InstallGlobalFunction( SmallestPrimeDivisor, function( size )
-    local p;
-
-    if size = 1  then
-        return 1;
-    fi;
-    # first try small divisors
-    for p in Primes do
-        if size mod p = 0 then
-            return p;
-        fi;
-    od;
-    # fall back to factorization
-    return Factors( Integers, size )[ 1 ];
-end );
-
-
-#############################################################################
-##
 #F  CollectedPartition( <P>, <size> ) . orbits on cells under group of <size>
 ##
 ##  Returns a  partition into unions of cells  of <P> of equal length, sorted
