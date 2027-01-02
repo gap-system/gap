@@ -47,6 +47,16 @@ gap> CheckFactorsField := function(F)
 gap> ForAll(fields, CheckFactorsField);
 true
 
+# distinct degrees up to 4, then Berlekamp's algorithm
+gap> x := Indeterminate(GF(2), 1);;
+gap> CheckFactors(GF(2), x^300 + RandomPol(GF(2), 299));
+true
+
+# sparse, over a field much larger than the degree
+gap> x := Indeterminate(GF(2^61-1), 1);;
+gap> CheckFactors(GF(2^61-1), x^8 + x + 3*One(x));
+true
+
 # with onlydegs, the factors up to its maximum degree, and their cofactor
 gap> F := GF(3);; x := Indeterminate(F, 1);; R := PolynomialRing(F, [x]);;
 gap> f := (x-1) * (x+1) * (x^2+1) * (x^2+x+2) * (x^3-x+1);;
