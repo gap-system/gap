@@ -1485,6 +1485,47 @@ InstallMethod( RowsOfMatrix,
     [ IsMatrix ],
     PlainListCopy );
 
+# Method dispatch on a plain or compressed list matrix costs more than the
+# work itself.
+InstallEarlyMethod( RowOfMatrix,
+    function( M, i )
+    local row;
+
+    if IsList( M ) and IsPosInt( i ) and i <= Length( M ) then
+      row:= M[i];
+      if IsList( row ) then
+        return ShallowCopy( row );
+      fi;
+    fi;
+    TryNextMethod();
+    end );
+
+# 'IsList( <M>[1] )' rejects 'Vector( <R>, <list> )' for a plain <list>.
+# A plain list matrix stores no base domain; checking the characteristic
+# costs O(Length(<list>)), the field of all of <M> O(rows * columns).
+InstallEarlyMethod( Vector,
+    function( list, M )
+    local p, v;
+
+    if IsPlistRep( M ) and IsList( list ) and Length( M ) > 0
+       and IsList( M[1] ) then
+      if Length( M[1] ) > 0 and IsFFE( M[1][1] ) and not IsEmpty( list ) then
+        p:= Characteristic( M[1][1] );
+        if not ( IsFFECollection( list )
+                 and Characteristic( list[1] ) = p ) then
+          ErrorNoReturn( "<list> must contain finite field elements ",
+                         "of characteristic ", p );
+        fi;
+      fi;
+      v:= PlainListCopy( list );
+      if not IsMutable( list ) then
+        MakeImmutable( v );
+      fi;
+      return v;
+    fi;
+    TryNextMethod();
+    end );
+
 InstallMethod( NumberRows,
     "generic method for a (perhaps empty) matrix",
     [ IsMatrix ],
