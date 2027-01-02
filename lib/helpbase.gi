@@ -493,29 +493,30 @@ fi;
 # dir can be given as string relative to GAP's home or as directory object
 
 
-InstallGlobalFunction(HELP_ADD_BOOK, function( short, long, dir )
-  local sortfun, str, hnb, pos;
-  # we sort books with main books first and packages alphabetically,
-  # (looks a bit lengthy)
-  sortfun := function(a, b)
-    local main, pa, pb;
-    main := ["tutorial", "reference", "hpc-gap", "development" ];
-    pa := Position(main, a);
-    pb := Position(main, b);
-    if pa <> fail then
-      if pb = fail then
-        return true;
-      else
-        return pa <= pb;
-      fi;
+# HELP_KNOWN_BOOKS is sorted by this order: the main books first, then the
+# packages alphabetically
+BindGlobal("HELP_BOOK_LESS", function(a, b)
+  local main, pa, pb;
+  main := ["tutorial", "reference", "hpc-gap", "development" ];
+  pa := Position(main, a);
+  pb := Position(main, b);
+  if pa <> fail then
+    if pb = fail then
+      return true;
     else
-      if pb <> fail then
-        return false;
-      else
-        return a < b;
-      fi;
+      return pa < pb;
     fi;
-  end;
+  else
+    if pb <> fail then
+      return false;
+    else
+      return a < b;
+    fi;
+  fi;
+end);
+
+InstallGlobalFunction(HELP_ADD_BOOK, function( short, long, dir )
+  local str, hnb, pos;
   str := SIMPLE_STRING(short);
   hnb := HELP_KNOWN_BOOKS;
   # check if we reinstall a known book (with possibly other names)
@@ -540,9 +541,14 @@ InstallGlobalFunction(HELP_ADD_BOOK, function( short, long, dir )
     HELP_BOOKS_INFO.(str).bookname := short;
     Unbind(HELP_BOOKS_INFO.(hnb[1][pos]));
   fi;
-  hnb[1][pos] := str;
-  hnb[2][pos] := [short, long, dir];
-  SortParallel(hnb[1], hnb[2], sortfun);
+  # replace the old entry, keeping the list sorted
+  if pos <= Length(hnb[1]) then
+    Remove(hnb[1], pos);
+    Remove(hnb[2], pos);
+  fi;
+  pos := PositionSorted(hnb[1], str, HELP_BOOK_LESS);
+  Add(hnb[1], str, pos);
+  Add(hnb[2], [short, long, dir], pos);
 end);
 
 
@@ -708,6 +714,7 @@ InstallGlobalFunction(HELP_BOOK_INFO, function( book )
     fi;
     HELP_KNOWN_BOOKS[1][pos] := Concatenation("XXXX ", bnam, ": THROWN OUT");
     HELP_KNOWN_BOOKS[2][pos][2] := "NOT AVAILABLE (no handler)";
+    SortParallel(HELP_KNOWN_BOOKS[1], HELP_KNOWN_BOOKS[2], HELP_BOOK_LESS);
     return fail;
   fi;
   HELP_BOOKS_INFO.(bnam) := HELP_BOOK_HANDLER.(handler).ReadSix(stream);
